@@ -51,7 +51,7 @@ export const PERSONA_COLOR: Record<PersonaKind, string> = {
 const RING: Record<PersonaKind, number> = { persona: 0, block: 0.66, trait: 1.18, person: 1.72, core: 2.22 };
 const RING_ORDER: PersonaKind[] = ['block', 'trait', 'person', 'core'];
 const GOLDEN = 2.399963229728653;
-const DIM = '#66799b';
+const DIM = '#7a7e79';
 
 function hash(s: string): number {
   let h = 2166136261;

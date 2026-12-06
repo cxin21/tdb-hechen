@@ -1,0 +1,1217 @@
+{
+ "personaState": [
+  {
+   "layer": "boundary",
+   "state": "active",
+   "n": 5,
+   "withValidTo": 0,
+   "withMerged": 0
+  },
+  {
+   "layer": "boundary",
+   "state": "degraded",
+   "n": 1,
+   "withValidTo": 0,
+   "withMerged": 0
+  },
+  {
+   "layer": "boundary",
+   "state": "frozen",
+   "n": 9,
+   "withValidTo": 9,
+   "withMerged": 0
+  },
+  {
+   "layer": "human",
+   "state": "active",
+   "n": 10,
+   "withValidTo": 4,
+   "withMerged": 0
+  },
+  {
+   "layer": "human",
+   "state": "degraded",
+   "n": 29,
+   "withValidTo": 3,
+   "withMerged": 0
+  },
+  {
+   "layer": "identity",
+   "state": "active",
+   "n": 88,
+   "withValidTo": 0,
+   "withMerged": 0
+  },
+  {
+   "layer": "identity",
+   "state": "degraded",
+   "n": 14,
+   "withValidTo": 0,
+   "withMerged": 0
+  },
+  {
+   "layer": "narrative",
+   "state": "active",
+   "n": 3,
+   "withValidTo": 0,
+   "withMerged": 0
+  },
+  {
+   "layer": "narrative",
+   "state": "frozen",
+   "n": 9,
+   "withValidTo": 9,
+   "withMerged": 0
+  },
+  {
+   "layer": "relationship",
+   "state": "active",
+   "n": 41,
+   "withValidTo": 38,
+   "withMerged": 0
+  },
+  {
+   "layer": "relationship",
+   "state": "degraded",
+   "n": 12,
+   "withValidTo": 2,
+   "withMerged": 0
+  },
+  {
+   "layer": "relationship",
+   "state": "frozen",
+   "n": 18,
+   "withValidTo": 18,
+   "withMerged": 0
+  },
+  {
+   "layer": "relationship",
+   "state": "merged",
+   "n": 1,
+   "withValidTo": 0,
+   "withMerged": 1
+  },
+  {
+   "layer": "self",
+   "state": "active",
+   "n": 22,
+   "withValidTo": 1,
+   "withMerged": 0
+  },
+  {
+   "layer": "self",
+   "state": "degraded",
+   "n": 21,
+   "withValidTo": 0,
+   "withMerged": 0
+  },
+  {
+   "layer": "values",
+   "state": "active",
+   "n": 4,
+   "withValidTo": 1,
+   "withMerged": 0
+  },
+  {
+   "layer": "values",
+   "state": "frozen",
+   "n": 29,
+   "withValidTo": 29,
+   "withMerged": 0
+  },
+  {
+   "layer": "voice",
+   "state": "active",
+   "n": 1,
+   "withValidTo": 0,
+   "withMerged": 0
+  },
+  {
+   "layer": "voice",
+   "state": "degraded",
+   "n": 12,
+   "withValidTo": 0,
+   "withMerged": 0
+  }
+ ],
+ "personaStateCombo": [
+  {
+   "layer": "boundary",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 5
+  },
+  {
+   "layer": "boundary",
+   "state": "degraded",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 1
+  },
+  {
+   "layer": "boundary",
+   "state": "frozen",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 9
+  },
+  {
+   "layer": "human",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 6
+  },
+  {
+   "layer": "human",
+   "state": "active",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 4
+  },
+  {
+   "layer": "human",
+   "state": "degraded",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 26
+  },
+  {
+   "layer": "human",
+   "state": "degraded",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 3
+  },
+  {
+   "layer": "identity",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 88
+  },
+  {
+   "layer": "identity",
+   "state": "degraded",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 14
+  },
+  {
+   "layer": "narrative",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 3
+  },
+  {
+   "layer": "narrative",
+   "state": "frozen",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 9
+  },
+  {
+   "layer": "relationship",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 3
+  },
+  {
+   "layer": "relationship",
+   "state": "active",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 38
+  },
+  {
+   "layer": "relationship",
+   "state": "degraded",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 10
+  },
+  {
+   "layer": "relationship",
+   "state": "degraded",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 2
+  },
+  {
+   "layer": "relationship",
+   "state": "frozen",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 18
+  },
+  {
+   "layer": "relationship",
+   "state": "merged",
+   "hasValidTo": 0,
+   "hasMerged": 1,
+   "n": 1
+  },
+  {
+   "layer": "self",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 21
+  },
+  {
+   "layer": "self",
+   "state": "active",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 1
+  },
+  {
+   "layer": "self",
+   "state": "degraded",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 21
+  },
+  {
+   "layer": "values",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 3
+  },
+  {
+   "layer": "values",
+   "state": "active",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 1
+  },
+  {
+   "layer": "values",
+   "state": "frozen",
+   "hasValidTo": 1,
+   "hasMerged": 0,
+   "n": 29
+  },
+  {
+   "layer": "voice",
+   "state": "active",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 1
+  },
+  {
+   "layer": "voice",
+   "state": "degraded",
+   "hasValidTo": 0,
+   "hasMerged": 0,
+   "n": 12
+  }
+ ],
+ "ledgerDay": [
+  {
+   "d": "2026-11-20",
+   "action": "update",
+   "n": 121
+  },
+  {
+   "d": "2026-11-20",
+   "action": "admit",
+   "n": 28
+  },
+  {
+   "d": "2026-11-20",
+   "action": "alert",
+   "n": 25
+  },
+  {
+   "d": "2026-11-20",
+   "action": "cadence",
+   "n": 22
+  },
+  {
+   "d": "2026-11-20",
+   "action": "arbitrate",
+   "n": 8
+  },
+  {
+   "d": "2026-11-20",
+   "action": "drift",
+   "n": 7
+  },
+  {
+   "d": "2026-11-20",
+   "action": "invalidate",
+   "n": 4
+  },
+  {
+   "d": "2026-11-20",
+   "action": "rollback",
+   "n": 2
+  },
+  {
+   "d": "2026-11-19",
+   "action": "admit",
+   "n": 42
+  },
+  {
+   "d": "2026-11-19",
+   "action": "alert",
+   "n": 36
+  },
+  {
+   "d": "2026-11-19",
+   "action": "cadence",
+   "n": 31
+  },
+  {
+   "d": "2026-11-19",
+   "action": "drift",
+   "n": 15
+  },
+  {
+   "d": "2026-11-19",
+   "action": "update",
+   "n": 13
+  },
+  {
+   "d": "2026-11-19",
+   "action": "rollback",
+   "n": 12
+  },
+  {
+   "d": "2026-11-19",
+   "action": "arbitrate",
+   "n": 1
+  },
+  {
+   "d": "2026-11-18",
+   "action": "admit",
+   "n": 4977
+  },
+  {
+   "d": "2026-11-18",
+   "action": "invalidate",
+   "n": 4939
+  },
+  {
+   "d": "2026-11-18",
+   "action": "drift",
+   "n": 234
+  },
+  {
+   "d": "2026-11-18",
+   "action": "update",
+   "n": 131
+  },
+  {
+   "d": "2026-11-18",
+   "action": "rollback",
+   "n": 107
+  },
+  {
+   "d": "2026-11-18",
+   "action": "cadence",
+   "n": 70
+  },
+  {
+   "d": "2026-11-18",
+   "action": "alert",
+   "n": 36
+  },
+  {
+   "d": "2026-11-18",
+   "action": "arbitrate",
+   "n": 20
+  },
+  {
+   "d": "2026-11-18",
+   "action": "freeze",
+   "n": 13
+  },
+  {
+   "d": "2026-11-17",
+   "action": "admit",
+   "n": 2864
+  },
+  {
+   "d": "2026-11-17",
+   "action": "invalidate",
+   "n": 2848
+  },
+  {
+   "d": "2026-11-17",
+   "action": "drift",
+   "n": 115
+  },
+  {
+   "d": "2026-11-17",
+   "action": "update",
+   "n": 68
+  },
+  {
+   "d": "2026-11-17",
+   "action": "rollback",
+   "n": 55
+  },
+  {
+   "d": "2026-11-17",
+   "action": "cadence",
+   "n": 51
+  },
+  {
+   "d": "2026-11-17",
+   "action": "alert",
+   "n": 36
+  },
+  {
+   "d": "2026-11-17",
+   "action": "arbitrate",
+   "n": 12
+  },
+  {
+   "d": "2026-11-16",
+   "action": "admit",
+   "n": 1748
+  },
+  {
+   "d": "2026-11-16",
+   "action": "invalidate",
+   "n": 1741
+  },
+  {
+   "d": "2026-11-16",
+   "action": "drift",
+   "n": 69
+  },
+  {
+   "d": "2026-11-16",
+   "action": "update",
+   "n": 42
+  },
+  {
+   "d": "2026-11-16",
+   "action": "cadence",
+   "n": 42
+  },
+  {
+   "d": "2026-11-16",
+   "action": "rollback",
+   "n": 36
+  },
+  {
+   "d": "2026-11-16",
+   "action": "alert",
+   "n": 35
+  },
+  {
+   "d": "2026-11-16",
+   "action": "arbitrate",
+   "n": 6
+  },
+  {
+   "d": "2026-11-15",
+   "action": "admit",
+   "n": 1444
+  },
+  {
+   "d": "2026-11-15",
+   "action": "invalidate",
+   "n": 1440
+  },
+  {
+   "d": "2026-11-15",
+   "action": "drift",
+   "n": 48
+  },
+  {
+   "d": "2026-11-15",
+   "action": "cadence",
+   "n": 33
+  },
+  {
+   "d": "2026-11-15",
+   "action": "update",
+   "n": 31
+  },
+  {
+   "d": "2026-11-15",
+   "action": "alert",
+   "n": 30
+  },
+  {
+   "d": "2026-11-15",
+   "action": "rollback",
+   "n": 23
+  },
+  {
+   "d": "2026-11-14",
+   "action": "admit",
+   "n": 1450
+  },
+  {
+   "d": "2026-11-14",
+   "action": "invalidate",
+   "n": 1440
+  },
+  {
+   "d": "2026-11-14",
+   "action": "drift",
+   "n": 56
+  },
+  {
+   "d": "2026-11-14",
+   "action": "cadence",
+   "n": 39
+  },
+  {
+   "d": "2026-11-14",
+   "action": "alert",
+   "n": 36
+  },
+  {
+   "d": "2026-11-14",
+   "action": "update",
+   "n": 33
+  },
+  {
+   "d": "2026-11-14",
+   "action": "rollback",
+   "n": 29
+  },
+  {
+   "d": "2026-11-13",
+   "action": "admit",
+   "n": 1387
+  },
+  {
+   "d": "2026-11-13",
+   "action": "invalidate",
+   "n": 1380
+  },
+  {
+   "d": "2026-11-13",
+   "action": "drift",
+   "n": 56
+  },
+  {
+   "d": "2026-11-13",
+   "action": "update",
+   "n": 38
+  },
+  {
+   "d": "2026-11-13",
+   "action": "cadence",
+   "n": 37
+  },
+  {
+   "d": "2026-11-13",
+   "action": "alert",
+   "n": 36
+  }
+ ],
+ "ledgerByTrigger": [
+  {
+   "trigger": "lifecycle",
+   "action": "admit",
+   "n": 18069
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "invalidate",
+   "n": 17796
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "drift",
+   "n": 961
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "reject",
+   "n": 723
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "update",
+   "n": 585
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "cadence",
+   "n": 499
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "alert",
+   "n": 396
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "rollback",
+   "n": 334
+  },
+  {
+   "trigger": "rollback",
+   "action": "rollback",
+   "n": 312
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "arbitrate",
+   "n": 151
+  },
+  {
+   "trigger": "forgetting",
+   "action": "alert",
+   "n": 52
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "freeze",
+   "n": 18
+  },
+  {
+   "trigger": "manual:relationship-form-v2",
+   "action": "invalidate",
+   "n": 3
+  },
+  {
+   "trigger": "manual:subject-gate",
+   "action": "invalidate",
+   "n": 2
+  },
+  {
+   "trigger": "migration",
+   "action": "trait_normalized",
+   "n": 2
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "merge",
+   "n": 1
+  },
+  {
+   "trigger": "lifecycle",
+   "action": "trait_normalized",
+   "n": 1
+  }
+ ],
+ "ledgerSample": [
+  {
+   "at": "2026-11-20T14:06:01.322Z",
+   "action": "update",
+   "layer": "human",
+   "item_id": "human:pp-0a9ee8daa417-ed900275",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=focus action=update"
+  },
+  {
+   "at": "2026-11-20T13:38:22.594Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "forgetting",
+   "reason": "锚保护源不可用：personaAnchor=0（core_values 已删）"
+  },
+  {
+   "at": "2026-11-20T13:38:11.170Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T13:38:11.170Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T13:37:54.736Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T13:37:54.736Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T13:37:29.788Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T13:37:29.788Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T13:36:58.721Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T13:36:58.721Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T13:36:58.233Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T13:36:58.233Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T13:16:24.139Z",
+   "action": "admit",
+   "layer": "identity",
+   "item_id": "identity:81823b8ce367899a",
+   "trigger": "lifecycle",
+   "reason": "准入"
+  },
+  {
+   "at": "2026-11-20T13:16:24.139Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T12:55:11.088Z",
+   "action": "update",
+   "layer": "human",
+   "item_id": "human:pp-0a9ee8daa417-ed900275",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=focus action=update"
+  },
+  {
+   "at": "2026-11-20T12:55:11.088Z",
+   "action": "update",
+   "layer": "human",
+   "item_id": "human:pp-c4fccd880964",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=story action=update"
+  },
+  {
+   "at": "2026-11-20T12:46:02.412Z",
+   "action": "admit",
+   "layer": "identity",
+   "item_id": "identity:10c1e302eff3497e",
+   "trigger": "lifecycle",
+   "reason": "准入"
+  },
+  {
+   "at": "2026-11-20T12:25:48.770Z",
+   "action": "admit",
+   "layer": "identity",
+   "item_id": "identity:23d3105ac87406bc",
+   "trigger": "lifecycle",
+   "reason": "准入"
+  },
+  {
+   "at": "2026-11-20T12:24:15.046Z",
+   "action": "update",
+   "layer": "boundary",
+   "item_id": "boundary:5b01a4c32218d56e",
+   "trigger": "lifecycle",
+   "reason": "新证据刷新（frozen → active）"
+  },
+  {
+   "at": "2026-11-20T12:24:15.046Z",
+   "action": "admit",
+   "layer": "narrative",
+   "item_id": "narrative:2140e244d3ac241e",
+   "trigger": "lifecycle",
+   "reason": "准入"
+  },
+  {
+   "at": "2026-11-20T12:24:15.046Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T12:05:02.528Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T11:44:21.689Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T11:44:21.251Z",
+   "action": "alert",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "情绪标签零实例 24/24：振奋/踏实/笃定/悬着/恼火/失望/不安/愧疚/害羞/委屈/开心/安心/感激/自豪/着急/无奈/意外/平静/释然/尴尬/失落/烦躁/欣慰/同情"
+  },
+  {
+   "at": "2026-11-20T11:44:21.251Z",
+   "action": "cadence",
+   "layer": "all",
+   "item_id": null,
+   "trigger": "lifecycle",
+   "reason": "整合周期到期（6h）：本轮已跑 LLM 改写与漂移"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "action": "update",
+   "layer": "human",
+   "item_id": "human:pp-0a9ee8daa417-ed900275",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=focus action=update"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "action": "update",
+   "layer": "human",
+   "item_id": "human:pp-6c7aba3ebbc6",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=style action=update"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "action": "update",
+   "layer": "human",
+   "item_id": "human:pp-2717f18fed4f-0b09d392",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=promise action=update"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "action": "update",
+   "layer": "human",
+   "item_id": "human:pp-c4fccd880964",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=story action=update"
+  },
+  {
+   "at": "2026-11-20T10:25:19.259Z",
+   "action": "admit",
+   "layer": "identity",
+   "item_id": "identity:d320bc8dfe9b8540",
+   "trigger": "lifecycle",
+   "reason": "准入"
+  }
+ ],
+ "ledgerRecentAdmit": [
+  {
+   "h": "2026-11-20T13",
+   "n": 1
+  },
+  {
+   "h": "2026-11-20T12",
+   "n": 3
+  },
+  {
+   "h": "2026-11-20T10",
+   "n": 3
+  },
+  {
+   "h": "2026-11-20T09",
+   "n": 2
+  },
+  {
+   "h": "2026-11-20T08",
+   "n": 1
+  },
+  {
+   "h": "2026-11-20T06",
+   "n": 2
+  },
+  {
+   "h": "2026-11-20T05",
+   "n": 5
+  },
+  {
+   "h": "2026-11-20T04",
+   "n": 2
+  },
+  {
+   "h": "2026-11-20T03",
+   "n": 2
+  },
+  {
+   "h": "2026-11-20T02",
+   "n": 3
+  },
+  {
+   "h": "2026-11-20T01",
+   "n": 2
+  },
+  {
+   "h": "2026-11-20T00",
+   "n": 2
+  },
+  {
+   "h": "2026-11-19T23",
+   "n": 1
+  },
+  {
+   "h": "2026-11-19T21",
+   "n": 4
+  },
+  {
+   "h": "2026-11-19T20",
+   "n": 5
+  },
+  {
+   "h": "2026-11-19T19",
+   "n": 5
+  },
+  {
+   "h": "2026-11-19T18",
+   "n": 6
+  },
+  {
+   "h": "2026-11-19T17",
+   "n": 3
+  },
+  {
+   "h": "2026-11-19T16",
+   "n": 6
+  },
+  {
+   "h": "2026-11-19T15",
+   "n": 3
+  },
+  {
+   "h": "2026-11-19T14",
+   "n": 6
+  },
+  {
+   "h": "2026-11-19T06",
+   "n": 3
+  },
+  {
+   "h": "2026-11-18T23",
+   "n": 150
+  },
+  {
+   "h": "2026-11-18T22",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T21",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T20",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T19",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T18",
+   "n": 223
+  },
+  {
+   "h": "2026-11-18T17",
+   "n": 224
+  },
+  {
+   "h": "2026-11-18T16",
+   "n": 225
+  },
+  {
+   "h": "2026-11-18T15",
+   "n": 224
+  },
+  {
+   "h": "2026-11-18T14",
+   "n": 223
+  },
+  {
+   "h": "2026-11-18T13",
+   "n": 255
+  },
+  {
+   "h": "2026-11-18T12",
+   "n": 227
+  },
+  {
+   "h": "2026-11-18T11",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T10",
+   "n": 223
+  },
+  {
+   "h": "2026-11-18T09",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T08",
+   "n": 219
+  },
+  {
+   "h": "2026-11-18T07",
+   "n": 216
+  },
+  {
+   "h": "2026-11-18T06",
+   "n": 211
+  }
+ ],
+ "ledgerRecentInv": [
+  {
+   "h": "2026-11-20T08",
+   "n": 1
+  },
+  {
+   "h": "2026-11-20T06",
+   "n": 1
+  },
+  {
+   "h": "2026-11-20T05",
+   "n": 2
+  },
+  {
+   "h": "2026-11-18T23",
+   "n": 148
+  },
+  {
+   "h": "2026-11-18T22",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T21",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T20",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T19",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T18",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T17",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T16",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T15",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T14",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T13",
+   "n": 253
+  },
+  {
+   "h": "2026-11-18T12",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T11",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T10",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T09",
+   "n": 222
+  },
+  {
+   "h": "2026-11-18T08",
+   "n": 218
+  },
+  {
+   "h": "2026-11-18T07",
+   "n": 213
+  },
+  {
+   "h": "2026-11-18T06",
+   "n": 210
+  },
+  {
+   "h": "2026-11-18T05",
+   "n": 209
+  },
+  {
+   "h": "2026-11-18T04",
+   "n": 187
+  },
+  {
+   "h": "2026-11-18T03",
+   "n": 169
+  },
+  {
+   "h": "2026-11-18T02",
+   "n": 158
+  },
+  {
+   "h": "2026-11-18T01",
+   "n": 144
+  },
+  {
+   "h": "2026-11-18T00",
+   "n": 144
+  }
+ ]
+}

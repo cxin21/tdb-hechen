@@ -46,6 +46,7 @@ import {
   profileItemId,
   profileSupersedingItemId,
   relationIdOf,
+  relationObjectIsNonPerson,
   stripProfileLabel,
   tenantKeyOf,
   validatePersonProfileOutput,
@@ -387,7 +388,11 @@ function toExistingField(item: PersonaItem, field: PersonProfileField): Existing
     text: stripProfileLabel(field, item.text),
     evidenceCount: evidence.length > 0 ? evidence.length : (item.evidenceIds?.length ?? 0),
     lastEvidenceAt,
-    ...(item.createdAt ? { validFrom: item.createdAt } : {}),
+    // 提示词里的有效期起点也是 validFrom 优先：拿 createdAt 当起点会把「早就被他
+    // 说过的话」标成「今天才出现」，档案历史线跟着一起错。
+    ...(item.validFrom ?? item.createdAt
+      ? { validFrom: (item.validFrom ?? item.createdAt) as string }
+      : {}),
     history: metaHistory(item),
   };
 }
@@ -450,6 +455,24 @@ function buildFieldWrites(input: {
   const hasOutdatedFor = new Set<PersonProfileField>();
   for (const f of input.fields) if (f.op === "outdated") hasOutdatedFor.add(f.field);
 
+  // 跨批换代的后继指针（2026-11-20，判据3）：旧实现在 outdated 分支里只从「本批已写入的 items」
+  // 找同字段后继，找不到就不写 supersededBy —— 生产因此留下 5 行 active+validTo 却没有任何
+  // 后继指针的孤儿（human:pp-2717f18fed4f 等，soul_ledger 里 invalidate 行 before_json 全 NULL）。
+  // 后继其实可以在写之前算出来：本批若还有同字段的新值，它必然落到
+  // profileSupersedingItemId(...) 或「现行行 itemId」上（与下面 :513-517 的取值逻辑同源）。
+  const expectedSuccessor = new Map<PersonProfileField, string>();
+  for (const f of input.fields) {
+    if (f.op === "outdated") continue;
+    const nextText = formatProfileText(f.field, f.text);
+    const cur = input.currentByField.get(f.field);
+    expectedSuccessor.set(
+      f.field,
+      hasOutdatedFor.has(f.field)
+        ? profileSupersedingItemId(input.personKey, f.field, nextText)
+        : (cur?.itemId ?? profileItemId(input.personKey, f.field)),
+    );
+  }
+
   const pushLedger = (
     item: PersonaItem,
     action: SoulLedgerEntry["action"],
@@ -487,10 +510,13 @@ function buildFieldWrites(input: {
           (it.meta as { profileField?: unknown } | undefined)?.profileField === field.field &&
           !it.validTo,
       );
+      // 本批没有后继（跨批换代）时用预算出的后继 id；两者都没有才是真的「无替补作废」
+      // （例如门拒绝型 subject_not_person，那种行正当地不写 supersededBy）。
+      const successorId = successor?.itemId ?? expectedSuccessor.get(field.field);
       const retired: PersonaItem = {
         ...target.item,
         validTo: input.now,
-        ...(successor ? { supersededBy: successor.itemId } : {}),
+        ...(successorId ? { supersededBy: successorId } : {}),
         updatedAt: input.now,
       };
       items.push(retired);
@@ -554,12 +580,20 @@ function buildFieldWrites(input: {
           ].slice(0, PROFILE_MAX_HISTORY)
         : priorHistory.slice(0, PROFILE_MAX_HISTORY);
 
+    // a3：有效期起点取「这条档案第一次被证据支持的时刻」，不是条目被创建的时刻。
+    // 取本轮/历史证据里最早的那个 at；一条都没有时退回 base.createdAt ?? now（缺数据不编）。
+    const evidenceAts = mergedEvidence
+      .map((e) => e.at)
+      .filter((at): at is string => typeof at === "string" && at !== "")
+      .sort();
+    const validFrom = evidenceAts[0] ?? base?.validFrom ?? base?.createdAt ?? input.now;
     const item: PersonaItem = {
       itemId: stableId,
       layer: "human",
       text: nextText,
       state: "active",
       weight: 0.8,
+      validFrom,
       evidenceIds: mergedEvidence.map((e) => e.recordId),
       evidenceDays: Array.from(new Set(mergedEvidence.map((e) => profileEvidenceDay(e.at, input.now)))),
       // A2：能进档案的只有本人/主人说过的话，所以证据来源恒为 "user"（不走 "soul"/"model"）。
@@ -779,6 +813,17 @@ async function resolveRelationObjects(
     if (hasKey) continue;
     const name = normalizePersonNameCandidate(raw.objName);
     if (name === null) continue;
+    // 缺陷 a（2026-11-24）：「团子」这类宠物名能过人名形状门（它确实长得像名字），
+    // 拦它的只能是谓词——「曾养的猫」说的是物不是人。这里先挡一次，
+    // 免得 resolvePerson 给猫建一行 soul_person 并把它画进关系图。
+    if (
+      relationObjectIsNonPerson(
+        typeof raw.pred === "string" ? raw.pred : null,
+        typeof raw.inverse === "string" ? raw.inverse : null,
+      )
+    ) {
+      continue;
+    }
     if (selfName !== "" && normalizePersonName(name) === selfName) continue;
     const quote = typeof raw.quote === "string" ? raw.quote.trim() : "";
     if (quote === "") continue;
@@ -801,6 +846,76 @@ async function resolveRelationObjects(
     }
   }
   return out;
+}
+
+/**
+ * A11（2026-11-23）：档案里的「称呼」栏回填到 `soul_person.display_name`。
+ *
+ * 为什么必须补：卡上「我们」块那组四轴落句（`我信X，答应过的事会兑现。`）由
+ * `card-v13.ts` 的 `personStateLines` 生成，它第一件事是读 `state.name`，名字为空就直接
+ * 返回空数组、只留一条 `person_unresolved:` warning；而 `card-service.ts` 的
+ * `readStructuredCardFacts` 只认 `soul_person.display_name`，不回退档案。
+ * 生产实测：alias 栏已经写进 `soul_persona.human`（`称呼：希望被称作「老何」`），
+ * 四轴也攒到 trust 0.66 过了 0.65 阈值，卡面上却一句落句都没有 —— 差的就是这一步。
+ *
+ * 只做两件事：从 alias 正文里取引号内（或「被称作/叫作」之后）那一段，过
+ * `normalizePersonNameCandidate` 的人名形状门，再走 `resolvePerson` 的平台 id 分支补名
+ * （`withDisplayName` 只补空名、脏名可覆盖、同名只并空壳，语义已在那边定死）。
+ * 取不出名字就不写 —— 猜一个名字写进库比空着更糟。
+ */
+async function backfillDisplayNameFromAlias(input: {
+  store: PersonProfileStorePort;
+  tenant: CoreTenant;
+  person: SoulPerson;
+  items: ReadonlyArray<PersonaItem>;
+  logger?: Logger;
+}): Promise<void> {
+  const { person } = input;
+  const platformId = (person.platformId ?? "").trim();
+  // 没有平台身份时不回填：resolvePerson 会按名字另建一行，多出一个没档案的人。
+  if (platformId === "") return;
+  const current = (person.displayName ?? "").trim();
+  // 已有「像名字」的名字就不覆盖（先到的证据更完整）；脏名（角色词）允许被真名覆盖。
+  if (current !== "" && normalizePersonNameCandidate(current) !== null) return;
+  let body = "";
+  for (const item of input.items) {
+    if (item.layer !== "human" || item.validTo) continue;
+    if (profileMetaOf(item)?.profileField !== "alias") continue;
+    body = stripProfileLabel("alias", item.text).trim();
+    if (body !== "") break;
+  }
+  if (body === "") return;
+  const name = aliasNameOf(body);
+  if (name === null) return;
+  try {
+    // resolvePerson 要的能力比 PersonProfileStorePort 宽（getSoulPersonByPlatform /
+    // upsertSoulPerson / listSoulPersons）：类型上收窄到端口，运行时仍是完整 store，
+    // 缺能力的实现由 resolvePerson 自己逐条 return。
+    await resolvePerson(input.store as unknown as IMemoryStore, input.tenant, {
+      platform: (person.platform ?? "").trim(),
+      platformId,
+      displayName: name,
+    });
+  } catch (err) {
+    input.logger?.warn?.(
+      `[person-profile] display_name backfill failed key=${person.personKey}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+/** 从称呼正文里取名字：先取引号内，再看「被称作/叫作/叫」后面的词。取不到返回 null。 */
+function aliasNameOf(body: string): string | null {
+  const quoted = /[「『“"]([^」』”"]{1,24})[」』”"]/u.exec(body);
+  if (quoted) {
+    const name = normalizePersonNameCandidate(quoted[1]);
+    if (name !== null) return name;
+  }
+  const tail = /(?:被称作|被叫做|称作|叫作|叫做|昵称|称呼为|叫)\s*([^\s，。；、的]{1,24})/u.exec(body);
+  if (tail) {
+    const name = normalizePersonNameCandidate(tail[1]);
+    if (name !== null) return name;
+  }
+  return null;
 }
 
 /** 一人的完整一轮：取记忆 → 组提示词 → 调模型 → 校验 → 落库 → 写水位。 */
@@ -1026,6 +1141,21 @@ async function runOnePerson(
   report.fields = fieldWrite.written;
   report.relations = relStats.inserted + relStats.merged;
   report.outdated = fieldWrite.outdated + relStats.closed;
+
+  // A11：档案写成了，把「称呼」栏回填到 soul_person.display_name（卡上四轴落句靠它才有名字）。
+  // 放在 commit 之后、写水位之前：回填失败不该让水位不推进（档案本身已经写对了），
+  // 所以它内部自己 catch，不往上抛。
+  // 本轮没写 alias 也要看一眼：档案里早就有一条 alias、只是这次内容没变（buildFieldWrites
+  // 的「同文不写」会让 fieldWrite.items 里没有它），而那正是名字一直没回填的常见形态 ——
+  // 生产实测 alias 行是更早一轮写进去的，之后每轮都不再重写。
+  const existingAlias = currentByField.get("alias");
+  await backfillDisplayNameFromAlias({
+    store,
+    tenant,
+    person,
+    items: existingAlias === undefined ? fieldWrite.items : [...fieldWrite.items, existingAlias],
+    ...(opts.logger === undefined ? {} : { logger: opts.logger }),
+  });
 
   // A8：落库成功才写水位；失败路径在上面 return 掉，所以这里写就是「成功」的定义。
   // A3（2026-11-18）：水位 = 本轮真正读到的最大「修订时间」，不是 tick 的 now ——

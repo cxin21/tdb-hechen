@@ -4,7 +4,8 @@
  */
 import type { MemoryRecord } from "../../record/l1-writer.js";
 import { deriveAttributeKey, subjectOf } from "./attribute-key.js";
-import { cosineSimilarity } from "../../hooks/soul-anchor-scorer.js";
+// cosine 由本文件的 clusterByEmbedding 内联（预归一化点积），不再从 soul-anchor-scorer 引。
+// 语义与 cosineSimilarity 逐位一致：dot / (|a|·|b|)，零范数/维数不符 → 0。
 
 // B1：subjectOf 实体已迁 attribute-key.ts（与 deriveAttributeKey 共用同一主语口径，
 // 避免两套抽取漂移）；此处 re-export 保持既有 import 面不变。
@@ -173,23 +174,80 @@ export function poolRecordsOf(memories: MemoryRecord[]): MemoryRecord[] {
   return (Array.isArray(memories) ? memories : []).filter((m) => deriveAttributeKey(m) === null);
 }
 
-/** 单链聚类：与簇内任一成员 cos ≥ minCos 即并入（可传递合并多个簇）。 */
-function clusterByEmbedding(
+/**
+ * 单链聚类的时间片预算（ms）：超过就让出一次事件循环。
+ *
+ * 为什么必须有：池规模 × 8192 维下，一条记录的整轮比较就要几十到上百毫秒，
+ * 8623 条池在主线程一口气跑完实测 187 s（真实现场 2026-11-26 17:22:53→17:26:00）。
+ * 期间 Node 事件循环被占死，/health 探针排不上队 → supervisor 判 fake-dead
+ * （连续 23 次 000）。让出事件循环不改变聚类语义，只把「一段阻塞」切成可探测的片段。
+ */
+const CLUSTER_YIELD_MS = 16;
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/**
+ * 单链聚类：与簇内任一成员 cos ≥ minCos 即并入（可传递合并多个簇）。
+ *
+ * 两个与性能相关的实现选择（语义与 cosineSimilarity 逐位一致，只是更省）：
+ *   - 模长缓存：cosineSimilarity 每条比较都要重算 |a|、|b|，这里每个向量只算一次，
+ *     内层退化成单次点积（3 次乘加 → 1 次乘加）；
+ *   - 时间片让出：每跑满 CLUSTER_YIELD_MS 就 await 一次 setImmediate，
+ *     让 HTTP 探针插得进来（否则整个 tick 期间 /health 全超时）。
+ */
+async function clusterByEmbedding(
   memories: MemoryRecord[],
   minCos: number,
   vectors?: ReadonlyMap<string, Float32Array>,
-): MemoryRecord[][] {
+): Promise<MemoryRecord[][]> {
   const clusters: Array<{ members: MemoryRecord[]; vecs: Float32Array[] }> = [];
+  const norms = new Map<Float32Array, number>();
+  const normOf = (v: Float32Array): number => {
+    const cached = norms.get(v);
+    if (cached !== undefined) return cached;
+    let sum = 0;
+    for (let i = 0; i < v.length; i++) sum += v[i] * v[i];
+    const n = Number.isFinite(sum) && sum > 0 ? Math.sqrt(sum) : 0;
+    norms.set(v, n);
+    return n;
+  };
+  let sliceStart = Date.now();
   for (const m of memories) {
+    if (Date.now() - sliceStart >= CLUSTER_YIELD_MS) {
+      await yieldToEventLoop();
+      sliceStart = Date.now();
+    }
     const v = vectors?.get(String(m.id ?? ""));
     if (!v || v.length === 0) {
       clusters.push({ members: [m], vecs: [] });
       continue;
     }
+    const nv = normOf(v);
     const hits: number[] = [];
-    clusters.forEach((c, i) => {
-      if (c.vecs.some((cv) => cosineSimilarity(cv, v) >= minCos)) hits.push(i);
-    });
+    for (let i = 0; i < clusters.length; i++) {
+      // 单条记录的比较本身也可能跑很久（簇多 × 维度高），所以时间片检查也放进这一层，
+      // 让最长连续阻塞接近 CLUSTER_YIELD_MS 而不是「一整条记录」。
+      if (Date.now() - sliceStart >= CLUSTER_YIELD_MS) {
+        await yieldToEventLoop();
+        sliceStart = Date.now();
+      }
+      const c = clusters[i];
+      if (nv === 0) break;
+      let matched = false;
+      for (const cv of c.vecs) {
+        const ncv = normOf(cv);
+        if (ncv === 0) continue;
+        let dot = 0;
+        for (let k = 0; k < cv.length; k++) dot += cv[k] * v[k];
+        if (dot / (ncv * nv) >= minCos) {
+          matched = true;
+          break;
+        }
+      }
+      if (matched) hits.push(i);
+    }
     if (hits.length === 0) {
       clusters.push({ members: [m], vecs: [v] });
       continue;
@@ -271,12 +329,12 @@ function splitChunks(memories: MemoryRecord[], max: number): MemoryRecord[][] {
  * 防大卡：单组超过 MAX_RECORDS_PER_CARD 按序均分，后续段 subject/attributeKey 加 #2/#3 后缀，
  * 各自独立幂等（否则第二段会复用第一段的卡，又把巨卡合回来）。
  */
-export function groupByAttribute(
+export async function groupByAttribute(
   memories: MemoryRecord[],
   cfg: ConsolidationConfig = DEFAULT_CONSOLIDATION_CONFIG,
   log?: { warn?: (msg: string) => void },
   options: AttributeGroupingOptions = {},
-): ConsolidationGroup[] {
+): Promise<ConsolidationGroup[]> {
   const list = Array.isArray(memories) ? memories : [];
   const minCos =
     typeof options.minCos === "number" && Number.isFinite(options.minCos)
@@ -301,7 +359,7 @@ export function groupByAttribute(
     byKey.set(k.key, g);
   }
   const pending: PendingGroup[] = [...byKey.values()];
-  for (const cluster of clusterByEmbedding(pool, minCos, options.vectors)) {
+  for (const cluster of await clusterByEmbedding(pool, minCos, options.vectors)) {
     pending.push({ subject: poolSubjectOf(cluster), memories: cluster });
   }
 

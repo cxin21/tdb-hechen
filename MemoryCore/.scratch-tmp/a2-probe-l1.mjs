@@ -1,0 +1,10 @@
+import { DatabaseSync } from 'node:sqlite';
+const db=new DatabaseSync('D:/TDB/data/vectors.db',{readOnly:true});
+const rows=db.prepare('SELECT record_id,team_id,user_id,agent_id,valence,arousal,occurred_at,created_time,updated_time,substr(content,1,40) c FROM l1_records WHERE valence IS NOT NULL ORDER BY updated_time DESC LIMIT 8').all();
+console.log('recent_valence', JSON.stringify(rows,null,1));
+const cnt=db.prepare('SELECT team_id,user_id,agent_id,COUNT(*) n,MIN(updated_time),MAX(updated_time) FROM l1_records WHERE valence IS NOT NULL GROUP BY 1,2,3').all();
+console.log('by_tenant', JSON.stringify(cnt));
+const t=db.prepare("SELECT record_id,valence,arousal,occurred_at,created_time,updated_time,substr(content,1,40) c FROM l1_records WHERE team_id='team-2k12lgb650' AND user_id='usr-2m7b1144d9' AND agent_id='agt-2m7buribzz' AND valence IS NOT NULL ORDER BY updated_time DESC LIMIT 12").all();
+console.log('tenant_recent', JSON.stringify(t,null,1));
+const sc=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'soul_%'").all().map(r=>r.name);
+console.log('soul_tables', sc.join(','));

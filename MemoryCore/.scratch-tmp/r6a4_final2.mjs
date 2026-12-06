@@ -1,0 +1,10 @@
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const t='team-2k12lgb650', u='usr-2m7b1144d9';
+const q=(s,...p)=>{try{return db.prepare(s).all(...p)}catch(e){return [{err:String(e.message)}]}};
+console.log('SNAP_TRIGGERS', JSON.stringify(q("select trigger, count(*) n, min(ts) mn, max(ts) mx from soul_snapshots where team_id=? group by trigger order by n desc limit 10", t)));
+console.log('SNAP_LAST', JSON.stringify(q("select version, ts, trigger, substr(content_hash,1,12) h from soul_snapshots where team_id=? order by version desc limit 10", t)));
+console.log('SNAP_3H', JSON.stringify(q("select count(*) n, min(ts) mn, max(ts) mx from soul_snapshots where team_id=? and ts >= 1763596800000", t)));
+console.log('EPIS_LAST', JSON.stringify(q("select episode_id, at, kind, title, session_id from soul_episodes where team_id=? order by at desc limit 6", t)));
+console.log('MOODEV_LAST', JSON.stringify(q("select at, kind, label, delta_valence from soul_mood_events where team_id=? order by at desc limit 6", t)));
+console.log('EVENTS_LAST', JSON.stringify(q("select event_id, at, action, object, session_id from soul_events where team_id=? order by at desc limit 6", t)));

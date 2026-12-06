@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Outbox } from '../src/outbox.js';
 
@@ -22,6 +22,8 @@ function makeOutbox(overrides: Partial<{
   maxBackoffMs: number;
   maxEntries: number;
   maxBytes: number;
+  maxDeadEntries: number;
+  maxDeadBytes: number;
   maxHolds: number;
   deliver: (entry: any) => Promise<any>;
   path: string;
@@ -39,6 +41,8 @@ function makeOutbox(overrides: Partial<{
     maxBackoffMs: overrides.maxBackoffMs,
     maxEntries: overrides.maxEntries,
     maxBytes: overrides.maxBytes,
+    maxDeadEntries: overrides.maxDeadEntries,
+    maxDeadBytes: overrides.maxDeadBytes,
     maxHolds: overrides.maxHolds,
     now: () => clock,
     log: {
@@ -305,7 +309,7 @@ describe('outbox', () => {
     expect(outbox.has('big')).toBe(true);
   });
 
-  it('never trims the dead-letter file when the queue drops turns over capacity', async () => {
+  it('does not trim the dead-letter file when the queue drops turns over capacity', async () => {
     const path = tempPath();
     const dead = vi.fn(async () => ({ ok: false, retryable: false, reasonClass: 'auth', status: 401 }));
     const { outbox, advance } = makeOutbox({ deliver: dead, maxEntries: 2, path });
@@ -320,6 +324,51 @@ describe('outbox', () => {
 
     expect(outbox.pendingCount()).toBe(2);
     expect(outbox.deadCount()).toBe(1);
+  });
+
+  it('rotates the dead-letter file by entry count, keeping the newest rows', async () => {
+    // Measured 2026-11-27: the file had no bound at all and reached 347 MB /
+    // 1663 rows, every one of them ~208 KB. A profile must not grow an ops
+    // artifact forever, so beyond the bound the OLDEST rows go first.
+    const dead = vi.fn(async () => ({ ok: false, retryable: false, reasonClass: 'auth', status: 401 }));
+    const path = tempPath();
+    const { outbox, advance } = makeOutbox({ deliver: dead, maxDeadEntries: 2, path });
+
+    for (const key of ['k1', 'k2', 'k3', 'k4']) {
+      outbox.enqueue(key, { turnId: key });
+      await outbox.flush();
+      advance(10);
+    }
+
+    expect(outbox.deadCount()).toBe(2);
+    const rows = readFileSync(join(dirname(path), 'outbox.dead.jsonl'), 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line));
+    expect(rows.map((row: any) => row.key)).toEqual(['k3', 'k4']);
+    // Payload survives rotation: the dead letter is the ONLY replay source.
+    expect(rows[1].payload).toEqual({ turnId: 'k4' });
+  });
+
+  it('rotates the dead-letter file by bytes and never leaves it over the bound', async () => {
+    const dead = vi.fn(async () => ({ ok: false, retryable: false, reasonClass: 'auth', status: 401 }));
+    const path = tempPath();
+    const { outbox, advance } = makeOutbox({ deliver: dead, maxDeadBytes: 1200, path });
+
+    for (const key of ['b1', 'b2', 'b3', 'b4', 'b5']) {
+      outbox.enqueue(key, { turnId: key, text: 'x'.repeat(200) });
+      await outbox.flush();
+      advance(10);
+    }
+
+    const rows = readFileSync(join(dirname(path), 'outbox.dead.jsonl'), 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(5);
+    expect(Buffer.byteLength(rows.join('\n') + '\n', 'utf8')).toBeLessThanOrEqual(1200);
+    // The newest row is the one kept for sure.
+    expect(JSON.parse(rows[rows.length - 1]!).key).toBe('b5');
   });
 
   it('flushes every due entry in one pass', async () => {

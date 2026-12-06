@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 // The host hands `.volatile()` fields over as cosmokit references, not values
 // (settings form write-through). `resolvePluginConfig` unwraps them first; calling
@@ -5,10 +6,10 @@ import { dirname, join } from 'node:path';
 // baseUrl → 8420, debug → false, the config identity triple → empty.
 import { resolvePluginConfig } from './config-schema.js';
 import { combineLoggers, createDebugLog, resolveDebugLogPath } from './debug-log.js';
-// 答案口径段（task-15）：把 MemoryCore 单一源的作答纪律接到 system prompt。
-import { GUIDANCE_TEXT, GUIDANCE_VERSION } from './guidance.js';
+// P7：答案口径与记忆工具纪律不再单独成段，已并入 Core 渲染的人格九节【记忆】。
+// 这里只留版本号给 ready 行做诊断。
+import { GUIDANCE_VERSION } from './guidance.js';
 import { agentKey, sessionKey } from './ids.js';
-import { compressHeadPack, HeadPack } from './head-pack.js';
 import { applyIdentity, identityStateOf, listCandidates, resolveIdentityFromUserKey } from './identity.js';
 import { MemoryClient, type ConversationMessage, type MemoryIdentity, type RecallBlockResult, type TurnEndPayload } from './memory-client.js';
 import { defaultOutboxPath, Outbox } from './outbox.js';
@@ -16,23 +17,40 @@ import { createInjectionLog, recordInjection } from './injection-log.js';
 import { UsageRetryQueue } from './usage-retry.js';
 import {
   createPersonaCard,
+  PERSONA_PROMPT_SECTION_NAME,
   PERSONA_STATE_MAX_CHARS,
   PERSONA_STATE_SECTION_HEADER,
   type PersonaCardHandle,
 } from './persona-card.js';
+import { composePromptText, createPromptPack, type PromptPackParts } from './prompt-pack.js';
+import { createCatalogProvider, type AgentSkill } from './skill-provider.js';
+import { listKnowledgeResourcesForCatalog } from './tools/knowledge.js';
 import { recallKey, RECALL_INFLIGHT_MAX_ENTRIES, RecallCache, RecallInflight } from './recall-cache.js';
 import { clampBlockByLines, recallBlockText } from './recall-source.js';
 // One runner for the head pack and one for the volatile block: every segment
 // lives in src/segments/*.ts and self-registers (see src/segments/index.ts), so
 // this file does not grow when a new data source is added.
-import { runHeadPackSegments, runVolatileSegments, segmentSummary, type SegmentDeps } from './segments/index.js';
+import {
+  headPackSegmentSpecs,
+  runHeadPackSegments,
+  runVolatileSegments,
+  segmentSummary,
+  type SegmentDeps,
+} from './segments/index.js';
 // The L2 segment owns its own status line (task-103): the mount line and the
 // head-pack debug line both quote it, so a scene index that failed reads as
 // `l2=fail:http_404` instead of silently emptying half the head pack.
 import { l2StatusForDebug, l2StatusSummary } from './segments/l2.js';
 // Session identity (task-117 v4): chosen once in the composer chip, bound to the
 // session on its first turn and used by every later v3 call.
-import { installSessionIdentity, SessionIdentityStore, cardClearedSource } from './session-identity.js';
+// 「本次不关联」判据（m00125 拍板：declined = 一切都不注入）也要在宿主目录发布与
+// 尾段补丁两处拦，所以判据函数随 store 一起 import。
+import {
+  installSessionIdentity,
+  SessionIdentityStore,
+  cardClearedSource,
+  isDeclinedBinding,
+} from './session-identity.js';
 // 分支身份继承（B11）：父会话把自己的身份写成一条 plugin record，子会话在继承来的
 // 前缀里读回父 id —— 宿主的 UI 分支不带 header.parentSession（详见模块注释）。
 import { appendBranchIdentity, readBranchParentId, readBranchParentRecord } from './branch-identity.js';
@@ -47,7 +65,8 @@ import { SkillClient } from './skill-client.js';
 // Tool surfaces are modules too: src/tools/*.ts self-register, and the loop in
 // section 4 registers whatever the config leaves enabled.
 import { enabledToolModules } from './tools/index.js';
-import type { AgememContext, LoggerLike, ToolDefinitionShape, ToolsService } from './types.js';
+import type { ToolIdentity } from './tools/registry.js';
+import type { AgememContext, LoggerLike, SkillsService, ToolDefinitionShape, ToolsService } from './types.js';
 import { extractTurnClaim, formatVolatileBlock, installVolatile, type VolatileTurnContext } from './volatile.js';
 import { computeScene, formatSceneLine } from './scene.js';
 import { toToolEvents } from './tool-events.js';
@@ -80,6 +99,17 @@ export const name = 'tdb-agemem-dsh';
 export const inject = ['systemPrompt'];
 /** Host section order for the deployment persona suffix (this build: 10200). */
 const DEPLOYMENT_PERSONA_SUFFIX_ORDER = 10200;
+/**
+ * Budget for the one-shot wait on a COLD head pack inside the assemble hook.
+ *
+ * The pack is fetched on mount, before any agent exists, and its section getter
+ * is synchronous; a pack still in flight when the first prompt is assembled
+ * therefore stays out of that prompt for the whole first turn. Measured on
+ * session-e5565a2d (2026-11-22): the L2 index was absent from the 435785-char
+ * prompt for exactly this reason. Paid at most once per process — afterwards the
+ * pack is cached and the wait collapses to a no-op.
+ */
+const ASSEMBLE_COLD_PACK_WAIT_MS = 1500;
 /**
  * Mount-time budget for identity resolution (three sequential metadata calls).
  * Mount is one-shot, not a turn, so a short stall is acceptable — but never a
@@ -139,13 +169,6 @@ interface VolatileBlock {
     stateDropped?: string;
     /** 状态里被裁掉的行数（部分丢弃时才有）。 */
     droppedStateLines?: number;
-    /**
-     * 人格尾巴段实际进 prompt 的字符数（整段没进 prompt 就是 0，不是「不知道」）。
-     * r7a4：本地 VolatileBlock 曾经漏了这个键——volatile.ts 的 VolatileBlockResult.audit
-     * 早就有它，本地这份没有，于是「状态段缺失那一轮也要报 personaChars」这个修复
-     * 只能靠类型断言硬塞。两处类型必须同形，否则 tsc 会把语义正确的实现判成错。
-     */
-    personaChars?: number;
   };
 }
 /**
@@ -448,25 +471,62 @@ export async function apply(ctx: AgememContext, rawConfig?: unknown): Promise<vo
   };
   /** Every listener/effect this mount owns; drained on dispose (and by tests). */
   const disposers: Array<() => void> = [];
+  const identityStore = new SessionIdentityStore({
+    statePath: config.identity.rememberSession ? sessionStatePathFor(config.identity.statePath, config.writeback.outboxPath) : undefined,
+    log,
+  });
+  /**
+   * 唯一身份入口（2026-11-27 用户 m01874「保证单一身份注入」）。
+   *
+   * 会话绑定优先，没有绑定退回挂载三元组；空 teamId（用户选了「本次不关联」）
+   * 返回 undefined，调用方据此当成**没有身份**，绝不伪造一个空身份去查。
+   *
+   * 为什么必须只有这一处：这次故障就是四处各取各的造成的——记忆客户端读绑定、
+   * 卡读绑定、工具读 identityStore.get(latestSessionId)、wiki 段读 config.server，
+   * 于是同一个会话在四个地方有四个租户（wiki 段拿的是空串）。现在
+   * identityFor / cardIdentityOf / liveIdentity / SegmentDeps.identity /
+   * ToolModuleDeps.identity 全是它的薄包装。
+   *
+   * sessionId 省略时用「进程最近服务的会话」——只有真拿不到会话的调用方才这样
+   * （宿主的 skill provider options 只有 {cwd, signal}）。
+   */
+  const identityOf = (sessionId?: string): MemoryIdentity | undefined => {
+    const bound = identityStore.get(sessionId ?? latestSessionId);
+    const triple = bound ?? identity;
+    if (triple.teamId === '') return undefined;
+    return {
+      serviceId: identity.serviceId,
+      teamId: triple.teamId,
+      agentId: triple.agentId ?? '',
+      userId: triple.userId ?? '',
+      ...(bound?.taskId !== undefined ? { taskId: bound.taskId } : {}),
+    };
+  };
+  /**
+   * 「本次不关联」的会话级判据（2026-12-04 拍板：declined = 一切都不注入）。
+   * 与卡清空（personaBindTarget）同一数据源（identityStore + isDeclinedBinding），
+   * 只是有绑定行才判 declined——无绑定 / skipped / unconfigured 不受影响，那是
+   * 兜底与自愈的活，不是用户的拒绝。
+   * 消费点：技能目录 provider 运行时、readFrozenTail、repairAssembledCard。
+   */
+  const isSessionDeclined = (sessionId?: string): boolean => {
+    if (sessionId === undefined || sessionId === '') return false;
+    const binding = identityStore.get(sessionId);
+    return binding !== undefined && isDeclinedBinding(binding);
+  };
   // Session bindings live here (not in the box above): a binding overrides the
   // configured triple for ONE session and must never leak into the fallback
   // every other session relies on.
   /**
    * 这一次取卡该用哪个身份（task-32）。会话已有绑定就用绑定，否则退回挂载三元组
-   * ——与 `identityFor` 完全同一口径，避免「记忆按 A 队取、卡按 B 队取」。
+   * ——与 `identityFor` 完全同一口径（同一份 identityOf），避免「记忆按 A 队取、卡按 B 队取」。
    * 空 teamId（显式「不关联」）返回 undefined，调用方据此清卡。
    */
   const cardIdentityOf = (sessionId: string): string | undefined => {
-    const bound = identityStore.get(sessionId);
-    const triple = bound ?? identity;
-    if (triple.teamId === '') return undefined;
-    return triple.teamId + '/' + (triple.userId ?? '') + '/' + (triple.agentId ?? '');
+    const triple = identityOf(sessionId);
+    if (triple === undefined) return undefined;
+    return triple.teamId + '/' + triple.userId + '/' + triple.agentId;
   };
-
-  const identityStore = new SessionIdentityStore({
-    statePath: config.identity.rememberSession ? sessionStatePathFor(config.identity.statePath, config.writeback.outboxPath) : undefined,
-    log,
-  });
   let warnedUnbound = false;
   let warnedNoIdentity = false;
   const client = new MemoryClient({
@@ -999,11 +1059,10 @@ const gatePending = new Set<string>();
       } catch (error) {
         log?.debug?.('agemem: outbox flush after binding failed', error);
       }
-      // The head pack is frozen once fetched; it was built with the mount triple,
-      // so a session that just got bound must refetch instead of serving the
-      // wrong team's persona/scene index for the rest of the session.
-      headPack.invalidate();
-      void headPack.refresh();
+      // 尾段两节是按挂载三元组取的团队级内容，会话刚绑上新的身份就必须重取，
+      // 否则整段会拿上一个团队的知识库和技能目录。人格九节来自卡，不受影响。
+      promptPack.invalidate();
+      void promptPack.refresh();
       // 人格卡（task-32）：绑定完成的这一刻取卡，并**覆盖**该会话上一份。
       // 三种结果见 personaBindTarget 的注释：取卡 / 清卡 / 保留现状。
       const target = personaBindTarget(binding);
@@ -1019,6 +1078,11 @@ const gatePending = new Set<string>();
     },
   });
   disposers.push(() => sessionIdentity.dispose());
+  // V-3 首轮屏障（2026-11-27）：身份解析的输入只有 userKey，进程内不变，可输入
+  // 一分钟里不会有第二个值。挂载后立刻在后台跑一次，把这个「每个新会话都要重跑
+  // 一遍、实测 8.5 秒」的往返前移到用户还没开口的时候；失败静默，真正的绑定仍由
+  // 会话自己的 ensureBound 完成（缓存未命中时它照样走完整路径）。
+  void sessionIdentity.warm();
   // The settings page's "TDB 服务栈" reads `/tdb-lifecycle/*` on this origin; the
   // proxy forwards it to the lifecycle bundle's loopback control plane. Nothing
   // here spawns, probes or stops a service.
@@ -1041,38 +1105,157 @@ const gatePending = new Set<string>();
   // (force-archive is session-scoped); everything else takes the session from
   // the event or turn context it is already handling.
   let latestSessionId: string | undefined;
+  /**
+   * 最近一个**带着绑定**的会话：目录（skill provider）与知识工具都拿不到 session id
+   * （provider 的 options 只有 {cwd, signal}），只能退到「这个进程最近服务的会话」。
+   * 绑定优先于挂载三元组，与 identityFor / cardIdentityOf 同一口径；空 teamId
+   * （显式不关联）返回 undefined，调用方据此当成「没有身份」，绝不拿别人的租户去查。
+   */
+  const liveIdentity = (sessionId?: string): ToolIdentity | undefined => {
+    const triple = identityOf(sessionId);
+    if (triple === undefined) return undefined;
+    return {
+      teamId: triple.teamId,
+      ...(triple.userId !== '' ? { userId: triple.userId } : {}),
+      ...(triple.agentId !== '' ? { agentId: triple.agentId } : {}),
+      ...(triple.serviceId !== '' ? { serviceId: triple.serviceId } : {}),
+    };
+  };
   const segmentDeps: SegmentDeps = {
     client,
     config,
     log,
     skillClient,
     sessionId: () => latestSessionId,
+    // 段与工具、客户端共用一个身份解析（2026-11-27 m01874）。wiki 段此前直接读
+    // config.server.teamId，会话绑了 team-2k12lgb650 它却搜空串。
+    identity: (sessionId) => identityOf(sessionId),
   };
-  const headPack = new HeadPack({
-    fetchHeadPack: async () => {
-      // Segments, not one blob: every provider self-registers in
-      // src/segments/*.ts and this runner owns the budget, the truncation and
-      // the failure isolation (a dead segment contributes zero characters, it
-      // never empties the pack).
-      const { text, segments } = await runHeadPackSegments(segmentDeps, config.headPack.maxChars);
-      log?.debug?.('agemem: head pack composed', {
-        segments: segmentSummary(segments),
-        chars: text.length,
-        budget: config.headPack.maxChars,
-        // Four states, same vocabulary as the mount line: ok(N,chars) / empty /
-        // truncated(0,dropped) / fail:<reason>. Absent only when the segment
-        // never ran (disabled, or this is the first fetch of the process).
-        l2: l2StatusForDebug(),
-      });
-      return text.trim() === '' ? undefined : text;
+  /**
+   * 技能目录改由宿主的 <available_skills> 承载（见 src/skill-provider.ts）。
+   *
+   * 为什么不自己拼字符串：宿主的目录是**持久 user 消息**，按 digest 才追加；
+   * 插件拼的那段在系统提示词里，每题重发，技能一多就把预算吃光。注册 provider
+   * 后宿主负责校验、去重、分层遮蔽，我们只交候选。
+   *
+   * 收口：SkillLookupOptions 只有 {cwd, signal}，provider 拿不到 agent id，
+   * 所以按 agent 收口必须在这里闭包捕获 —— config.server.agentId。core 侧
+   * /v3/skill/list 不传 filters 时会用请求体 echo 的 agent_id 当 owner_agent_id
+   * （MemoryCore/src/core/skill/skill-core.ts:480-499），所以目录自然只剩本 agent。
+   */
+  const catalogDeps = {
+    listSkills: async () => {
+      const listed = await skillClient.list({ limit: 400 });
+      if (!listed.ok || listed.data === undefined) {
+        // 失败只记 debug：目录是可选增益，取不到就不进候选，不影响人格与记忆。
+        log?.debug?.('agemem: catalog list failed', listed.error ?? listed.code ?? 'unknown');
+        return [];
+      }
+      const rows = Array.isArray(listed.data) ? listed.data : [];
+      const skills: AgentSkill[] = [];
+      for (const row of rows) {
+        const skillId = typeof row.skill_id === 'string' ? row.skill_id : '';
+        const name = typeof row.name === 'string' ? row.name : '';
+        // 宿主 validateCandidate 要求 description 非空，空描述在这里就丢掉，
+        // 否则一条坏数据会让整个 provider.list 抛错、目录整块消失。
+        const description = typeof row.description === 'string' ? row.description.trim() : '';
+        if (skillId === '' || name === '' || description === '') continue;
+        const version = typeof row.version === 'number' && Number.isFinite(row.version) ? row.version : undefined;
+        skills.push(version === undefined ? { skillId, name, description } : { skillId, name, description, version });
+      }
+      return skills;
     },
-    maxChars: config.headPack.maxChars,
+    readSkill: async (skillId: string) => {
+      const got = await skillClient.get(skillId, { includeContent: true });
+      if (!got.ok || got.data === undefined) return undefined;
+      const content = typeof got.data.content === 'string' ? got.data.content : '';
+      return content === '' ? undefined : content;
+    },
+    // 知识资源腿（kb-*）：之前只接了技能，目录里因此从来没有 wiki / code-graph。
+    // 取不到身份或取不到资源都返回空数组（不抛），一条坏服务不影响技能那条腿。
+    listResources: () =>
+      listKnowledgeResourcesForCatalog({
+        call: (path, body, options) => client.v3(path, body, options),
+        identity: liveIdentity,
+        log,
+      }),
+    log,
+  };
+  /**
+   * 同一进程里每个 agent 各注册一次（agent.ctx 决定落在哪个 scope 层）。
+   * cordis 会把 service 方法里的 this.ctx 重绑成调用方 ctx（cordis/src/utils.ts:170-203
+   * 的 tracker 分支），所以这里必须走 agent.ctx.get('skills')，落进该 agent 的层，
+   * agent 释放时 disposer 跟着回收。
+   */
+  const providerOwner = 'agemem-wiki';
+  const skillProviders = new Map<string, () => void>();
+  const registerCatalogForAgent = (agent: unknown): void => {
+    if (!config.skill.enabled) return;
+    const sid = sessionIdOf(agent) ?? '';
+    if (sid !== '' && skillProviders.has(sid)) return;
+    const agentCtx = (agent as { ctx?: { reflect?: { get(name: string): unknown } } } | undefined)?.ctx;
+    if (agentCtx === undefined || agentCtx === null) {
+      log?.debug?.('agemem: agent has no ctx; skill catalog stays on the plugin context');
+      return;
+    }
+    let skills: SkillsService | undefined;
+    try {
+      const found = agentCtx.reflect?.get('skills');
+      skills = (found as SkillsService | undefined) ?? undefined;
+    } catch {
+      skills = undefined;
+    }
+    if (skills === undefined || typeof skills.registerProvider !== 'function') {
+      log?.debug?.('agemem: skills service unavailable on agent ctx; catalog not registered');
+      return;
+    }
+    try {
+      // 2026-12-04 拍板：declined 会话连技能/知识目录也不注入。注册照旧（绑定在
+      // agent/created 时多半还没落库，撤 provider 反而要应付 409），拦截放在
+      // list 运行时：declined → 两腿都空 → 宿主目录未发布不发布（dsh-tool-skill
+      // lib/index.js:956）、已发布则 digest 变化触发 replacement 空目录撤回（:951-959）。
+      // 首轮竞态最坏泄漏一次清单，次轮自愈。绕包只挡目录腿，readSkill 不经过它。
+      const depsForSession: typeof catalogDeps =
+        sid === ''
+          ? catalogDeps
+          : {
+              ...catalogDeps,
+              listSkills: async () => (isSessionDeclined(sid) ? [] : await catalogDeps.listSkills()),
+              listResources: async () => (isSessionDeclined(sid) ? [] : await catalogDeps.listResources()),
+            };
+      const dispose = skills.registerProvider((control) =>
+        createCatalogProvider(depsForSession, providerOwner, 'agemem', 10),
+      );
+      if (sid !== '') skillProviders.set(sid, dispose);
+      else disposers.push(dispose);
+      log?.debug?.('agemem: skill catalog provider registered', { sessionId: sid });
+    } catch (error) {
+      log?.warn?.('agemem: skill catalog provider registration failed', error);
+    }
+  };
+  // P7：人格段之后只剩记忆场景索引一节。技能清单已改由宿主自己的
+  // <available_skills> 目录承载（见 src/skill-provider.ts 与下面的 agent/created
+  // 注册点），知识库清单也随【工具注入】整段撤出 —— 工具还在，靠名字发现。
+  // 数据是团队级的，与具体会话无关，所以按团队缓存、不跟卡版本抖动。
+  const renderPromptTail = async (): Promise<PromptPackParts> => {
+    // 一个 opted-out 用户（session_init default_associate=0）不该产生任何
+    // 团队级读请求。闸门放在这里，覆盖挂载、turn/start 与渲染三条路径。
+    if (!(await warmupAllowed())) return { scenes: '' };
+    // 长期记忆场景索引：自带 `## 长期记忆 · 场景索引（L2）` 标题，原样接在人格段后面。
+    // 2026-11-26：「关于对面」改由 Core 的十节人格负责（人名/关系/在意的事），
+    // 这里不再把它塞到【关于对面】标题底下。
+    const l2Specs = headPackSegmentSpecs().filter((spec) => spec.name === 'l2');
+    const l2 = await runHeadPackSegments(segmentDeps, config.headPack.l2Chars, l2Specs);
+    log?.debug?.('agemem: prompt tail composed', {
+      scenes: segmentSummary(l2.segments),
+      chars: l2.text.length,
+      l2: l2StatusForDebug(),
+    });
+    return { scenes: l2.text };
+  };
+  const promptPack = createPromptPack({
+    fetchParts: renderPromptTail,
     refreshMs: config.headPack.refreshMs,
-    fallbackText: config.headPack.fallbackText,
-    // An opted-out user (session_init default_associate=0) must cause no
-    // team-scoped read at all -- not at mount, not on turn/start, not from the
-    // section render. One gate inside the pack covers every one of those paths.
-    allowFetch: warmupAllowed,
     log,
   });
   // 4. One-shot reachability probe. Started here so it overlaps the rest of the
@@ -1184,6 +1367,36 @@ const gatePending = new Set<string>();
   } catch (error) {
     log?.debug?.('agemem: prewarm watch unavailable', error);
   }
+  // 1c. 尾段（L2 场景索引）**按会话冻结**。2026-11-27（前缀稳定性）：这一段拼在
+  // system prompt 的末尾，它一变，宿主的前缀缓存从这一字节起全部失效——连整段
+  // 对话历史一起重新 prefill，这不是「多花一点」，而是整轮上下文重算。而它是
+  // 团队级、按 refreshMs 刷新的活数据，实测同卡同版本下 167s 就变一次。（塌成
+  // 空串那一半已在 prompt-pack 里堵住：空结果不覆盖上一版；这里治的是「真变了」。）
+  // 团队级刷新不能停（新会话要拿到新的场景索引），所以冻结做在**会话维度**：
+  // 一个会话第一次读到非空尾段就锁住，压缩时解锁——那一刻上下文本来就要重建，
+  // 前缀缓存本来就已经作废。新场景不会因此丢失：每轮 volatile 召回照旧把本轮
+  // 相关记忆带进尾部，那条消息本来就每轮不同。
+  // 与卡的冻结语义（task-32：卡只在绑定与压缩后写入）对齐，同一会话内整段
+  // system prompt 的字节因而不动。
+  const frozenTails = new Map<string, string>();
+  const FROZEN_TAILS_MAX = 128;
+  const readFrozenTail = (sessionId?: string): string => {
+    // 2026-12-04 拍板：declined 会话连尾段也不注入。判据放在冻结查找之前——
+    // 不读 live、不写冻结表，getter（personaCard.readTail）与 assemble 补丁
+    // 两个消费点被同一道闸拦住。空 sid 维持原样（那是宿主级调用）。
+    if (isSessionDeclined(sessionId)) return '';
+    const live = promptPack.current();
+    if (sessionId === undefined || sessionId === '') return live;
+    const frozen = frozenTails.get(sessionId);
+    if (frozen !== undefined && frozen !== '') return frozen;
+    if (live === '') return '';
+    frozenTails.set(sessionId, live);
+    if (frozenTails.size > FROZEN_TAILS_MAX) {
+      const oldest = frozenTails.keys().next();
+      if (oldest.done !== true) frozenTails.delete(oldest.value);
+    }
+    return live;
+  };
   // 2a. 人格卡（spec v3.7 §2，S2）：通道 A 整卡进稳定前缀，通道 B 每轮尾部
   // 追加心境 + 未完的事。两条都是只读、fail-open：Core 读不到时保持上一版文本
   // （冷启动就是空串），不阻断会话。
@@ -1201,7 +1414,13 @@ const gatePending = new Set<string>();
         timeoutMs: Math.min(2000, config.server.requestTimeoutMs),
         sessionId,
       });
-      if (!result.ok) return { reason: result.reason, status: result.status };
+      if (!result.ok) {
+        return {
+          reason: result.reason,
+          status: result.status,
+          ...(result.detail === undefined ? {} : { detail: result.detail }),
+        };
+      }
       return result.card;
     },
     // P2-C：带会话键取卡 —— Core 用 session 反查该会话最近一条事件的
@@ -1213,10 +1432,26 @@ const gatePending = new Set<string>();
         sessionId: params.sessionId,
         participants: params.participants,
       });
-      if (!result.ok) return { reason: result.reason, status: result.status };
+      if (!result.ok) {
+        return {
+          reason: result.reason,
+          status: result.status,
+          ...(result.detail === undefined ? {} : { detail: result.detail }),
+        };
+      }
       return result.card;
     },
-    fetchTurn: (sessionId?: string) => client.soulTurn({
+    // ADR-0032 E7：这一跳要带本轮原话去自评（Core 死线 = 550 读库 + 1500 自评）。
+    // 800ms 会把自评必然掐死，情绪段每轮缺席等于没接；放到 2600（Core 2500 死线 + 余量）。
+    fetchTurn: (sessionId?: string, message?: string, turnId?: string) => client.soulTurn({
+      timeoutMs: Math.min(2600, config.server.requestTimeoutMs),
+      sessionId,
+      ...(message === undefined ? {} : { message }),
+      ...(turnId === undefined ? {} : { turnId }),
+    }),
+    // A4r3：轻量版本探针。只要 version/hash/chars，几十字节，不渲染整卡；
+    // 探不到就返回 undefined，refreshIfStale 回落到卡龄兜底，绝不因为探不到就清卡。
+    fetchCardMeta: (sessionId?: string) => client.soulCardMeta({
       timeoutMs: Math.min(800, config.server.requestTimeoutMs),
       sessionId,
     }),
@@ -1232,14 +1467,18 @@ const gatePending = new Set<string>();
     // task-32：section getter 靠它把卡落到**当前**会话上（宿主拼提示词时
     // 传进来的 agent）。取不到会话键就注入空串——没有「最近绑定会话」兜底。
     resolveSession,
+    // P7：这一段 = 人格九节 + 【关于对面】+ L2 场景索引尾段。尾段是团队级的、
+    // 5 分钟刷新，所以同步读缓存（绝不 await——宿主渲染 section 时是同步求值的）。
+    readTail: (sessionId?: string) => readFrozenTail(sessionId),
     log,
   });
   try {
     const base = ctx.systemPrompt.getSectionOrder?.('DEPLOYMENT_PERSONA_SUFFIX') ?? DEPLOYMENT_PERSONA_SUFFIX_ORDER;
-    // P1-2：installSection 内部注册**两个** section —— 身份段固定 order 1
-    // （PERSONA_IDENTITY_ORDER，紧跟 DEPLOYMENT_PERSONA_PREFIX=0、早于
-    // WORKING_DIRECTORY=100/SANDBOX_POLICY=110 等宿主段），末尾锚沿用这里的尾部 order
-    // （base + orderOffset + 2，历史之后仍要保留的提醒）。返回值是组合 disposer。
+    // P7（用户裁决 2026-11-25）：注入面只注册**一个** section，段内是分节 MD。
+    // 人格九节由 Core 渲染（GET /v3/soul/card 的 prompt 字段），尾段两节由
+    // readTail 拼上。旧的 persona-self / format-contract / answer-guidance /
+    // head-pack 四段全部退场，不留回退。
+    // order 仍在尾部：人格要排在宿主那些工作目录/沙箱段之后，跟历史位置一致。
     disposers.push(personaCard.installSection(ctx, base + config.headPack.orderOffset + 2));
     // task-32：这里**不**取卡。取卡的唯一时机是「会话选好 agent、绑定完成」，
     // 由 onBound 触发；启动时预热会拿到上一次会话/挂载三元组的卡，正是串卡来源。
@@ -1257,7 +1496,10 @@ const gatePending = new Set<string>();
    * `agent/created` 在 turn 之前触发（@deepseek-ai/dsh-agent/lib/index.js:581
    * `announce()`），且实测能在 turn 之外弹窗并等到人的选择（18:35:04 那条
    * `bind-probe ms=12127`）。卡因此在**第一次 assemble 之前**就进了 map，section
-   * getter 成为唯一渲染者 —— 不再需要任何「事后补写提示词」的路径。
+   * getter 成为主渲染者。但那不是宿主的硬保证：2026-11-22 09:45:49 的
+   * session-e5565a2d 就是 getter 先读到 no-card、209ms 后才 card-bound，
+   * 首轮提示词里一个字都没有 —— 所以 §1b 的 `system-prompt/assemble` 补写
+   * 作为兜底存在，只补空段、永不覆盖 getter 的文本。
    *
    * 四种走法，都是现取、都不读缓存：
    *   - 已经有卡：不动（同一会话的后续 turn 不会二次取卡）；
@@ -1333,6 +1575,9 @@ const gatePending = new Set<string>();
     disposers.push(ctx.on('agent/created', (payload: { agent?: unknown; signal?: unknown } | undefined) => {
       const agent = payload?.agent;
       if (agent === undefined || agent === null) return;
+      // 同步注册：agent/created 的监听器在 agent 发布前串行跑完（宿主文档
+      // asar 348157），所以第一轮目录发布时 provider 已经在层里了。
+      registerCatalogForAgent(agent);
       const sid = sessionIdOf(agent);
       const startedAt = Date.now();
       void (async () => {
@@ -1360,53 +1605,176 @@ const gatePending = new Set<string>();
   } catch (error) {
     log?.warn?.('agemem: agent/created bind unavailable; personas will only bind at pre-step', error);
   }
-  // 1. Answer-guidance section (task-15): the memory answer discipline the
-  // MemoryCore read path already injects (answer-guidance + memory-tools-guide).
+  // 1. 注入面尾段预热（P7）。
   //
-  // Placement: its own section with order = head pack offset + 1, i.e. immediately
-  // after the head pack, rather than appended to the head-pack text, because
-  //   (a) the head pack is a fetched artifact that is empty until the first fetch
-  //       succeeds — and stays empty when the core is unreachable. Guidance must
-  //       survive exactly those cases;
-  //   (b) the head pack is frozen per session and refetched on compaction, while
-  //       this text is static, so it needs none of that refresh machinery.
-  // It must NOT ride in the volatile block: that block is appended as a durable
-  // `user/message` event (src/volatile.ts), and a system-level norm must not become
-  // user input history.
+  // 旧的 answer-guidance 与 head-pack 两个 section 已经不注册：前者并进了 Core
+  // 渲染的【记忆】节，后者并进了同一段人格之后的【关于对面】。
+  // 这里只剩一件事——把尾段的内容先取一次，让第一轮 assemble 就能拿到；
+  // 取不到也只是一段少一节，人格九节照常。
+  void promptPack.refresh();
+
+  // 1b. Assemble-time repair of the card sections (and the head pack).
   //
-  // Registration order vs prompt order: the host sorts sections by `order`, so
-  // registration sequence does not affect the rendered prompt. We still register
-  // guidance FIRST so the head pack stays the newest registered section, which is
-  // what hosts (and our test helper) inspect when they look at the last section.
+  // The host assembles the system prompt BEFORE it dispatches `agent/pre-step`
+  // (dsh-agent-loop's preStep: `systemPrompt.assemble(...)`, then
+  // `dispatch.waterfall('agent/pre-step', …)`), and the picker binds the card for
+  // a brand-new session inside pre-step. So on the very first turn the section
+  // getters run while the session still has "no card yet". Measured 2026-11-22 on
+  // session-e5565a2d: section-read(identity+anchor) at 09:45:49.431 with
+  // reason=no-card, card-bound at 09:45:49.640 — 209ms too late. The user asked
+  // 「你是谁」 and got the bare harness identity, because the card existed but
+  // never reached that prompt. task-34 removed a hook like this as dead code; the
+  // measurement says the ordering it assumed (card before first assemble) is not
+  // what this build does.
+  //
+  // `assemble()` hands the section list to the `system-prompt/assemble` waterfall
+  // and only calls `renderPrompt` afterwards (in step()), so rewriting `text`
+  // here is what the model actually reads.
+  //
+  // Rules, in order of importance:
+  //  1. NEVER overwrite a non-empty section: the getter is the primary renderer,
+  //     and a prompt carrying two different identities is worse than one.
+  //  2. Repair only the session the assembly is for (`context.agent`), so a
+  //     subagent never picks up its parent's card mid-flight.
+  //  3. `{ global: true }` — the root scope is filtered out of events dispatched
+  //     on an agent scope, and assemble runs on the agent scope (cordis
+  //     dispatch(): `hook.global || !filter || filter.call(...)`).
+  //  4. Fail open: a broken hook costs the card, never the turn.
   try {
-    const guidanceBase = ctx.systemPrompt.getSectionOrder?.('DEPLOYMENT_PERSONA_SUFFIX') ?? DEPLOYMENT_PERSONA_SUFFIX_ORDER;
+    type AssembledSection = { name?: unknown; text?: unknown } & Record<string, unknown>;
+    type Patch = {
+      name: string;
+      text: string;
+      label: 'prompt';
+      version?: number;
+      cardHash?: string;
+    };
+    const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
+    const isEmptyText = (value: unknown): boolean => typeof value !== 'string' || value.trim() === '';
+
+    /** Fill the sections the getters left empty; return the (possibly) new assembly. */
+    const repairAssembledCard = (assembled: unknown, context: unknown): unknown => {
+      const sections = (assembled as { sections?: unknown } | undefined)?.sections;
+      if (!Array.isArray(sections)) return assembled;
+      const sid = sessionIdOf((context as { agent?: unknown } | undefined)?.agent);
+      if (sid === undefined) return assembled;
+      // 2026-12-04 拍板：declined 会话不补尾段。没有卡 + 不补 = 该节保持 getter
+      // 产出的空字节（readFrozenTail 已拦），prompt 里不再出现任何 agemem 注入。
+      if (isSessionDeclined(sid)) return assembled;
+      const patches: Patch[] = [];
+      const snapshot = personaCard.snapshot(sid);
+      // P7：注入面只有一段，补的必须是 getter 会产出的同样字节——人格九节加同一份
+      // 尾段，所以复用 composePromptText，绝不自己拼。没有卡时人格九节是空的，但
+      // 尾段（关于对面 / L2 索引）仍然该出现：getter 在 no-card 分支也返回它。
+      const promptText = snapshot === undefined ? '' : textOf(snapshot.prompt?.text);
+      const composed = composePromptText(promptText, promptPack.current());
+      if (composed !== '') {
+        patches.push({
+          name: PERSONA_PROMPT_SECTION_NAME,
+          text: composed,
+          label: 'prompt',
+          ...(snapshot === undefined ? {} : { version: snapshot.version, cardHash: snapshot.textHash }),
+        });
+      }
+      if (patches.length === 0) return assembled;
+      const patched: string[] = [];
+      const nextSections = sections.map((section: unknown) => {
+        const candidate = (section ?? {}) as AssembledSection;
+        const patch = patches.find((entry) => entry.name === candidate.name && isEmptyText(candidate.text));
+        if (patch === undefined) return section;
+        patched.push(patch.name);
+        return { ...candidate, text: patch.text };
+      });
+      if (patched.length === 0) return assembled;
+      for (const patch of patches) {
+        if (!patched.includes(patch.name)) continue;
+        recordInjection(injectionLog, {
+          event: 'section-read',
+          sessionId: sid,
+          section: patch.label,
+          chars: patch.text.length,
+          hash: createHash('sha256').update(patch.text, 'utf8').digest('hex'),
+          via: 'assemble-hook',
+          sidSource: 'context-agent',
+          sidField: 'agent.id',
+          ...(patch.version === undefined ? {} : { version: patch.version }),
+          ...(patch.cardHash === undefined ? {} : { cardHash: patch.cardHash }),
+        });
+      }
+      return { ...(assembled as Record<string, unknown>), sections: nextSections };
+    };
+
+    // The hook runs BEFORE next() on purpose. The section getters are evaluated
+    // inside assemble(), i.e. before this waterfall, so waiting for next() would
+    // only ever repair an assembly whose getters already ran — fine for the
+    // repair path, useless for the actual race. Bound here, the getters see the
+    // card on their own and the repair below stays a fallback.
+    //
+    // This is also the only place a brand-new session can bind before its first
+    // prompt: agent/created fires while the session has no identity yet, and
+    // pre-step runs after assemble.
+    let coldPackWaited = false;
+    const waitForColdPack = async (): Promise<void> => {
+      if (coldPackWaited) return;
+      coldPackWaited = true;
+      if (!config.headPack.enabled) return;
+      // 冷启动：尾段还没落地时等一下，让第一轮 assemble 就能带上【关于对面】。
+      // 等不到也只是一段少一节，人格九节照常。
+      if (promptPack.peek().trim() !== '') return;
+      await settleWithin(promptPack.refresh(), ASSEMBLE_COLD_PACK_WAIT_MS);
+    };
+
+    // One attempt per session. assemble runs on EVERY step, and a session that
+    // legitimately has no card (user declined, no team, ambiguous candidates)
+    // would otherwise pay the candidate lookup twice per step — once here and
+    // once in pre-step. pre-step keeps retrying, exactly as before; this hook
+    // only ever needs to win the very first race.
+    const assembleBindTried = new Set<string>();
+    const bindBeforeAssemble = async (context: unknown): Promise<void> => {
+      await waitForColdPack();
+      const agent = (context as { agent?: unknown } | undefined)?.agent;
+      if (agent === undefined || agent === null) return;
+      const sid = sessionIdOf(agent);
+      if (sid === undefined) return;
+      if (personaCard.currentFor(sid) !== '') return;
+      if (assembleBindTried.has(sid)) return;
+      if (assembleBindTried.size > 2000) assembleBindTried.clear();
+      assembleBindTried.add(sid);
+      try {
+        // Bounded: the picker may have to ask the Core who this user is, and the
+        // prompt is waiting. Abandoning the wait does not cancel the bind — it
+        // continues and either lands during `next()` (the repair below picks it
+        // up) or binds at pre-step as it always did.
+        await settleWithin(sessionIdentity.ensureBound(agent), IDENTITY_RESOLUTION_BUDGET_MS);
+        const pending = pendingBinds.get(sid);
+        if (pending !== undefined) await settleWithin(pending, config.server.requestTimeoutMs);
+      } catch (error) {
+        log?.debug?.('agemem: pre-assemble bind failed; the card will bind at pre-step', error);
+      }
+    };
+
     disposers.push(
-      ctx.systemPrompt.section({
-        name: 'tdb-agemem:answer-guidance',
-        order: guidanceBase + config.headPack.orderOffset + 1,
-        interpolate: false,
-        text: GUIDANCE_TEXT,
-      }),
+      ctx.on(
+        'system-prompt/assemble',
+        async (assembled: unknown, context: unknown, next: () => Promise<unknown>) => {
+          try {
+            await bindBeforeAssemble(context);
+          } catch (error) {
+            log?.debug?.('agemem: pre-assemble bind threw; continuing with whatever is bound', error);
+          }
+          const result = await next();
+          try {
+            return repairAssembledCard(result, context);
+          } catch (error) {
+            log?.debug?.('agemem: assemble-time card repair failed; using the assembly as given', error);
+            return result;
+          }
+        },
+        { global: true },
+      ),
     );
   } catch (error) {
-    log?.warn?.('agemem: answer-guidance section registration failed; continuing without it', error);
-  }
-  // 2. Head pack section (stable prefix, frozen within a session).
-  if (config.headPack.enabled) {
-    try {
-      const base = ctx.systemPrompt.getSectionOrder?.('DEPLOYMENT_PERSONA_SUFFIX') ?? DEPLOYMENT_PERSONA_SUFFIX_ORDER;
-      const dispose = ctx.systemPrompt.section({
-        name: 'tdb-agemem:head-pack',
-        order: base + config.headPack.orderOffset,
-        interpolate: false,
-        text: () => headPack.current(),
-      });
-      disposers.push(dispose);
-      // The pack itself refuses the fetch for an opted-out user (see allowFetch).
-      void headPack.refresh();
-    } catch (error) {
-      log?.warn?.('agemem: head pack section registration failed; continuing without it', error);
-    }
+    log?.debug?.('agemem: system-prompt/assemble hook unavailable; a card bound after the first assemble will not reach the prompt', error);
   }
 
   // 2. Per-turn volatile block (appended at the tail, once per turn).
@@ -1494,12 +1862,11 @@ const gatePending = new Set<string>();
    * 文本、没有按轮求值的入口；而 volatile 本来就是「每轮追加在尾部」的通道，
    * 还带预算、去重与注入量回报。把这一行放进 volatile 不用新开通道，也不动前缀。
    *
-   * TTL 600s：同一会话 10 分钟内话术不变（spec §6 P4-B），避免每轮重算与日志噪音；
-   * 超过 TTL 或本轮明显更「收」/更「松」时才重算——重算判据只看档位，不看分数。
+   * 2026-11-27（用户 m01467）：注入面不再下发档位结论与行为指令，只交「距上一条多久」
+   * 这一件模型自己看不见的事实；档位照算，只进日志用于回放。因此 600s 记忆化也撤掉——
+   * 间隔每轮都在变，缓存只会把旧间隔当成本轮。
    */
-  const sceneMemo = new Map<string, { at: number; tone: string; line: string }>();
   const sceneRecent = new Map<string, { at: number; texts: string[] }>();
-  const SCENE_MEMO_TTL_MS = 600_000;
 
   const sceneLineFor = (sessionId: string, turnText: string): string => {
     try {
@@ -1510,11 +1877,6 @@ const gatePending = new Set<string>();
       const result = computeScene({ lastUserText: turnText, recentUserTexts, gapMs });
       const texts = [...recentUserTexts, turnText].slice(-5);
       sceneRecent.set(sessionId, { at: now, texts });
-      const memo = sceneMemo.get(sessionId);
-      if (memo !== undefined && now - memo.at < SCENE_MEMO_TTL_MS && memo.tone === result.tone) {
-        return memo.line;
-      }
-      sceneMemo.set(sessionId, { at: now, tone: result.tone, line: formatSceneLine(result) });
       log?.debug?.('agemem: scene', { tone: result.tone, chars: result.line.length, score: result.signals.score });
       return formatSceneLine(result);
     } catch {
@@ -1541,6 +1903,29 @@ const gatePending = new Set<string>();
         timeoutMs: config.volatile.recallTimeoutMs,
       });
       if (result.ok) {
+        // 2026-11-27（可观测性）：Core 在同一个响应里回了 meta（分层计数、是否
+        // 降级、以及它自己测的分段耗时 perfMs）。插件此前把 meta 整个丢掉，于是
+        // 生产上「这一轮召回降级了吗 / 慢在哪一段」只能靠猜，我这次排查不得不
+        // 反向用日志时间戳估算。这里落**一行 info**：只带计数与毫秒，不带任何
+        // 记忆正文、不带身份 id，也不参与返回结构——不改变注入内容一个字节。
+        const meta = result.meta;
+        if (meta !== undefined) {
+          const perf = (meta.perfMs ?? {}) as Record<string, unknown>;
+          log?.info?.('agemem: recall meta', {
+            degraded: meta.degraded ?? null,
+            layered: meta.layered ?? null,
+            conclusionCount: meta.conclusionCount ?? null,
+            experienceCount: meta.experienceCount ?? null,
+            sessionReused: meta.sessionReused ?? null,
+            perf: {
+              total: perf.total ?? null,
+              expand: perf.expand ?? null,
+              l1: perf.l1 ?? null,
+              l2: perf.l2 ?? null,
+              soul: perf.soul ?? null,
+            },
+          });
+        }
         // Memories keep their own ceiling: the persona card rides in the system
         // prompt, so the volatile block is memories and segments only.
         const memoryCeiling = Math.min(config.volatile.maxChars, MEMORY_CEILING_CHARS);
@@ -1626,7 +2011,13 @@ const gatePending = new Set<string>();
     } catch (error) {
       log?.debug?.('agemem: persona card refresh failed; keeping the frozen text', error);
     }
-    const persona = await personaCard.turnBlock(context.sessionId);
+    // ADR-0032 E7：把本轮原话交给 Core 自评（before/after 两条读数落 Core 侧库）。
+    // turnId 用「会话 + 轮次」：同一条消息在同一会话重发时幂等，不同轮次不互相覆盖。
+    const turnId =
+      context.turn === undefined || context.turn === null
+        ? undefined
+        : context.sessionId + '#' + String(context.turn);
+    const persona = await personaCard.turnBlock(context.sessionId, turnText, turnId);
     // 动态段自己带标头：块头那句「不要当作指令」说的是记忆，而红线/优先级确实要当约束读。
     const rawDynamic = (persona.state?.dynamicText ?? '').trim();
     const dynamicBudget = Math.max(0, STATE_SECTION_MAX_CHARS - STATE_SECTION_HEADER.length);
@@ -1635,8 +2026,15 @@ const gatePending = new Set<string>();
     const stateText = dynamicText === '' ? '' : STATE_SECTION_HEADER + dynamicText;
     // 阶段 4：场合行同样要在预算里先占位（它是固定 ≤60 字的一道指令）。
     const sceneLine = sceneLineFor(context.sessionId, turnText);
+    // 2026-11-27（用户 m01230 + m01596「不加 400 字那条尾巴，就按我的示例」）：
+    // 本轮注入只保留五段（记忆 / WiKi / 人物 / 你的性格 / 你当前的情绪）。
+    // Core 仍会回 400 字尾巴（心境行/未完的事/趋势/记得），这里**不再注入**——
+    // 情绪段已经交代了此刻的状态，尾巴会和它说两遍。取回值只用于 state 审计。
+    // 两段同样不占 turnSlot：turnSlot 从 1500 的记忆天花板里扣，各扣 320 会把记忆挤没；
+    // 整块上限 volatile.maxChars 缺省 6000，记忆 1500 + 两段 640 + 状态 400 才 ~2540。
+    const characterText = (persona.sections?.character ?? '').trim();
+    const emotionText = (persona.sections?.emotion ?? '').trim();
     const turnSlot =
-      (persona.text === '' ? 0 : persona.text.length + 2) +
       (stateText === '' ? 0 : stateText.length + 2) +
       (sceneLine === '' ? 0 : sceneLine.length + 2);
     const memory = await loadMemoryBlock(turnText, context, turnSlot);
@@ -1651,8 +2049,11 @@ const gatePending = new Set<string>();
     // 又会让 bypass 用户在本该零注入的回合收到一条消息（task-51 的判据）。
     // 状态段不算「块里本来就有东西」：场合行讲的是「这次对话在干嘛」，为状态注入它
     // 会让语义从「有记忆」变成「有状态」（第三轮评审 MINOR）。
-    if (sceneLine !== '' && (memoryText !== '' || persona.text !== '')) parts.push(sceneLine);
-    if (persona.text !== '') parts.push(persona.text);
+    if (sceneLine !== '' && memoryText !== '') parts.push(sceneLine);
+    // 2026-11-27（用户 m01230/m01596）：五段的顺序 = 记忆（WiKi/人物在 memoryText 里）
+    // → 你的性格 → 你当前的情绪。不再追加 Core 的 400 字尾巴。
+    if (characterText !== '') parts.push(characterText);
+    if (emotionText !== '') parts.push(emotionText);
     if (stateText !== '') parts.push(stateText);
     // append-only：只在尾部加，绝不改写已有内容（判据 4）。整块仍受 volatile.maxChars
     // 约束，所以极端情况下裁掉的只会是尾部，不会切断前缀。
@@ -1683,15 +2084,8 @@ const gatePending = new Set<string>();
             : stateInjected
               ? undefined
               : 'volatile-max-chars';
-    // 人格尾巴段实际进 prompt 的字符数（A5 复核）：与 Core turnChars 同定义——
-    // 同一串 assembleSoulTurn 文本、同一 400 字上限，只是再经整块 maxChars 裁一次。
-    // 整段没进就是 0，绝不拿「Core 给了多少」冒充「注入了多少」。
-    const personaChars = persona.text !== '' && text.includes(persona.text) ? persona.text.length : 0;
-    // r7a4（2026-11-20 第五轮复核）：personaChars 不能绑在「状态段存在」上。
-    // 旧实现把 personaAudit 塞进 `persona.state === undefined ? {} : …` 这条分支里，
-    // 状态段没有（或 Core 没给 state）的那一轮，人格尾巴段的字数被一起丢掉 →
+    // r7a4（2026-11-20 第五轮复核）：状态审计不绑在「有没有尾巴段」上，否则
     // Core 侧 pairs.charsVerified 结构性恒 0，看起来像「从没对上」，其实是「从没收到」。
-    // 生产 39 条 turn-append 里 36 条有 state，剩下 3 条是这条闸的牺牲品（部署副本更旧，另有其因）。
     const stateAudit =
       persona.state === undefined
         ? {}
@@ -1703,8 +2097,9 @@ const gatePending = new Set<string>();
               stateDropped,
               ...(partialDropped > 0 ? { droppedStateLines: partialDropped } : {}),
             };
-    // 报了就是「注入 0 字」（整段没进 prompt 时），不报才是「这一轮没有尾巴段」。两种语义不能混。
-    const audit = { ...stateAudit, ...(persona.text === '' ? {} : { personaChars }) };
+    // 2026-11-27（用户 m01596）：尾巴段不再注入，personaChars 一并去掉——
+    // 「这一轮没有尾巴段」是不上报，而不是报一个 0 让人以为注入失败。
+    const audit = { ...stateAudit };
     return {
       ...memory,
       text,
@@ -1757,6 +2152,9 @@ const gatePending = new Set<string>();
           void client.reportSoulInjection({ ...payload, phase: 'volatile' }, payload.sessionKey);
         },
         injectionLog,
+        // A5（F8）：turn-append / turn-skip 也带上身份三元组，否则这类行在租户 stats 里
+        // 无法归属（实测 102 行全无 identity）。与取卡身份同一口径，避免两套归属。
+        identityOf: (sid) => cardIdentityOf(sid),
         // Second line of defence (task-117): the picker listener is registered
         // first, but a step that raced it must not recall with the mount triple.
         // task-32：绑定完成之后，人格卡要先就位——本会话第一个 turn 的
@@ -1799,6 +2197,10 @@ const gatePending = new Set<string>();
         // Bounded queue: an unreachable core must not grow the JSONL forever.
         maxEntries: config.writeback.maxOutboxEntries,
         maxBytes: config.writeback.maxOutboxBytes,
+        // Bounded dead letters too (2026-11-27): it used to grow without limit
+        // (347 MB / 1663 rows observed) and every process start read it whole.
+        maxDeadEntries: config.writeback.maxDeadEntries,
+        maxDeadBytes: config.writeback.maxDeadBytes,
         deliver: (entry) => {
           const payload = entry.payload as TurnEndPayload & { kind?: string };
           // I4: a turn queued before its session had an identity is not a failed
@@ -1836,7 +2238,10 @@ const gatePending = new Set<string>();
               });
             }
             return client
-              .skillConversationAdd(skill.sessionId, skillMessages, config.server.requestTimeoutMs)
+              // writeback.timeoutMs, not the read budget: a write queued behind a
+              // cold extractor has been measured at 19.9s while the read budget is
+              // 10s. Sharing that clock dead-lettered whole turns (see config.ts).
+              .skillConversationAdd(skill.sessionId, skillMessages, config.writeback.timeoutMs)
               .then((result) => {
                 if (result.ok) {
                   if ((result.chunks ?? 1) > 1 || (result.truncated ?? 0) > 0) {
@@ -1916,7 +2321,7 @@ const gatePending = new Set<string>();
             });
           }
           return client
-            .addConversationResult(payload.sessionId, messages, config.server.requestTimeoutMs)
+            .addConversationResult(payload.sessionId, messages, config.writeback.timeoutMs)
             .then((result) => {
               if (result.ok) {
                 if ((result.chunks ?? 1) > 1 || (result.truncated ?? 0) > 0) {
@@ -1974,12 +2379,21 @@ const gatePending = new Set<string>();
                   ...hold,
                 };
               }
-              // No HTTP response at all. A connection reset / failed fetch is
-              // worth exactly ONE replay (the body may not have landed); a local
-              // timeout means it was probably in flight already, and L0 is
-              // idempotent server-side, so replaying adds load for no gain.
+              // No HTTP response at all. Both branches are worth exactly ONE
+              // replay, and for the same reason: the body may already have
+              // landed, and the core dedupes L0 by session+role+content inside a
+              // 10-minute window (gateway/v2-router.ts hasRecentL0Duplicate), so
+              // a replay inside that window cannot double-count. A local timeout
+              // used to be non-retryable because "it was probably in flight" —
+              // but 950 rows in outbox.dead.jsonl proved that reasoning wrong:
+              // the collisions were real 19.9s stalls, not late arrivals, and
+              // dropping the turn lost the whole exchange. With the write budget
+              // at writeback.timeoutMs (25s) a timeout now means a genuinely
+              // stuck core, still covered by the dedupe window for the one
+              // replay the outbox allows.
               const transportReset = (result.reason ?? '').startsWith('transport failure:');
-              const retryOnce = transportReset && entry.attempts < 1;
+              const timedOut = (result.reason ?? '').startsWith('timed out after');
+              const retryOnce = (transportReset || timedOut) && entry.attempts < 1;
               if (!retryOnce) {
                 warnOnce(
                   'write.l0',
@@ -2053,6 +2467,7 @@ const gatePending = new Set<string>();
         log,
         skillClient,
         sessionId: () => latestSessionId,
+        identity: liveIdentity,
       };
       for (const mod of toolModules) {
         let definitions: ToolDefinitionShape[] = [];
@@ -2091,7 +2506,7 @@ const gatePending = new Set<string>();
       ctx.on('session/event', (session: unknown, event: { type?: string; data?: any } | undefined) => {
         const type = event?.type;
         if (type === 'turn/start') {
-          headPack.ensureFresh();
+          promptPack.ensureFresh();
           return;
         }
         const id = sessionKey((session ?? {}) as { id?: string });
@@ -2126,8 +2541,11 @@ const gatePending = new Set<string>();
     try {
       disposers.push(
         ctx.on(event, () => {
-          headPack.invalidate();
-          void headPack.refresh();
+          promptPack.invalidate();
+          void promptPack.refresh();
+          // 压缩会重建上下文：尾段在这个点解锁（前缀缓存届时本来就已经作废），
+          // 下一个会话读到的才是新的场景索引。
+          frozenTails.clear();
           // 压缩会重建上下文：卡在这个点之后按**同一会话**重取（不换身份），
           // 新版本才可能进下一段前缀。
           if (latestSessionId !== undefined) void personaCard.refresh(latestSessionId);
@@ -2142,6 +2560,8 @@ const gatePending = new Set<string>();
   // had to read the core DB to answer "is the plugin even mounted?" — this line
   // answers it from the host log alone.
   const capabilities = [
+    // P7：注入面只剩一段（人格九节由 Core 渲染，尾段两节由插件拼）。这个开关
+    // 现在管的是尾段两节要不要取；人格九节不受它影响。
     'headPack=' + (config.headPack.enabled ? 'on' : 'off'),
     // The L2 scene index is a segment of the head pack with its own switch and
     // its own failure mode. 'pending' means the first fetch has not landed yet
@@ -2153,13 +2573,15 @@ const gatePending = new Set<string>();
     'writeback=' + (config.writeback.enabled ? 'on' : 'off'),
     'skillFeed=' + (config.writeback.enabled && config.writeback.skillFeed ? 'on' : 'off'),
     'tools=' + (config.tools.enabled && config.tools.recall ? 'on' : 'off'),
-    // The skill surface is two separate things: the head-pack listing (read)
-    // and the six write tools (destructive, opt-in). Printing one flag would
-    // hide exactly the mistake an operator must catch.
+    // The skill surface is two separate things: the host <available_skills>
+    // catalog fed by our provider (read) and the six write tools (destructive,
+    // opt-in). Printing one flag would hide exactly the mistake an operator
+    // must catch.
     'skill=' + (config.skill.enabled ? 'on' + (config.skill.allowLlmWrite ? '(write)' : '(read)') : 'off'),
-    // Per-turn capability segments (they ride the volatile block's remainder).
+    // Remaining per-turn capability segment (rides the volatile block's
+    // remainder). The knowledge resource list no longer has a segment: its
+    // tools are discovered by name.
     'wiki=' + (config.volatile.enabled && config.volatile.wiki.enabled ? 'on(' + config.volatile.wiki.maxChars + ')' : 'off'),
-    'knowledge=' + (config.volatile.enabled && config.volatile.knowledge.enabled ? 'on(' + config.volatile.knowledge.maxChars + ')' : 'off'),
   ].join(',');
   // Every budget prints as raw milliseconds. Rounding to seconds (the old
   // 'recallTimeout=2s') hid the difference between 1500 and 2500ms, which is

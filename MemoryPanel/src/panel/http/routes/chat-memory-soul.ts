@@ -284,6 +284,11 @@ export interface SoulInjectionStatsPayload {
   /** Round28：默认排除 *-test/*-key 身份，这里报被排除的 journal 行数（includeTest=1 时仍照报）。 */
   excluded?: { testRows: number };
   /**
+   * A5r3：扫描面是否被预算截断。任一为 true，上面所有计数都只是**下界**。
+   * 缺失即旧 Core 不出这段——面板显示「无数据」，绝不补成「没截断」。
+   */
+  scanTruncated?: { journal: boolean; plugin: boolean; pluginBytesSkipped: number };
+  /**
    * 插件侧分组计数：byReason 是「有身份的失败按原因分桶」，unattributed 是「没有身份、
    * 不能摊到任何租户」的集群级桶。**可选**：旧 Core 不返回 plugin 时整段不出现（不补 0）。
    */
@@ -306,12 +311,20 @@ export interface SoulInjectionStatsPayload {
     sectionReadEmptySegment: number;
     sectionReadNoSession: number;
     byReason: { http_status: number; timeout: number; empty: number; parse: number; other: number };
+    /** A5（F1）／A5r3：本租户失败行的原始串计数（bad_json / response was not an envelope / …）。 */
+    byRawReason?: Record<string, number>;
+    /** A5r3：本租户最后一次失败的时刻；旧 Core 缺键时不出键。 */
+    lastFailureAt?: string | null;
+    /** A5r3：本租户最后一次失败的归因（reason / rawReason / identity / sessionId）。 */
+    lastFailure?: { reason: string; rawReason?: string; identity?: string; keptVersion?: number; sessionId?: string } | null;
     // Round25：真实插件行不带 identity，绑定/失败只能从集群口径读。
     // cardBound/cardBoundEmpty/cardBoundFailed/byReason 是 Core 新增键；lastFailureAt 可为 null。
     unattributed: {
       sectionRead: number; noCard: number; emptySegment: number; noSession: number;
       cardBound?: number; cardBoundEmpty?: number; cardBoundFailed?: number;
       byReason?: { http_status: number; timeout: number; empty: number; parse: number; other: number };
+      /** A5r3：无身份失败行的原始串计数（集群级）。 */
+      byRawReason?: Record<string, number>;
       lastFailureAt?: string | null;
       /** Round28：无身份清卡（集群级）与「不属任何已知类别」的行——恒等式的落点。 */
       cleared?: number; unconfiguredCleared?: number; other?: number;
@@ -385,6 +398,42 @@ function numOrNull(v: unknown): number | null {
 
 function strOrNull(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+/**
+ * A5（F1）／A5r3：原始失败串计数。只收键是字符串、值是有限数的项——
+ * 计数为 0 的桶照样保留（「这一类没发生」也是读数），但非数项一律丢弃，
+ * 免得把半截结构透到页面上渲染成 NaN。
+ */
+function rawReasonMap(v: unknown): Record<string, number> {
+  const rec = asRecord(v);
+  const out: Record<string, number> = {};
+  for (const key of Object.keys(rec)) {
+    const n = intOf(rec[key]);
+    if (n !== null) out[key] = n;
+  }
+  return out;
+}
+
+/**
+ * A5r3：最后一次失败的归因。reason 缺失即整项丢弃（没有原因就没有归因，
+ * 不是「原因等于 unknown」）；其余可选字段缺省不出键，避免字段名空转。
+ */
+function lastFailureOf(v: unknown): { reason: string; rawReason?: string; identity?: string; keptVersion?: number; sessionId?: string } | null {
+  const rec = asRecord(v);
+  const reason = nonEmptyString(rec.reason);
+  if (reason === undefined) return null;
+  const rawReason = nonEmptyString(rec.rawReason);
+  const identity = nonEmptyString(rec.identity);
+  const sessionId = nonEmptyString(rec.sessionId);
+  const keptVersion = intOf(rec.keptVersion);
+  return {
+    reason,
+    ...(rawReason === undefined ? {} : { rawReason }),
+    ...(identity === undefined ? {} : { identity }),
+    ...(keptVersion === null ? {} : { keptVersion }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+  };
 }
 
 /**
@@ -482,6 +531,11 @@ function narrowStats(data: Record<string, unknown>): SoulInjectionStatsPayload {
         // 未知原因在 Core 归 other：面板要能看见，否则「有失败但四桶全 0」无法解释。
         other: intOf(br.other) ?? 0,
       },
+      // A5（F1）／A5r3：原始失败串。四桶只剩「是一类」，没有这一块就说不清是哪一种。
+      // 空对象是合法读数（窗口内没有失败），缺失才是不上报——所以只在有键时出键。
+      ...(pluginRaw.byRawReason === undefined ? {} : { byRawReason: rawReasonMap(pluginRaw.byRawReason) }),
+      ...(pluginRaw.lastFailureAt === undefined ? {} : { lastFailureAt: strOrNull(pluginRaw.lastFailureAt) }),
+      ...(pluginRaw.lastFailure === undefined ? {} : { lastFailure: lastFailureOf(pluginRaw.lastFailure) }),
       // Round25：集群口径的绑定/失败。Core 新键缺席（旧 Core）时不补 0——「没上报」和「上报 0」要能区分。
       unattributed: {
         sectionRead: intOf(un.sectionRead) ?? 0,
@@ -500,6 +554,7 @@ function narrowStats(data: Record<string, unknown>): SoulInjectionStatsPayload {
             other: intOf(asRecord(un.byReason).other) ?? 0,
           },
         }),
+        ...(un.byRawReason === undefined ? {} : { byRawReason: rawReasonMap(un.byRawReason) }),
         ...(un.lastFailureAt === undefined ? {} : { lastFailureAt: typeof un.lastFailureAt === "string" ? un.lastFailureAt : null }),
         ...(intOf(un.cleared) === null ? {} : { cleared: intOf(un.cleared) as number }),
         ...(intOf(un.unconfiguredCleared) === null ? {} : { unconfiguredCleared: intOf(un.unconfiguredCleared) as number }),
@@ -519,6 +574,16 @@ function narrowStats(data: Record<string, unknown>): SoulInjectionStatsPayload {
   }
   const excludedRaw = asRecord(data.excluded);
   if (intOf(excludedRaw.testRows) !== null) out.excluded = { testRows: intOf(excludedRaw.testRows) as number };
+  // A5r3：截断自陈。判据是「任一为 true 时上面所有计数只是下界」，所以三个键必须同时给出，
+  // 不能只透一个布尔——插件字节预算跳过多少，看 pluginBytesSkipped。
+  const stRaw = asRecord(data.scanTruncated);
+  if (Object.keys(stRaw).length > 0) {
+    out.scanTruncated = {
+      journal: stRaw.journal === true,
+      plugin: stRaw.plugin === true,
+      pluginBytesSkipped: intOf(stRaw.pluginBytesSkipped) ?? 0,
+    };
+  }
   if (data.note === "journal_disabled") out.note = "journal_disabled";
   return out;
 }

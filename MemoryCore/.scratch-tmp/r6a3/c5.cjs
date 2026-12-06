@@ -1,0 +1,16 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T='team-2k12lgb650', U='usr-2m7b1144d9', A='agt-2m7buribzz';
+const out={};
+const all=(sql,...p)=>{try{return d.prepare(sql).all(...p)}catch(e){return [{error:String(e.message)}]}};
+const one=(sql,...p)=>{try{return d.prepare(sql).get(...p)}catch(e){return {error:String(e.message)}}};
+const needle='当成底线';
+out.persona_hit=all("select item_id, layer, state, valid_from, valid_to, substr(text,1,50) t from soul_persona where team_id=? and user_id=? and agent_id=? and instr(text,?)>0",T,U,A,needle);
+out.ledger_hit=all("select entry_id, at, layer, item_id, action, substr(after_json,1,60) aj from soul_ledger where team_id=? and user_id=? and agent_id=? and instr(coalesce(after_json,''),?)>0 limit 10",T,U,A,needle);
+out.snap_hit=all("select count(*) c from soul_snapshots where team_id=? and user_id=? and agent_id=? and instr(coalesce(snapshot_json,''),?)>0",T,U,A,needle);
+out.invalidate_ledger=one("select count(*) c, sum(case when before_json is null then 1 else 0 end) bnull from soul_ledger where team_id=? and user_id=? and agent_id=? and action='invalidate'",T,U,A);
+out.invalidate_recent=all("select at, layer, item_id, substr(reason,1,60) r from soul_ledger where team_id=? and user_id=? and agent_id=? and action='invalidate' order by at desc limit 8",T,U,A);
+out.inv_after_fix=one("select count(*) c from soul_ledger where team_id=? and user_id=? and agent_id=? and action='invalidate' and at > '2026-11-20'",T,U,A);
+out.tables_l2=all("select name from sqlite_master where type='table' and (name like '%scene%' or name like '%snapshot%' or name like '%ledger%')");
+out.scene_tables_cols=all("select name from sqlite_master where type='table' and name in ('scene_blocks','scene_tags')");
+console.log(JSON.stringify(out,null,1));

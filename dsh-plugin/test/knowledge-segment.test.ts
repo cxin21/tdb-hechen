@@ -1,18 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_KNOWLEDGE_SEGMENT_CONFIG,
-  KNOWLEDGE_SEGMENT_CLOSE,
-  KNOWLEDGE_SEGMENT_OPEN,
   cropCodePoints,
   defaultKnowledgeRequest,
-  describeKnowledgeDiagnostic,
   executeKnowledgeTool,
-  fetchKnowledgeSegment,
   parseToolList,
-  renderKnowledgeBlock,
-  renderKnowledgeEntry,
   renderToolInventory,
-  resolveKnowledgeSegmentConfig,
   selectKnowledgeResources,
   type KnowledgeCoreCaller,
   type KnowledgeHttpRequest,
@@ -69,36 +62,7 @@ function fakeRequest(
   };
 }
 
-describe('knowledge segment: pure rendering', () => {
-  it('renders one line per resource in the proxy shape and strips the trailing slash', () => {
-    const [resource] = selectKnowledgeResources([RESOURCE], 8);
-    expect(resource.serviceUrl).toBe('http://127.0.0.1:8421/v3');
-    expect(renderKnowledgeEntry(resource)).toBe(
-      '- [wiki:wiki-m6c41uvc] scm-standards — 供应链开发规范知识库，涵盖包命名、分层边界、分布式锁、幂等防重。',
-    );
-  });
-
-  it('keeps the open/close tags and drops a line that does not fit whole', () => {
-    const resources = selectKnowledgeResources(
-      [RESOURCE, { ...RESOURCE, knowledge_id: 'wiki-2', name: 'second', summary: 'y'.repeat(400) }],
-      8,
-    );
-    const block = renderKnowledgeBlock({ resources, maxChars: 220 });
-    expect(block.startsWith(KNOWLEDGE_SEGMENT_OPEN + '\n')).toBe(true);
-    expect(block.endsWith(KNOWLEDGE_SEGMENT_CLOSE)).toBe(true);
-    // 220 is wide enough for the tag pair plus the first line, not the 400-char one.
-    expect(block).toContain('[wiki:wiki-m6c41uvc]');
-    expect(block).not.toContain('wiki-2');
-    expect(block).not.toContain('y'.repeat(200));
-  });
-
-  it('returns zero blocks for a zero or tag-only budget, and for no resources', () => {
-    const resources = selectKnowledgeResources([RESOURCE], 8);
-    expect(renderKnowledgeBlock({ resources, maxChars: 0 })).toBe('');
-    expect(renderKnowledgeBlock({ resources, maxChars: 10 })).toBe('');
-    expect(renderKnowledgeBlock({ resources: [], maxChars: 3000 })).toBe('');
-  });
-
+describe('knowledge segment: payload selection', () => {
   it('selectKnowledgeResources drops unusable rows, dedupes and caps', () => {
     const rows = [
       { ...RESOURCE, knowledge_id: '' },
@@ -116,100 +80,6 @@ describe('knowledge segment: pure rendering', () => {
     expect(cropCodePoints('abc', 3)).toBe('abc');
     expect(cropCodePoints('abcd', 3)).toBe('ab…');
     expect(Array.from(cropCodePoints('😀😀😀', 2)).length).toBe(2);
-  });
-});
-
-describe('knowledge segment: config resolution', () => {
-  it('uses defaults when nothing is configured', () => {
-    expect(resolveKnowledgeSegmentConfig(undefined)).toEqual(DEFAULT_KNOWLEDGE_SEGMENT_CONFIG);
-    expect(DEFAULT_KNOWLEDGE_SEGMENT_CONFIG).toEqual({
-      enabled: true,
-      maxChars: 3000,
-      maxResources: 8,
-      timeoutMs: 2500,
-    });
-  });
-
-  it('clamps out-of-range values and only switches off on an explicit false', () => {
-    const cfg = resolveKnowledgeSegmentConfig({ enabled: 'no', maxChars: 999_999, maxResources: 0, timeoutMs: 5 });
-    expect(cfg.enabled).toBe(true);
-    expect(cfg.maxChars).toBe(20_000);
-    expect(cfg.maxResources).toBe(1);
-    expect(cfg.timeoutMs).toBe(100);
-    expect(resolveKnowledgeSegmentConfig({ enabled: false }).enabled).toBe(false);
-  });
-
-  it('propagates a non-empty serviceId only', () => {
-    expect(resolveKnowledgeSegmentConfig({ serviceId: ' default ' }).serviceId).toBe('default');
-    expect(resolveKnowledgeSegmentConfig({ serviceId: '   ' }).serviceId).toBeUndefined();
-  });
-});
-
-describe('knowledge segment: fetch fail-open paths', () => {
-  it('makes no request when disabled', async () => {
-    const seen: Array<{ path: string }> = [];
-    const result = await fetchKnowledgeSegment({
-      call: fakeCall({ ok: true, data: { items: [RESOURCE] } }, seen),
-      identity: { teamId: 'team-1' },
-      config: { ...DEFAULT_KNOWLEDGE_SEGMENT_CONFIG, enabled: false },
-    });
-    expect(seen).toHaveLength(0);
-    expect(result.diagnostic.reason).toBe('disabled');
-    expect(result.text).toBe('');
-  });
-
-  it('makes no request without a team id', async () => {
-    const seen: Array<{ path: string }> = [];
-    const result = await fetchKnowledgeSegment({
-      call: fakeCall({ ok: true, data: { items: [RESOURCE] } }, seen),
-      identity: {},
-    });
-    expect(seen).toHaveLength(0);
-    expect(result.diagnostic.reason).toBe('no_identity');
-  });
-
-  it('reports transport / http_<status> / bad_envelope / bad_payload separately', async () => {
-    const throwing: KnowledgeCoreCaller = async () => {
-      throw new Error('ECONNREFUSED');
-    };
-    expect((await fetchKnowledgeSegment({ call: throwing, identity: { teamId: 't' } })).diagnostic.reason).toBe('transport');
-    expect(
-      (await fetchKnowledgeSegment({ call: fakeCall({ ok: false, status: 500 }), identity: { teamId: 't' } })).diagnostic.reason,
-    ).toBe('http_500');
-    expect(
-      (await fetchKnowledgeSegment({ call: fakeCall({ ok: false, code: 403 }), identity: { teamId: 't' } })).diagnostic.reason,
-    ).toBe('bad_envelope');
-    expect(
-      (await fetchKnowledgeSegment({ call: fakeCall({ ok: true, data: {} }), identity: { teamId: 't' } })).diagnostic.reason,
-    ).toBe('bad_payload');
-  });
-
-  it('distinguishes empty_list from budget_zero and still reports availability', async () => {
-    const empty = await fetchKnowledgeSegment({
-      call: fakeCall({ ok: true, data: { items: [] } }),
-      identity: { teamId: 't' },
-    });
-    expect(empty.diagnostic.reason).toBe('empty_list');
-    const tight = await fetchKnowledgeSegment({
-      call: fakeCall({ ok: true, data: { items: [RESOURCE] } }),
-      identity: { teamId: 't' },
-      maxChars: 10,
-    });
-    expect(tight.diagnostic.reason).toBe('budget_zero');
-    expect(tight.available).toHaveLength(1);
-  });
-
-  it('renders the block on success with the list path and team id', async () => {
-    const seen: Array<{ path: string; body: Record<string, unknown> }> = [];
-    const result = await fetchKnowledgeSegment({
-      call: fakeCall({ ok: true, data: { items: [RESOURCE] } }, seen),
-      identity: { teamId: 'team-2k12lgb650', userId: 'usr-1' },
-    });
-    expect(seen[0].path).toBe('/v3/knowledge/list');
-    expect(seen[0].body).toEqual({ team_id: 'team-2k12lgb650', user_id: 'usr-1' });
-    expect(result.text).toContain('[wiki:wiki-m6c41uvc] scm-standards');
-    expect(result.diagnostic).toEqual({ ok: true, ms: expect.any(Number), resources: 1, chars: expect.any(Number) });
-    expect(describeKnowledgeDiagnostic(result.diagnostic)).toMatch(/^knowledge=on resources=1 chars=\d+ ms=\d+ fail=-$/);
   });
 });
 
@@ -272,7 +142,7 @@ describe('knowledge segment: executeKnowledgeTool', () => {
 describe('knowledge tools: schemas honour the host rule', () => {
   const runtime = {
     call: fakeCall({ ok: true, data: { items: [RESOURCE] } }),
-    identity: { teamId: 'team-1', serviceId: 'default' },
+    identity: () => ({ teamId: 'team-1', serviceId: 'default' }),
     request: fakeRequest(() => ({ status: 200, json: { code: 0, data: TOOL_LIST } })),
   };
 
@@ -307,7 +177,7 @@ describe('knowledge tools: behaviour', () => {
   function searchRuntime(seenRequests: Array<{ url: string; body: Record<string, unknown> }>, toolListData: unknown = TOOL_LIST) {
     return {
       call: fakeCall({ ok: true, data: { items: [RESOURCE] } }),
-      identity: { teamId: 'team-1', serviceId: 'default' },
+      identity: () => ({ teamId: 'team-1', serviceId: 'default' }),
       request: fakeRequest((url) => {
         if (url.endsWith('/tools/list')) return { status: 200, json: { code: 0, data: toolListData } };
         return {
@@ -359,10 +229,33 @@ describe('knowledge tools: behaviour', () => {
     expect(seen).toHaveLength(0);
   });
 
+  // 2026-11-27（用户 m01874 单一身份）：原来是「身份取错」与「这个租户真的没资源」
+  // 共用一句 no resources for this team，实测里正是它把排查带偏。
+  it('says no identity (not no resources) when the session has no team', async () => {
+    const runtime = {
+      call: fakeCall({ ok: true, data: { items: [RESOURCE] } }),
+      identity: () => undefined,
+      request: fakeRequest(() => ({ status: 200, json: { code: 0, data: TOOL_LIST } })),
+    };
+    const out = await createKnowledgeSearchTool(runtime).execute({ query: 'x' });
+    expect(out).toContain('no identity for this session');
+    expect(out).not.toContain('no resources for this team');
+  });
+
+  it('says no resources when the team is known but the list is empty', async () => {
+    const runtime = {
+      call: fakeCall({ ok: true, data: { items: [] } }),
+      identity: () => ({ teamId: 'team-1' }),
+      request: fakeRequest(() => ({ status: 200, json: { code: 0, data: TOOL_LIST } })),
+    };
+    const out = await createKnowledgeSearchTool(runtime).execute({ query: 'x' });
+    expect(out).toBe('knowledge unavailable: no resources for this team');
+  });
+
   it('reports a per-resource search failure instead of throwing', async () => {
     const runtime = {
       call: fakeCall({ ok: true, data: { items: [RESOURCE] } }),
-      identity: { teamId: 'team-1' },
+      identity: () => ({ teamId: 'team-1' }),
       request: fakeRequest((url) => url.endsWith('/tools/list')
         ? { status: 200, json: { code: 0, data: TOOL_LIST } }
         : { status: 200, json: { code: 500, message: 'boom' } }),
@@ -375,7 +268,7 @@ describe('knowledge tools: behaviour', () => {
     const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
     const runtime = {
       call: fakeCall({ ok: true, data: { items: [RESOURCE] } }),
-      identity: { teamId: 'team-1' },
+      identity: () => ({ teamId: 'team-1' }),
       request: fakeRequest(() => ({ status: 200, json: { code: 0, data: 'x'.repeat(500) } }), seen),
     };
     const tool = createKnowledgeReadTool(runtime);
@@ -389,7 +282,7 @@ describe('knowledge tools: behaviour', () => {
     const two = { ...RESOURCE, knowledge_id: 'wiki-2', name: 'other' };
     const runtime = {
       call: fakeCall({ ok: true, data: { items: [RESOURCE, two] } }),
-      identity: { teamId: 'team-1' },
+      identity: () => ({ teamId: 'team-1' }),
       request: fakeRequest(() => ({ status: 200, json: { code: 0, data: TOOL_LIST } })),
     };
     const out = await createKnowledgeReadTool(runtime).execute({ tool_name: 'get_info' });

@@ -1,0 +1,13 @@
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync("D:/TDB/td-agemem/.scratch/soul-fulltest/harness-vectors.db", { readOnly: true });
+const q = (s, ...a) => db.prepare(s).all(...a);
+const id = "relationship:hx-23a8c9102e90";
+const rows = q("select at, action, reason, before_json, gates_json from soul_ledger where item_id = ? order by at limit 6", id);
+for (const r of rows) console.log(JSON.stringify(r).slice(0, 600));
+console.log("--- tenants");
+console.log(JSON.stringify(q("select team_id, user_id, agent_id, count(*) c from soul_ledger group by 1,2,3")));
+console.log(JSON.stringify(q("select team_id, user_id, agent_id, count(*) c from soul_persona group by 1,2,3")));
+console.log("--- snapshots mention");
+console.log(q("select count(*) c from soul_snapshots where payload_json like ?", "%hx-23a8c9102e90%")[0].c);
+console.log("--- ledger distinct ids missing persona");
+console.log(JSON.stringify(q("select distinct item_id from soul_ledger where item_id not in (select item_id from soul_persona)").map(r=>r.item_id)));

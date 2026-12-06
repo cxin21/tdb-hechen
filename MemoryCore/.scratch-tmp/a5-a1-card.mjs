@@ -1,0 +1,12 @@
+import fs from "node:fs";
+const r = JSON.parse(fs.readFileSync("D:/TDB/td-agemem/.scratch/soul-fulltest/r41-h2.json","utf8"));
+console.log("keys", Object.keys(r).join(","));
+console.log("expectedL0", r.expectedL0, "seeded", r.seeded, "fixtureTurns", r.fixtureTurns);
+console.log("a4", JSON.stringify(r.a4));
+const c = r.card ?? {};
+console.log("card chars", c.chars, "identity len", String(c.identity??"").length, "anchor len", String(c.anchor??"").length);
+console.log("anchor_text", JSON.stringify(String(c.anchor ?? "").slice(0, 500)));
+console.log("identity_head", JSON.stringify(String(c.identity ?? "").slice(0, 300)));
+const seedLabels = ["严谨","好奇","温和","亲和"];
+console.log("anchor_hits", JSON.stringify(seedLabels.map(l => [l, String(c.anchor??"").includes(l)])));
+console.log("identity_hits", JSON.stringify(seedLabels.map(l => [l, String(c.identity??"").includes(l)])));

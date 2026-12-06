@@ -24,14 +24,14 @@ const CLOUD_COLOR: Record<CloudKey, string> = {
 
 /* 忆云内按层上色：和全景同一套层色（L3 核心青、L2 场景橙、L1 原子蓝、L0 原文灰蓝）。 */
 const LAYER_COLOR: Record<string, string> = {
-  L3: '#9fe6c8',
-  L2: '#ffb86b',
-  L1: '#7fc8ff',
-  L0: '#7f93bd',
+  L3: '#ace0cf',
+  L2: '#e8b98a',
+  L1: '#acd6e8',
+  L0: '#98a6a1',
 };
 
-/** 熄灭/未挂载的星点：与 --star-dim 同一档（对比度 4.38，不是不可见的黑）。 */
-const DIM = '#66799b';
+/** 熄灭/未挂载的星点：与 --star-dim 同一档（对比度 4.39，不是不可见的黑）。 */
+const DIM = '#7a7e79';
 
 const CLOUD_ARMS: Record<CloudKey, number> = { memory: 3, wiki: 3, code: 2, skills: 3 };
 

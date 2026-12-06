@@ -1,0 +1,16 @@
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const t='team-2k12lgb650';
+const row=(v)=>JSON.parse(db.prepare("select payload_json from soul_snapshots where team_id=? and version=?").get(t,v).payload_json);
+const a=row(1257), b=row(1258);
+const la=a.text.split('\n'), lb=b.text.split('\n');
+console.log('CHARS', a.chars, b.chars, 'LINES', la.length, lb.length);
+console.log('--- v1257 last 6 lines:'); la.slice(-6).forEach(l=>console.log(JSON.stringify(l)));
+console.log('--- v1258 last 6 lines:'); lb.slice(-6).forEach(l=>console.log(JSON.stringify(l)));
+const sa=new Set(la), sb=new Set(lb);
+console.log('ONLY_1257', JSON.stringify([...sa].filter(x=>!sb.has(x))));
+console.log('ONLY_1258', JSON.stringify([...sb].filter(x=>!sa.has(x))));
+console.log('HAS_COMMENT_1258', b.text.includes('<!--'), 'HAS_COMMENT_1257', a.text.includes('<!--'));
+console.log('TEXT_HEAD_1258', JSON.stringify(b.text.slice(0,200)));
+console.log('EVID_1257', JSON.stringify({items:a.provenance.items.length, total:a.provenance.items.reduce((s,i)=>s+(i.evidenceTotal??0),0)}));
+console.log('EVID_1258', JSON.stringify({items:b.provenance.items.length, total:b.provenance.items.reduce((s,i)=>s+(i.evidenceTotal??0),0)}));

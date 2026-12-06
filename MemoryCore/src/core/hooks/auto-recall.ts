@@ -3344,7 +3344,7 @@ async function searchMemories(
     // 改为热路实际等待（waitMs 快照随返回值透出；旧 expandMsMeasured=完整 LLM 耗时在迟到
     // 完成时会晚于 wait 快照落笔 → 不再作为 timing 源，防 journal expandMs > l1 墙钟假象）。
     // 消费路=keyword / hybrid-fallback 两处（embedding / native-hybrid 不触发扩展，E1.3 不动）。
-    const hotPathCapMs = cfg.recall?.queryExpansion?.hotPathTimeoutMs ?? 1500;
+    const hotPathCapMs = cfg.recall?.queryExpansion?.hotPathTimeoutMs ?? 300;
     const awaitExpansionTerms = async (): Promise<{ terms: string[]; waitMs: number }> => {
       const tWait = performance.now();
       const terms = await raceWithTimeoutCap(getExpansionTerms(), hotPathCapMs, []);

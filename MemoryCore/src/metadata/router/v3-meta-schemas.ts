@@ -158,6 +158,14 @@ export const agentPersonaSaveSchema = z.object({
   self_image: z.string().optional(),
   voice: z.string().optional(),
   purpose: z.string().optional(),
+  /** 载体面三字段（八面标准 H）：形象/常驻场景/随身物；上限由 core/soul/agent-profile 校验。 */
+  appearance: z.string().optional(),
+  habitat: z.string().optional(),
+  belongings: z.string().optional(),
+  /** 生活面三字段（P2）：喜欢什么/受不了什么/平常在干什么；上限同上校验。 */
+  likes: z.string().optional(),
+  dislikes: z.string().optional(),
+  routine: z.string().optional(),
   traits: z
     .array(z.object({ label: nonEmpty, weight: z.number() }))
     .optional(),

@@ -511,3 +511,237 @@ describe("追责槽位接进事件层", () => {
     expect(ep?.kind).not.toBe("complaint");
   });
 });
+
+describe("A9：被夸时的「哼」是被看见后的遮挡，不是打趣", () => {
+  it("只命中害羞词的短句归 mood_shift，不走 tease", () => {
+    // 生产实测：「哼，你才可爱」PRAISE_MARKERS 一个都不命中（它只认改得好/辛苦了这类对做事的评价），
+    // 于是落到 tease，再被 episodeAppraisalRaw 的 shy 判据（要求 kind==="mood_shift"）挡掉，
+    // 情绪落成踏实 ⇒ spec L5.4「被夸时要害羞」在生产上永远为 0。
+    const rows = [
+      { record_id: "r1", session_id: "s-shy", role: "user", message_text: "哼，你才可爱", recorded_at: "2026-11-23T12:01:00.000Z" },
+      { record_id: "r2", session_id: "s-shy", role: "assistant", message_text: "哼那我可不认", recorded_at: "2026-11-23T12:02:00.000Z" },
+    ];
+    const out = mineEpisodes(rows as never, CFG, { windowDays: 3650, maxMessages: 100 });
+    const ep = out.episodes.find((e) => e.sessionId === "s-shy");
+    expect(ep?.kind).toBe("mood_shift");
+  });
+  it("同一句走完评价链要落到害羞，不是踏实", async () => {
+    const rows = [
+      { record_id: "r1", session_id: "s-shy2", role: "user", message_text: "哼，你才可爱", recorded_at: "2026-11-23T12:01:00.000Z" },
+      { record_id: "r2", session_id: "s-shy2", role: "assistant", message_text: "哼那我可不认", recorded_at: "2026-11-23T12:02:00.000Z" },
+    ];
+    const out = mineEpisodes(rows as never, CFG, { windowDays: 3650, maxMessages: 100 });
+    const ep = out.episodes.find((e) => e.sessionId === "s-shy2");
+    expect(ep).toBeTruthy();
+    const ev = emotionEventFromEpisode(ep as never, CFG);
+    expect(ev.label).toBe("害羞");
+  });
+});
+
+/**
+ * S14（2026-11-23）：24 个 EMOTION_LABELS 各给一句最典型的说法，
+ * 断言「说的就是这个词」就走这个词，而不是被压成失落/失望两档。
+ * 语料与 .scratch/s14-probe.mts 逐字一致——探针与用例共用同一份口径。
+ */
+const S14_CORPUS: ReadonlyArray<readonly [string, string]> = [
+  ["振奋", "干劲一下就上来了 恨不得马上开工"],
+  ["踏实", "今天按部就班干完了 心里很稳"],
+  ["笃定", "我想清楚了 就这么定 不改了"],
+  ["悬着", "结果还没出来 心里一直悬着"],
+  ["恼火", "这事真把我惹火了 越想越生气"],
+  ["失望", "本来挺期待的 结果让我失望了"],
+  ["不安", "总觉得哪里不对 心里不安"],
+  ["愧疚", "我有点愧疚 好像是我做错了"],
+  ["害羞", "你别夸我了 哪有那么好"],
+  ["委屈", "我明明没做错 却都怪我 觉得委屈"],
+  ["开心", "今天真的超开心"],
+  ["安心", "你在我身边 我就安心了"],
+  ["感激", "谢谢你陪着我 我挺感激的"],
+  ["自豪", "这件事我自己弄成了 挺自豪"],
+  ["着急", "快来不及了 我有点着急"],
+  ["无奈", "算了 也没办法 有点无奈"],
+  ["意外", "没想到会这样 太意外了"],
+  ["平静", "今天没什么起伏 挺平静的"],
+  ["释然", "想通了 心里一下就释然了"],
+  ["尴尬", "刚才那话说得我有点尴尬"],
+  ["失落", "有点失落 提不起劲"],
+  ["烦躁", "今天特别烦躁 什么事都做不完"],
+  ["欣慰", "看到你这样 我很欣慰"],
+  ["同情", "听你这么说 我挺同情你的"],
+];
+
+describe("S14：一句话点名了哪个情绪，就落哪个标签", () => {
+  const rows: EpisodeSourceRow[] = S14_CORPUS.map(([, text], i) => ({
+    record_id: "rec-" + i,
+    session_id: "s14",
+    role: "user",
+    message_text: text,
+    recorded_at: new Date(Date.UTC(2026, 10, 23, 12, i)).toISOString(),
+  }));
+  const eps = mineEpisodes(rows, CFG, { windowDays: 3650, maxMessages: 200 }).episodes;
+  const byRec = new Map<string, (typeof eps)[number]>();
+  for (const ep of eps) {
+    const rid = ep.quote?.recordId ?? "";
+    if (rid !== "") byRec.set(rid, ep);
+  }
+
+  it("逐条：成事件、kind 是 mood_shift、标签与说的词一致", () => {
+    const wrong: string[] = [];
+    S14_CORPUS.forEach(([want, text], i) => {
+      const ep = byRec.get("rec-" + i);
+      if (ep === undefined) { wrong.push(`${want}（"${text}"）没成事件`); return; }
+      const got = emotionEventFromEpisode(ep, CFG)?.label ?? "(null)";
+      if (got !== want) wrong.push(`${want} -> ${got}（"${text}" / kind ${ep.kind}）`);
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  it("24 个标签全覆盖，一个不缺", () => {
+    const produced = new Set<string>();
+    for (const ep of eps) {
+      const label = emotionEventFromEpisode(ep, CFG)?.label ?? "";
+      if (label !== "") produced.add(label);
+    }
+    expect(produced.size).toBe(S14_CORPUS.length);
+  });
+});
+
+/**
+ * A14（2026-11-24）：软情绪自述。
+ *
+ * S12 第 3 天实测：12 轮生活对话只挖出 2 条事件，「心里堵得慌」「不太想说话」「挺没劲的」
+ * 「整个人发飘」「有点撑不住了」这些全落 null ⇒ warmth 净票只有 1，够不到 TRAIT_MIN_NET=2，
+ * 于是第二个 12 轮 tick 一个字都没漂。修的是词面（MOOD_MARKERS + LIFE_NEGATIVE_MARKERS），
+ * 不是判据：这些句子本来就是「我此刻不好受」，只是没点 24 个标签里任何一个的名字。
+ */
+describe("A14：没点名情绪、但明说自己不好受的句子也要成事件", () => {
+  const SOFT: ReadonlyArray<string> = [
+    "今天上班被骂了一顿 心里堵得慌",
+    "好一点了 其实就是被否了一下",
+    "有时候觉得自己挺没劲的",
+    "不太想说话 就想坐会儿",
+    "昨晚没睡好 现在整个人发飘",
+    "有点撑不住了 想找个人靠着说说话",
+    "心里堵得慌 不太想说话",
+  ];
+  const rows: EpisodeSourceRow[] = SOFT.map((text, i) => ({
+    record_id: "soft-" + i,
+    session_id: "a14",
+    role: "user",
+    message_text: text,
+    recorded_at: new Date(Date.UTC(2026, 10, 24, 9, i)).toISOString(),
+  }));
+  const eps = mineEpisodes(rows, CFG, { windowDays: 3650, maxMessages: 200 }).episodes;
+  const byRec = new Map<string, (typeof eps)[number]>();
+  for (const ep of eps) {
+    const rid = ep.quote?.recordId ?? "";
+    if (rid !== "") byRec.set(rid, ep);
+  }
+
+  it("逐条：都成事件，且都归到心情（不是 work / 不是 null）", () => {
+    const missed: string[] = [];
+    SOFT.forEach((text, i) => {
+      const ep = byRec.get("soft-" + i);
+      if (ep === undefined) { missed.push(`没成事件："${text}"`); return; }
+      if (ep.kind !== "mood_shift") missed.push(`"${text}" 落成 ${ep.kind}`);
+    });
+    expect(missed).toEqual([]);
+  });
+
+  it("这些句子的情绪落在负向一侧（价 < 0），不是踏实也不是开心", () => {
+    const wrong: string[] = [];
+    SOFT.forEach((text, i) => {
+      const ep = byRec.get("soft-" + i);
+      if (ep === undefined) return;
+      const ev = emotionEventFromEpisode(ep, CFG);
+      if (ev === undefined) { wrong.push(`"${text}" 没派生出情绪`); return; }
+      const valence = ev.valence ?? 0;
+      if (!(valence < 0)) wrong.push(`"${text}" 价 ${valence} / 标签 ${ev.label}`);
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  it("工作语料不被软情绪词带偏（反向闸）", () => {
+    const WORK = ["这个方案不对，重做一遍", "尽快把这个跑一遍", "把测试跑完再报"];
+    const wrows: EpisodeSourceRow[] = WORK.map((text, i) => ({
+      record_id: "w-" + i,
+      session_id: "a14w",
+      role: "user",
+      message_text: text,
+      recorded_at: new Date(Date.UTC(2026, 10, 24, 10, i)).toISOString(),
+    }));
+    const weps = mineEpisodes(wrows, CFG, { windowDays: 3650, maxMessages: 100 }).episodes;
+    for (const ep of weps) expect(ep.kind).not.toBe("mood_shift");
+  });
+});
+
+describe("S13：说定「往后怎么办」的句子要成事件（约定语域）", () => {
+  function mineOne(text: string) {
+    const rows: EpisodeSourceRow[] = [
+      {
+        record_id: "ag-" + text.length,
+        session_id: "s13",
+        role: "user",
+        message_text: text,
+        recorded_at: "2026-11-23T19:27:50.000Z",
+      },
+      {
+        record_id: "ag-a-" + text.length,
+        session_id: "s13",
+        role: "assistant",
+        message_text: "行呀，十点以后我不提活儿，你想躺着就躺着。",
+        recorded_at: "2026-11-23T19:27:52.000Z",
+      },
+    ];
+    return mineEpisodes(rows, CFG, { windowDays: 3650, maxMessages: 100 }).episodes;
+  }
+
+  it("生产原句：这两句此前落 null（九张冲突表 + 四张生活表零命中）", () => {
+    const CASES = [
+      "以后晚上十点以后就别催我干活了 行吗",
+      "我们说好了 以后周末你要是不忙就陪我聊会儿 别一个人待着",
+    ];
+    const wrong: string[] = [];
+    for (const text of CASES) {
+      const eps = mineOne(text);
+      const ep = eps[0];
+      if (ep === undefined) { wrong.push(`没成事件："${text}"`); continue; }
+      if (ep.kind !== "agreement") wrong.push(`"${text}" 落成 ${ep.kind}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("约定的评价走生活分支：不判「预期被违背」，基调是正向", () => {
+    const eps = mineOne("我们说好了 以后周末你要是不忙就陪我聊会儿 别一个人待着");
+    const ep = eps[0];
+    expect(ep?.kind).toBe("agreement");
+    const a = episodeAppraisal(ep!);
+    // 工作分支默认给 0.5，正好等于 pickTemplateRaw 的 violated 门 —— 约定不是被违背。
+    expect(a.expectationViolation).toBe(0);
+    expect(a.lifeDomain).toBe(true);
+    expect(a.lifeTone).toBe("positive");
+  });
+
+  it("冲突与派活不被约定语域抢走（反向闸：顺序在同族之前）", () => {
+    const GUARD: ReadonlyArray<[string, string]> = [
+      ["这个方案不对，重做一遍", "correction"],
+      ["这事定了 明天开工", "decision"],
+      ["说好的按这个组件来 你又换了", "complaint"],
+      ["先把全量测试跑完再改代码，跟你说过多少次了。", "work"],
+    ];
+    const wrong: string[] = [];
+    for (const [text, want] of GUARD) {
+      const eps = mineOne(text);
+      const ep = eps[0];
+      if (ep === undefined) { wrong.push(`没成事件："${text}"`); continue; }
+      if (ep.kind !== want) wrong.push(`"${text}" 落成 ${ep.kind}（期望 ${want}）`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("寻常「以后」不算约定：没有祈使/禁止就不成事件", () => {
+    // 「以后」只是时间词：单说往后哪天怎么着，不构成「我们之间说定了」。
+    const eps = mineOne("以后有时间再说吧 这会儿忙");
+    expect(eps.map((e) => e.kind)).not.toContain("agreement");
+  });
+});

@@ -41,7 +41,7 @@ function mine(texts: string[]) {
 }
 
 describe("P0-1 kind→layer 映射表", () => {
-  it("十个 kind 逐项断言：哪些层有信息量是判据，不是渲染配置", () => {
+  it("十五个 kind 逐项断言：哪些层有信息量是判据，不是渲染配置", () => {
     // 一次写全表，任何一项漂移都直接红：漏改、手滑、加 kind 忘登记都会在这里暴露。
     expect(EPISODE_KIND_LAYERS).toEqual({
       correction: ["identity"],
@@ -54,6 +54,13 @@ describe("P0-1 kind→layer 映射表", () => {
       affect: ["relationship"],
       resignation: ["boundary", "relationship"],
       work: [],
+      // P1（2026-11-23）生活语域四类：只落四层，事件层不得越权推断 self/voice/human/narrative。
+      mood_shift: ["relationship", "values"],
+      preference: ["values"],
+      daily: ["relationship"],
+      tease: ["relationship"],
+      // S13（2026-11-24）：约定既划边界，也记「我们之间说定了什么」。
+      agreement: ["boundary", "relationship"],
     });
   });
 

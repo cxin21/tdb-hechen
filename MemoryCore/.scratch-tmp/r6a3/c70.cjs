@@ -1,0 +1,13 @@
+const { DatabaseSync } = require('node:sqlite');
+const d=new DatabaseSync('D:/TDB/data/vectors.db',{readOnly:true});
+const T='team-2k12lgb650',U='usr-2m7b1144d9',A='agt-2m7buribzz';
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{err:e.message}]}};
+const one=(s,...p)=>(all(s,...p)[0]||{});
+console.log('L1', JSON.stringify(one("select count(*) n from l1_records where team_id=? and user_id=? and agent_id=?",T,U,A)));
+console.log('L1_ARCH', JSON.stringify(one("select count(*) n from l1_archive where team_id=?",T)));
+console.log('L0', JSON.stringify(one("select count(*) total, count(distinct message_text) dist from l0_conversations where team_id=? and user_id=? and agent_id=?",T,U,A)));
+console.log('ORPHAN', JSON.stringify(all("select layer,item_id,state,valid_to,length(text) len from soul_persona where team_id=? and user_id=? and agent_id=? and state in ('active','degraded') and valid_to is not null and valid_to<>'' and instr(coalesce(meta_json,''),'supersededBy')=0 order by valid_to",T,U,A)));
+console.log('SUP_COUNT', JSON.stringify(one("select count(*) n from soul_persona where team_id=? and instr(coalesce(meta_json,''),'supersededBy')>0",T,U,A)));
+console.log('REL', JSON.stringify(all("select rel_id,status,tense,valid_to,obj_name,ended_by_event_id from soul_person_relation")));
+console.log('VALUES', JSON.stringify(all("select status,count(*) n from soul_values where team_id=? group by status",T)));
+console.log('LEDGER', JSON.stringify(all("select action,count(*) n from soul_ledger where team_id=? group by action order by n desc",T)));

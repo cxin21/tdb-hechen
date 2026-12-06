@@ -202,6 +202,12 @@ export class SqliteMetadataStore implements IMetadataStore {
         self_image       TEXT NOT NULL DEFAULT '',
         voice            TEXT NOT NULL DEFAULT '',
         purpose          TEXT NOT NULL DEFAULT '',
+        appearance       TEXT NOT NULL DEFAULT '',
+        habitat          TEXT NOT NULL DEFAULT '',
+        belongings       TEXT NOT NULL DEFAULT '',
+        likes            TEXT NOT NULL DEFAULT '',
+        dislikes         TEXT NOT NULL DEFAULT '',
+        routine          TEXT NOT NULL DEFAULT '',
         traits_json      TEXT NOT NULL DEFAULT '[]',
         redlines_json    TEXT NOT NULL DEFAULT '[]',
         schema_version   INTEGER NOT NULL DEFAULT 1,
@@ -329,6 +335,7 @@ export class SqliteMetadataStore implements IMetadataStore {
     `);
     this.migrateUserTypeColumn();
     this.migrateLegacyUserKeys();
+    this.migrateCarrierColumns();
   }
 
   private migrateUserTypeColumn(): void {
@@ -343,6 +350,35 @@ export class SqliteMetadataStore implements IMetadataStore {
       }
     }
     this.db.exec(`DROP INDEX IF EXISTS ux_meta_users_single_system_admin`);
+  }
+
+  /**
+   * 存量库补载体面与生活面六列（八面标准 H + P2）。老库的 meta_agent_persona 没有
+   * appearance/habitat/belongings（2026-11 之前）也没有 likes/dislikes/routine（P2），
+   * CREATE TABLE IF NOT EXISTS 不会给已存在的表加列，所以照 migrateUserTypeColumn 的模式逐列补。
+   * 补列一律 NOT NULL DEFAULT ''：读侧不用判 null，指纹里空串与缺列等价，老行不会被误判成「改过」。
+   */
+  private migrateCarrierColumns(): void {
+    const wanted: Array<[string, string]> = [
+      ["appearance", "TEXT NOT NULL DEFAULT ''"],
+      ["habitat", "TEXT NOT NULL DEFAULT ''"],
+      ["belongings", "TEXT NOT NULL DEFAULT ''"],
+      ["likes", "TEXT NOT NULL DEFAULT ''"],
+      ["dislikes", "TEXT NOT NULL DEFAULT ''"],
+      ["routine", "TEXT NOT NULL DEFAULT ''"],
+    ];
+    for (const [name, decl] of wanted) {
+      const has = this.all<{ name: string }>(
+        "SELECT name FROM pragma_table_info('meta_agent_persona') WHERE name = ?",
+        name,
+      );
+      if (has.length > 0) continue;
+      try {
+        this.db.exec(`ALTER TABLE meta_agent_persona ADD COLUMN ${name} ${decl}`);
+      } catch {
+        /* column may exist from concurrent init */
+      }
+    }
   }
 
   /** 存量库：若 meta_users 仍有 user_key 列，回填 meta_user_keys 后不再写入该列。 */
@@ -1013,8 +1049,9 @@ export class SqliteMetadataStore implements IMetadataStore {
       this.run(
         `INSERT INTO meta_agent_persona
           (agent_id, team_id, name, pronoun, self_image, voice, purpose,
+           appearance, habitat, belongings, likes, dislikes, routine,
            traits_json, redlines_json, schema_version, fingerprint, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(agent_id) DO UPDATE SET
            team_id = excluded.team_id,
            name = excluded.name,
@@ -1022,6 +1059,12 @@ export class SqliteMetadataStore implements IMetadataStore {
            self_image = excluded.self_image,
            voice = excluded.voice,
            purpose = excluded.purpose,
+           appearance = excluded.appearance,
+           habitat = excluded.habitat,
+           belongings = excluded.belongings,
+           likes = excluded.likes,
+           dislikes = excluded.dislikes,
+           routine = excluded.routine,
            traits_json = excluded.traits_json,
            redlines_json = excluded.redlines_json,
            schema_version = excluded.schema_version,
@@ -1034,6 +1077,12 @@ export class SqliteMetadataStore implements IMetadataStore {
         input.self_image ?? "",
         input.voice ?? "",
         input.purpose ?? "",
+        input.appearance ?? "",
+        input.habitat ?? "",
+        input.belongings ?? "",
+        input.likes ?? "",
+        input.dislikes ?? "",
+        input.routine ?? "",
         input.traits_json ?? "[]",
         input.redlines_json ?? "[]",
         input.schema_version ?? 1,
@@ -1733,6 +1782,12 @@ export class SqliteMetadataStore implements IMetadataStore {
       self_image: String(row.self_image ?? ""),
       voice: String(row.voice ?? ""),
       purpose: String(row.purpose ?? ""),
+      appearance: String(row.appearance ?? ""),
+      habitat: String(row.habitat ?? ""),
+      belongings: String(row.belongings ?? ""),
+      likes: String(row.likes ?? ""),
+      dislikes: String(row.dislikes ?? ""),
+      routine: String(row.routine ?? ""),
       traits_json: String(row.traits_json ?? "[]"),
       redlines_json: String(row.redlines_json ?? "[]"),
       schema_version: Number(row.schema_version ?? 1),

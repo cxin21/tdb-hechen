@@ -115,7 +115,7 @@ describe('turn pipeline (integration)', () => {
     expect(decision.messages[0]).toBe(claimed[0]);
     const injected = decision.messages[1];
     const blockText: string = injected.content[0].text;
-    expect(blockText).toContain('【agemem 记忆提示】');
+    expect(blockText).toContain('## 【记忆召回】');
     // Fed by /v3/recall: only the "- [" memory entries survive, the guidance
     // preamble that duplicates the answer-guidance section is stripped.
     expect(blockText).toContain(ATOMIC_ITEMS[0].content);
@@ -128,7 +128,7 @@ describe('turn pipeline (integration)', () => {
     const bodyLines = blockText
       .split(String.fromCharCode(10))
       .slice(1)
-      .filter((line) => line !== '' && !line.startsWith('【agemem 记忆提示】'));
+      .filter((line) => line !== '' && !line.startsWith('## 【记忆召回】'));
     // 阶段 4 起块尾还可能有「场合：…」一行（≤60 字、按轮变化、只在块已有内容时附加）。
     expect(bodyLines.filter((line) => line.startsWith('- [')).length).toBeGreaterThan(0);
     expect(
@@ -208,7 +208,7 @@ describe('turn pipeline (integration)', () => {
 
     // The injected block is NOT user history: no marker text, no volatile id.
     const serialized = JSON.stringify(payload);
-    expect(serialized).not.toContain('【agemem 记忆提示】');
+    expect(serialized).not.toContain('## 【记忆召回】');
     expect(serialized).not.toContain('agemem-volatile');
     expect(serialized).not.toContain(ATOMIC_ITEMS[0].content);
 
@@ -237,7 +237,7 @@ describe('turn pipeline (integration)', () => {
     expect(skill.messages.map((message: any) => typeof message.timestamp)).toEqual(['number', 'number']);
     expect(skill.messages[0].timestamp).toBe(Date.parse(payload.messages[0].timestamp));
     expect(skill.messages[1].timestamp).toBe(Date.parse(payload.messages[1].timestamp));
-    expect(JSON.stringify(skill.messages)).not.toContain('【agemem 记忆提示】');
+    expect(JSON.stringify(skill.messages)).not.toContain('## 【记忆召回】');
     expect(JSON.stringify(skill.messages)).not.toContain('agemem-volatile');
 
     const skillCall = callsTo(fixture.calls, '/v3/skill/conversation/add')[0];
@@ -275,7 +275,7 @@ describe('turn pipeline (integration)', () => {
 
     // Recall answered 200 (headers present) and fed the block; no fallback, no 422.
     expect(decision.messages).toHaveLength(2);
-    expect(String((decision.messages[1] as any).content[0].text)).toContain('【agemem');
+    expect(String((decision.messages[1] as any).content[0].text)).toContain('## 【记忆召回】');
     expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(1);
     expect(callsTo(fixture.calls, '/v3/atomic/search')).toHaveLength(0);
     expect(fake.logs.some((line) => line.startsWith('warn') && line.includes('422'))).toBe(false);

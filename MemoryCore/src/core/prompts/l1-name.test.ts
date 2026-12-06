@@ -8,8 +8,8 @@ import { describe, it, expect } from "vitest";
 import { EXTRACT_MEMORIES_SYSTEM_PROMPT } from "./l1-extraction.js";
 
 describe("L1 提取 prompt 姓名归因红线（R4-6）", () => {
-  it("存在姓名归因硬约束：第三方姓名不得当作用户姓名", () => {
-    expect(EXTRACT_MEMORIES_SYSTEM_PROMPT).toContain("不得当作");
+  it("存在姓名归因硬约束：括号里只放用户本人，第三方名字写在主句", () => {
+    expect(EXTRACT_MEMORIES_SYSTEM_PROMPT).toContain("写在主句里");
     expect(EXTRACT_MEMORIES_SYSTEM_PROMPT).toContain("导师");
     expect(EXTRACT_MEMORIES_SYSTEM_PROMPT).toContain("姓名未提供");
   });

@@ -16,6 +16,7 @@
  * 细粒度 ingest progress 不在 KS 暴露：由 Panel 收 ingest_progress 回调并在 wiki/get 聚合。
  */
 
+import type { Context } from "hono";
 import { Hono } from "hono";
 
 import type { WikiService } from "../store/index.js";
@@ -29,14 +30,20 @@ import {
   wrapOk,
   wrapError,
   toWikiDetail,
+  requestBaseUrl,
   type BatchDeleteResult,
 } from "../api-helpers.js";
 
 export interface WikiRouteDeps {
   wikiService: WikiService;
   wikiMgr: WikiSourceManager;
-  /** Public base URL for service_url; should already include the API prefix (e.g. http://host:8421/v3). */
-  publicBaseUrl: string;
+  /**
+   * 显式声明的对外基地址（含 API 前缀）。留空则按每个请求的 Host / Forwarded 推导 ——
+   * 见 api-helpers.ts 的 requestBaseUrl()。只有部署在重写 Host 的反代后面才需要填。
+   */
+  publicBaseUrl?: string;
+  /** API 前缀（默认 /v3），用于给推导出的基地址补前缀。 */
+  apiPrefix?: string;
   /** Optional fetcher registry for git source_url 校验；缺省新建（默认 https-only + SSRF）。 */
   fetcherRegistry?: SourceFetcherRegistry;
 }
@@ -114,7 +121,10 @@ function maybeWriteError(outcome: unknown): Response | null {
 
 export function createWikiRoutes(deps: WikiRouteDeps): Hono {
   const app = new Hono();
-  const { wikiService, wikiMgr, publicBaseUrl } = deps;
+  const { wikiService, wikiMgr } = deps;
+  /** 本次请求的对外基地址；调用方拿它去调 /tools/list | /tools/call。 */
+  const baseUrlOf = (c: Context): string | undefined =>
+    requestBaseUrl(c, { apiPrefix: deps.apiPrefix ?? "/v3", declaredBaseUrl: deps.publicBaseUrl });
   const fetcherRegistry = deps.fetcherRegistry ?? new SourceFetcherRegistry();
 
   // ═══════════════════ Asset Layer ═══════════════════
@@ -130,7 +140,7 @@ export function createWikiRoutes(deps: WikiRouteDeps): Hono {
 
     const row = wikiService.getById(serviceId, wikiId);
     if (!row) return c.json(wrapError(404, "wiki not found"), 404);
-    return c.json(wrapOk(toWikiDetail(row)));
+    return c.json(wrapOk(toWikiDetail(row, baseUrlOf(c))));
   });
 
   app.post("/ingest", async (c) => {
@@ -234,7 +244,7 @@ export function createWikiRoutes(deps: WikiRouteDeps): Hono {
 
     const updated = wikiService.updateMeta(serviceId, wikiId, patch);
     if (!updated) return c.json(wrapError(404, "wiki not found"), 404);
-    return c.json(wrapOk(toWikiDetail(updated)));
+    return c.json(wrapOk(toWikiDetail(updated, baseUrlOf(c))));
   });
 
   // ── WITH-IdFields (service_id + team_id) ──
@@ -289,17 +299,17 @@ export function createWikiRoutes(deps: WikiRouteDeps): Hono {
       task_id: ids.task_id,
     });
 
-    // Persist service_url (tools self-discovery base; resource selected via
-    // knowledge_id in request body, so the URL is service-level, not
-    // resource-scoped). publicBaseUrl already includes the API prefix; proxy
-    // appends `/tools/list` | `/tools/call` directly.
-    if (!existed && publicBaseUrl) {
-      const serviceUrl = publicBaseUrl;
+    // service_url 落库 = 调用方此刻访问本服务的基地址（含 API 前缀；proxy 直接拼
+    // `/tools/list` | `/tools/call`）。它是取数地址而非资源属性，所以**每次创建都刷**，
+    // 不止首次 —— 否则部署搬家后库里的旧地址会被后来的调用方继承（030）。
+    // 优先声明值，其次按本次请求推导；都拿不到就保持库里的原值。
+    const serviceUrl = baseUrlOf(c);
+    if (serviceUrl) {
       const updated = wikiService.updateServiceUrl(ids.service_id, row.wiki_id, serviceUrl);
-      if (updated) return c.json(wrapOk(toWikiDetail(updated)), 201);
+      if (updated) return c.json(wrapOk(toWikiDetail(updated, serviceUrl)), existed ? 200 : 201);
     }
 
-    return c.json(wrapOk(toWikiDetail(row)), existed ? 200 : 201);
+    return c.json(wrapOk(toWikiDetail(row, serviceUrl)), existed ? 200 : 201);
   });
 
   app.post("/list", async (c) => {
@@ -311,9 +321,11 @@ export function createWikiRoutes(deps: WikiRouteDeps): Hono {
     const limit = typeof body.limit === "number" ? body.limit : 20;
     const offset = typeof body.offset === "number" ? body.offset : 0;
 
-    const items = wikiService.list(ids.service_id, ids.team_id, { syncStatus: status, limit, offset });
+    const rawItems = wikiService.list(ids.service_id, ids.team_id, { syncStatus: status, limit, offset });
     const total = wikiService.count(ids.service_id, ids.team_id, status ? { syncStatus: status } : undefined);
-    return c.json(wrapOk({ items: items.map(toWikiDetail), total }));
+    const serviceUrl = baseUrlOf(c);
+    const items = rawItems.map((row) => toWikiDetail(row, serviceUrl));
+    return c.json(wrapOk({ items, total }));
   });
 
   // ── 源管理（DS-PANEL-UI-WIKI-SOURCE-001 §1.3：编辑/测试连接/重新拉取/删除）──
@@ -411,7 +423,7 @@ export function createWikiRoutes(deps: WikiRouteDeps): Hono {
 
     const updated = wikiService.updateSource(serviceId, wikiId, patch);
     if (!updated) return c.json(wrapError(404, "wiki not found"), 404);
-    return c.json(wrapOk(toWikiDetail(updated)));
+    return c.json(wrapOk(toWikiDetail(updated, baseUrlOf(c))));
   });
 
   /**

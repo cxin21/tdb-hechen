@@ -1,9 +1,14 @@
 # knowledge-tools 接线（task-94 / 票面 #task-95）
 
-## 模块与接线（三处，全部在 dsh-plugin 侧）
+> **2026-11-26 更新（现行）**：注入段已整块撤出。`<knowledge_tools>` 不再进提示词，`src/segments/knowledge.ts`
+> 与 `volatile.knowledge.*` 配置子段一并删除。知识资源现在以 `kb-<type>-<name>` 候选出现在宿主的
+> `<available_skills>` 目录里（`src/skill-provider.ts`），正文靠 `knowledge_read` 取。
+> 下文第 2/3 条与「预算顺序/诊断」属历史记录；第 1 条（工具接线）、传输层与真机读数仍然有效。
+
+## 模块与接线（dsh-plugin 侧）
 1. **工具**：`src/tools/index.ts` 加一行 `import './knowledge.js';`（模块自注册，和 recall/skills 同一个 seam）。也可显式 `registerKnowledgeTools(api, runtimeOverride)`。
-2. **注入段**：`registerVolatileKnowledgeSegment({ call: (p, b, o) => client.v3(p, b, o), identity: () => ({ teamId, userId, serviceId }), config: config.volatile.knowledge })`，每轮 `retrieve()` 拿 `{text, diagnostic, available}`；`text` 为空即不注入。
-3. **配置键（需 dsh-plugin 在 src/config.ts 增）**：`volatile.knowledge { enabled true, maxChars 3000, maxResources 8, timeoutMs 2500 }`、`tools.knowledge` 开关；当前模块的 enabled 沿用 `config.tools.enabled`（未加专键）。
+2. ~~**注入段**~~：已删除（2026-11-26）。
+3. ~~**配置键**~~：`volatile.knowledge.*` 已随子段删除；`tools.knowledge` 开关仍在，模块 enabled 沿用 `config.tools.enabled`。
 
 ## 预算顺序 / 诊断 / reason
 - 预算：固定段 → 记忆块 `volatile.maxChars` → wiki 段（task-74）→ **knowledge 段拿剩余量**（knowledge-segment.ts:renderKnowledgeBlock，整行贪心，放不下整行丢）。
@@ -27,7 +32,7 @@
 
 ## 未验边界（诚实登记）
 - **8420 于 02:37 起无监听**（core 静默死亡，lead 已通告）⇒ 列表腿的**真机复核**只在宕机前做过一次；重构后未在 8420 复核，需重启后补一条 `knowledge=on resources=1` 日志。
-- 注入段**未接进真实会话**（`src/index.ts` 归 dsh-plugin）：块渲染与 fail-open 只有单测 + 上面的手动 retrieve 证据，无「真轮次 prompt 里出现过 <knowledge_tools>」的取证。
+- 注入段**已撤出**（2026-11-26）：不再有「真轮次 prompt 里出现过 <knowledge_tools>」这件事；待验的是宿主目录里能否看到 `kb-*` 候选。
 - 未验证 8421 的 `deadlineHit`/`failed` 语义：`/tools/call` 单资源，没有 wiki 段那种多库合并，故不需要（也不假装有）。
 - code-graph 类资源本 team 无实例 ⇒ 段里 `match` 锚点判定只有文案，没有真机对象。
 - **熔断在生产接线里还没生效**（P1，属 dsh-plugin 的 src/segments/*）：`src/segments/knowledge.ts:23-32` 与 `src/segments/wiki.ts:29-34` 调 `registerVolatile*` 时**没有传 health**，全仓只有 `src/tools/knowledge.ts:115` 建了 breaker ⇒ core 腿每轮照打、`circuit=` 诊断不会出现。模块侧能力已备（含 20 例单测），等接线方补一行 `health: createSegmentHealth({ name: 'knowledge-core' })`。

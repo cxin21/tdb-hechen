@@ -270,4 +270,35 @@ export function registerKnowledgeAllocateRoutes(api: Hono, deps: PanelDeps): voi
     );
     return respondEnvelope(c, env);
   });
+
+  // 授权清单（acl/list，owner 或 team admin 可见，由内核 assertCallerIsAssetOwnerOrTeamAdmin 保证）
+  api.post('/knowledge/grants', mw, async (c) => {
+    const ctx = buildCtx(c);
+    const body = await readJson(c);
+    const knowledgeId = str(body, 'knowledge_id');
+    if (!knowledgeId) return respondControlError(c, 400, 'MISSING_KNOWLEDGE_ID');
+    // 内核 aclListSchema 的 limit/offset 与 asset_id 平级（不是嵌套 pagination），
+    // 且 zod 约束 limit∈[1,100]、offset>=0 —— 越界会被拒，所以这里先夹到合法区间。
+    const limit = Math.min(100, Math.max(1, numOr(body, 'limit', 100)));
+    const offset = Math.max(0, numOr(body, 'offset', 0));
+    const env = await deps.metaKernel.invoke('acl/list', { asset_id: knowledgeId, limit, offset }, ctx);
+    return respondEnvelope(c, env);
+  });
+
+  // 撤销授权（acl/revoke，owner-only 由内核保证；入参是 acl 记录 id，不是 asset_id）
+  api.post('/knowledge/revoke', mw, async (c) => {
+    const ctx = buildCtx(c);
+    const body = await readJson(c);
+    const aclId = str(body, 'id');
+    if (!aclId) return respondControlError(c, 400, 'MISSING_ACL_ID');
+    const env = await deps.metaKernel.invoke('acl/revoke', { id: aclId }, ctx);
+    return respondEnvelope(c, env);
+  });
+}
+
+/** 读可选数值入参：缺省或非法时用 fallback（分页参数不做 clamp，越界交给内核 zod）。 */
+function numOr(body: Record<string, unknown>, key: string, fallback: number): number {
+  const raw = body[key];
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 }

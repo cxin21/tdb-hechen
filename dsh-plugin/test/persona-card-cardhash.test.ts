@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 
 import {
-  PERSONA_ANCHOR_SECTION_NAME,
-  PERSONA_IDENTITY_SECTION_NAME,
+  PERSONA_PROMPT_SECTION_NAME,
   createPersonaCard,
   type PersonaCardHandle,
   type PersonaCardRead,
@@ -23,8 +22,8 @@ const SESSION = (id: string) => ({ agent: { id, session: { id } }, scope: undefi
 const ANCHOR_ORDER = 10303;
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
-function card(identityText: string, anchorText: string, textHash?: string): PersonaCardSnapshot {
-  const text = `整卡标题\n${identityText}\n${anchorText}`;
+function card(selfText: string, textHash?: string): PersonaCardSnapshot {
+  const text = `整卡标题\n${selfText}`;
   return {
     version: 7,
     hash: 'material-hash-7',
@@ -32,8 +31,9 @@ function card(identityText: string, anchorText: string, textHash?: string): Pers
     text,
     chars: text.length,
     dirty: false,
-    identity: { text: identityText },
-    anchor: { text: anchorText },
+    // P7：注入面只剩 prompt 一段（九节 MD），段读行断言的就是它；self 只作诊断。
+    prompt: { text: selfText },
+    self: { text: selfText },
   };
 }
 
@@ -67,12 +67,11 @@ function harness(read: () => Promise<PersonaCardRead>) {
 
 describe('Round30 · section-read 的 cardHash（proof 生产者侧）', () => {
   it('段读行带整卡 cardHash，且与同会话 card-bound 的 hash 逐字符相等', async () => {
-    const identityText = '我是审墨，写法偏克制。';
-    const anchorText = '底色：偏冷。';
-    const c = card(identityText, anchorText, sha256(`整卡标题\n${identityText}\n${anchorText}`));
+    const selfText = '我是大肥鱼，说话会把话放软一点。';
+    const c = card(selfText, sha256(`整卡标题\n${selfText}`));
     const h = harness(async () => c);
     await h.handle.bind('s1', 'team/user/agentA');
-    expect(h.getter(PERSONA_IDENTITY_SECTION_NAME, SESSION('s1'))).toBe(identityText);
+    expect(h.getter(PERSONA_PROMPT_SECTION_NAME, SESSION('s1'))).toBe(selfText);
 
     const bound = h.events.filter((e) => e.event === 'card-bound');
     const reads = h.events.filter((e) => e.event === 'section-read' && e.sessionId === 's1' && (e.chars ?? 0) > 0);
@@ -80,24 +79,23 @@ describe('Round30 · section-read 的 cardHash（proof 生产者侧）', () => {
     expect(reads.length).toBeGreaterThan(0);
     const read = reads[reads.length - 1]!;
     // 段 hash 是该段自己的 sha256（与 Core 段 hash 同算法），不等于整卡 hash。
-    expect(read.hash).toBe(sha256(identityText));
-    expect(read.cardHash).toBe(sha256(`整卡标题\n${identityText}\n${anchorText}`));
+    expect(read.hash).toBe(sha256(selfText));
+    expect(read.cardHash).toBe(sha256(`整卡标题\n${selfText}`));
     expect(read.cardHash).not.toBe(read.hash);
     expect(read.cardHash).toBe(bound[0]!.hash);
     expect(read.cardHash).toMatch(/^[0-9a-f]{64}$/u);
   });
 
   it('旧 Core 不带 textHash 时用本地 sha256(整卡) 兜底，仍是 64 hex 且与 card-bound 一致', async () => {
-    const identityText = '旧卡身份段。';
-    const anchorText = '旧卡锚段。';
-    const c = card(identityText, anchorText, undefined);
+    const selfText = '旧卡正文。';
+    const c = card(selfText, undefined);
     expect(c.textHash).toBeUndefined();
     const h = harness(async () => c);
     await h.handle.bind('s2', 'team/user/agentB');
-    h.getter(PERSONA_ANCHOR_SECTION_NAME, SESSION('s2'));
+    h.getter(PERSONA_PROMPT_SECTION_NAME, SESSION('s2'));
     const bound = h.events.filter((e) => e.event === 'card-bound');
     const reads = h.events.filter((e) => e.event === 'section-read' && e.sessionId === 's2' && (e.chars ?? 0) > 0);
-    const expected = sha256(`整卡标题\n${identityText}\n${anchorText}`);
+    const expected = sha256(`整卡标题\n${selfText}`);
     expect(reads[reads.length - 1]!.cardHash).toBe(expected);
     expect(bound[0]!.hash).toBe(expected);
   });
@@ -105,7 +103,7 @@ describe('Round30 · section-read 的 cardHash（proof 生产者侧）', () => {
   it('没卡的会话（no-card）不伪造 cardHash：proof 分母只算真取到卡的段读', async () => {
     const h = harness(async () => undefined);
     await h.handle.bind('s3', 'team/user/agentC');
-    expect(h.getter(PERSONA_IDENTITY_SECTION_NAME, SESSION('s3'))).toBe('');
+    expect(h.getter(PERSONA_PROMPT_SECTION_NAME, SESSION('s3'))).toBe('');
     const misses = h.events.filter((e) => e.event === 'section-read' && e.reason === 'no-card');
     expect(misses.length).toBeGreaterThan(0);
     for (const miss of misses) expect(miss.cardHash).toBeUndefined();

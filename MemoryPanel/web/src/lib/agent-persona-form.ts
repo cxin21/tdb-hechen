@@ -32,11 +32,23 @@ export interface PersonaRedline {
  * 表单六项里除「名称」外的五项（名称与 Agent 显示名同源，不在此另存）。
  * 红线在表单里就是「一行一条」的文本域原文（redlinesText），提交时再拆行；
  * 已退役的旧红线不参与编辑，由调用方单独只读展示（见 PersonaRedline.active=false）。
+ *
+ * 载体三项（appearance / habitat / belongings）是后补的：内核那一侧
+ * （agent-profile.ts 校验、metadata-service 落库、card-v13 渲染「第一眼」与「生活」）
+ * 早已贯通，只有这张表单没把它们抬出来——结果是能在卡上出现的东西没法从界面填。
+ * 不填就留空，渲染层不猜、不编（card-v13 会留一条 warning 而不是塞占位）。
  */
 export interface AgentPersonaDraft {
   selfImage: string;
   voice: string;
   purpose: string;
+  appearance: string;
+  habitat: string;
+  belongings: string;
+  /** 生活三栏（P2）：她自己的偏好与日程，不是用户的。空着就不写，渲染层不编。 */
+  likes: string;
+  dislikes: string;
+  routine: string;
   traits: PersonaTraitValue[];
   redlinesText: string;
 }
@@ -47,6 +59,14 @@ export const PERSONA_LIMITS = {
   selfImageMaxChars: 200,
   voiceMaxChars: 400,
   purposeMaxChars: 60,
+  // 载体三项：与 MemoryCore/src/core/soul/traits.ts:74-76 同值（改一处必须改两处）。
+  appearanceMaxChars: 120,
+  habitatMaxChars: 80,
+  belongingsMaxChars: 120,
+  // 生活三栏：与 traits.ts:78-80 同值（改一处必须改两处）。
+  likesMaxChars: 120,
+  dislikesMaxChars: 120,
+  routineMaxChars: 160,
   traitsMax: 5,
   redlineMaxRows: 30,
   redlineLineMaxChars: 120,
@@ -79,7 +99,19 @@ export const SEED_TRAIT_LABELS: ReadonlyArray<string> = SEED_TRAIT_OPTIONS.map((
 
 /** 空表单：不预填名称/形象（任务要求「没有设定就从空表单起步」）。 */
 export function emptyPersonaDraft(): AgentPersonaDraft {
-  return { selfImage: '', voice: '', purpose: '', traits: [], redlinesText: '' };
+  return {
+    selfImage: '',
+    voice: '',
+    purpose: '',
+    appearance: '',
+    habitat: '',
+    belongings: '',
+    likes: '',
+    dislikes: '',
+    routine: '',
+    traits: [],
+    redlinesText: '',
+  };
 }
 
 /** 是否仍是空表单：创建时一项都没填 → 不生成人设行（避免给新 agent 塞空设定）。 */
@@ -88,6 +120,12 @@ export function isPersonaDraftEmpty(draft: AgentPersonaDraft): boolean {
     draft.selfImage.trim() === '' &&
     draft.voice.trim() === '' &&
     draft.purpose.trim() === '' &&
+    draft.appearance.trim() === '' &&
+    draft.habitat.trim() === '' &&
+    draft.belongings.trim() === '' &&
+    (draft.likes ?? '').trim() === '' &&
+    (draft.dislikes ?? '').trim() === '' &&
+    (draft.routine ?? '').trim() === '' &&
     draft.traits.length === 0 &&
     splitRedlineLines(draft.redlinesText).length === 0
   );
@@ -166,6 +204,24 @@ export function validatePersonaDraft(
   if (charLen(draft.purpose) > PERSONA_LIMITS.purposeMaxChars) {
     errors.push(`使命超过 60 字（当前 ${charLen(draft.purpose)} 字）`);
   }
+  if (charLen(draft.appearance) > PERSONA_LIMITS.appearanceMaxChars) {
+    errors.push(`外貌超过 ${PERSONA_LIMITS.appearanceMaxChars} 字（当前 ${charLen(draft.appearance)} 字）`);
+  }
+  if (charLen(draft.habitat) > PERSONA_LIMITS.habitatMaxChars) {
+    errors.push(`常驻场景超过 ${PERSONA_LIMITS.habitatMaxChars} 字（当前 ${charLen(draft.habitat)} 字）`);
+  }
+  if (charLen(draft.belongings) > PERSONA_LIMITS.belongingsMaxChars) {
+    errors.push(`随身物超过 ${PERSONA_LIMITS.belongingsMaxChars} 字（当前 ${charLen(draft.belongings)} 字）`);
+  }
+  if (charLen(draft.likes ?? '') > PERSONA_LIMITS.likesMaxChars) {
+    errors.push(`喜欢超过 ${PERSONA_LIMITS.likesMaxChars} 字（当前 ${charLen(draft.likes)} 字）`);
+  }
+  if (charLen(draft.dislikes ?? '') > PERSONA_LIMITS.dislikesMaxChars) {
+    errors.push(`受不了超过 ${PERSONA_LIMITS.dislikesMaxChars} 字（当前 ${charLen(draft.dislikes)} 字）`);
+  }
+  if (charLen(draft.routine ?? '') > PERSONA_LIMITS.routineMaxChars) {
+    errors.push(`平常在干什么超过 ${PERSONA_LIMITS.routineMaxChars} 字（当前 ${charLen(draft.routine)} 字）`);
+  }
   if (draft.traits.length > PERSONA_LIMITS.traitsMax) {
     errors.push(`特质最多 5 个（当前 ${draft.traits.length} 个）`);
   }
@@ -195,6 +251,15 @@ export function buildPersonaSaveBody(
     self_image: draft.selfImage.trim() || undefined,
     voice: draft.voice.trim() || undefined,
     purpose: draft.purpose.trim() || undefined,
+    // 载体三项：空就发 undefined（后端 schema 是 optional，不写空串覆盖已有值）。
+    appearance: draft.appearance.trim() || undefined,
+    habitat: draft.habitat.trim() || undefined,
+    belongings: draft.belongings.trim() || undefined,
+    // 生活三栏同理：空就发 undefined，不写空串覆盖已有值。
+    // 容错：老调用方（含历史用例）构造的 draft 可能没有这三栏，缺字段按空串处理。
+    likes: (draft.likes ?? '').trim() || undefined,
+    dislikes: (draft.dislikes ?? '').trim() || undefined,
+    routine: (draft.routine ?? '').trim() || undefined,
     traits: draft.traits.map((t) => ({ label: t.label, weight: t.weight })),
     redlines,
   };
@@ -207,6 +272,12 @@ export interface AgentPersonaRecord {
   selfImage: string;
   voice: string;
   purpose: string;
+  appearance: string;
+  habitat: string;
+  belongings: string;
+  likes: string;
+  dislikes: string;
+  routine: string;
   traits: PersonaTraitValue[];
   redlines: PersonaRedline[];
   fingerprint: string;
@@ -270,6 +341,12 @@ export function parseAgentPersona(raw: unknown): AgentPersonaRecord | null {
     selfImage: asString(r.self_image) || asString(r.selfImage),
     voice: asString(r.voice),
     purpose: asString(r.purpose),
+    appearance: asString(r.appearance),
+    habitat: asString(r.habitat),
+    belongings: asString(r.belongings),
+    likes: asString(r.likes),
+    dislikes: asString(r.dislikes),
+    routine: asString(r.routine),
     traits: parseTraits(r.traits ?? r.traits_json),
     redlines: parseRedlines(r.redlines ?? r.redlines_json),
     fingerprint: asString(r.fingerprint),
@@ -284,6 +361,12 @@ export function draftFromPersona(record: AgentPersonaRecord | null): AgentPerson
     selfImage: record.selfImage,
     voice: record.voice,
     purpose: record.purpose,
+    appearance: record.appearance,
+    habitat: record.habitat,
+    belongings: record.belongings,
+    likes: record.likes,
+    dislikes: record.dislikes,
+    routine: record.routine,
     traits: record.traits.map((t) => ({ label: t.label, weight: t.weight })),
     redlinesText: record.redlines
       .filter((r) => r.active)

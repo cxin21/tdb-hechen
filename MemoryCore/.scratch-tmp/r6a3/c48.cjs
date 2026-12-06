@@ -1,0 +1,12 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db',{readOnly:true});
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{error:e.message}]}};
+const T='team-2k12lgb650',U='usr-2m7b1144d9',A='agt-2m7buribzz';
+console.log('L1',JSON.stringify(all("select count(*) n from l1_records where team_id=? and user_id=? and agent_id=?",T,U,A)));
+console.log('L1_24H',JSON.stringify(all("select count(*) n from l1_records where team_id=? and user_id=? and agent_id=? and created_time>='2026-11-19T11:04:51.317Z'",T,U,A)));
+console.log('PERSONA_STATE',JSON.stringify(all("select state,count(*) n from soul_persona where team_id=? and user_id=? and agent_id=? group by state",T,U,A)));
+console.log('ORPHANS',JSON.stringify(all("select item_id,layer,state,valid_from,valid_to from soul_persona where team_id=? and user_id=? and agent_id=? and state in ('active','degraded') and valid_to is not null and valid_to<>'' and (meta_json is null or instr(meta_json,'supersededBy')=0) order by valid_to",T,U,A)));
+console.log('SUPCOUNT',JSON.stringify(all("select count(*) n from soul_persona where team_id=? and user_id=? and agent_id=? and meta_json like '%supersededBy%'",T,U,A)));
+console.log('REL',JSON.stringify(all("select count(*) n, sum(case when valid_to is null then 1 else 0 end) open, sum(case when valid_to is not null then 1 else 0 end) closed, sum(case when obj_name is not null and obj_name<>'' then 1 else 0 end) objname, sum(case when ended_by_event_id is not null and ended_by_event_id<>'' then 1 else 0 end) endedby, sum(case when status='ended' then 1 else 0 end) ended, sum(case when tense='past' then 1 else 0 end) past from soul_person_relation")));
+console.log('VALUES',JSON.stringify(all("select status,count(*) n from soul_values where team_id=? group by status",T)));
+console.log('LEDGER_ACTION',JSON.stringify(all("select action,count(*) n from soul_ledger where team_id=? and user_id=? and agent_id=? group by action order by n desc",T,U,A)));

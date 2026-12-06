@@ -62,7 +62,7 @@ import type { AgentProfileLike } from "./agent-profile.js";
 import type { SoulPerson } from "../person/types.js";
 import { clampRedlines, mergeDuplicateRedlines } from "./card.js";
 import { chargeCall, openCostBudget, redactSecrets } from "./guard.js";
-import { contradictRepairClaims, factsFromEpisode, historyItemNeedsUpdate, historyToItems, isNewEvidenceDay, reversals, settlePromises } from "./history.js";
+import { attachRepairs, contradictRepairClaims, factsFromEpisode, historyItemNeedsUpdate, historyToItems, isNewEvidenceDay, reversals, settlePromises } from "./history.js";
 import { runPersonStateMaintenance, type PersonStateMaintenanceResult } from "./person-state.js";
 import { runRelationEventBackfill, runRelationEventProvision } from "./relation-backfill.js";
 import { runGoalMaintenance, type GoalMaintenanceResult } from "./goals.js";
@@ -70,7 +70,8 @@ import { runSelfModelMaintenance, type SelfModelMaintenanceResult } from "./self
 import { runNarrativeMaintenance, tenantTagOf, type NarrativeMaintenanceResult } from "./narrative.js";
 import { runEpisodeEventProvision } from "./episode-provision.js";
 import { runValueMaintenance, type ValueMaintenanceResult } from "./value-maintenance.js";
-import { SEED_LABELS, TRAIT_LABEL_RETIRE_DAYS, TRAIT_PROTOCOL_VERSION, emptyAxisVector, l1Norm, planStaleLabels, seedStateFromSeeds, type AxisVector } from "./traits.js";
+import { runAgentLifeMaintenance, type AgentLifeMaintenanceResult } from "./agent-life-maintenance.js";
+import { SEED_LABELS, SOUL_AXES, TRAIT_LABEL_RETIRE_DAYS, TRAIT_PROTOCOL_VERSION, emptyAxisVector, l1Norm, planStaleLabels, seedStateFromSeeds, type AxisVector } from "./traits.js";
 import { assembleSoulCard } from "./card-service.js";
 import { recordSoulDrift } from "./observation.js";
 import { traitProtocolGateBumps } from "./trait-drift.js";
@@ -81,7 +82,7 @@ import {
   type TraitProtocolOutput,
 } from "./trait-drift.js";
 import type { MoodState } from "./emotion.js";
-import { isMoodRegulationEntry } from "./emotion.js";
+import { emotionEventFromReading, isMoodRegulationEntry } from "./emotion.js";
 import { allPass, classifyLine, evaluateCandidate, isSelfVoice, normalizeText, personaLength, stripBullet, textHash, textSimilarity } from "./gates.js";
 import {
   consolidatePersona,
@@ -90,15 +91,32 @@ import {
   layerUsedChars,
   planAdmit,
   planContradiction,
+  planEvidenceDuplicates,
   planLifecycle,
+  planSemanticDuplicates,
   planMerge,
   planRevive,
   planUpdate,
   renderLayerWithBudget,
 } from "./persona.js";
 import { itemHash as itemHashOf } from "./consolidator.js";
-import { integrateMood, emotionFromSignal, activeEmotions, readMood, renderMoodLine, moodBiasLine, decayedIntensity, isReusableAffectObject, isEmotionExpired, isStoredEmotionExpired, pickCurrentEmotion, moodFocusOf, moodGrowthGate, EMOTION_LABELS, EMOTION_TEMPLATE_VERSION, rankLabelsByPad, EMOTION_PAD_NEAR_MAX, stepMoodDecayLedger, MOOD_DECAY_LEDGER_MIN_DROP, regulateMood, decayMoodTowardBaseline, normalizeMoodHalfLife } from "./emotion.js";
-import { canSelfReset, measureDrift, pushDrift, trackOf } from "./drift.js";
+import { integrateMood, emotionFromSignal, activeEmotions, readMood, renderMoodLine, moodBiasLine, decayedIntensity, decayedStoredIntensity, isReusableAffectObject, isEmotionExpired, isStoredEmotionExpired, pickCurrentEmotion, moodFocusOf, moodGrowthGate, EMOTION_LABELS, EMOTION_TEMPLATE_VERSION, rankLabelsByPad, EMOTION_PAD_NEAR_MAX, stepMoodDecayLedger, MOOD_DECAY_LEDGER_MIN_DROP, regulateMood, decayMoodTowardBaseline, normalizeMoodHalfLife } from "./emotion.js";
+import { canSelfReset, isDeclaredLayerHold, measureDrift, pushDrift, trackOf } from "./drift.js";
+import { moodHalfLifeScale, temperamentFromState } from "./temperament.js";
+
+/**
+ * A1（2026-11-20 复核）：声明层不随漂移冻结。
+ *
+ * boundary/values/narrative 三层的出处是「声明与整理」，不是「被证据挣来的倾向」：
+ *  - boundary 是红线（读侧 card-service.ts 本来就放行 frozen 的 boundary，照常注入）；
+ *  - values 是原则（读侧没有 frozen 例外，被冻就直接从卡上消失）；
+ *  - narrative 是整理过的自我史（同上）。
+ * 生产实测：embedding 漂移把 boundary 4/4、narrative 5/5、values 17/18 判成 frozen，
+ * 卡面却仍按 declared/high 注入 boundary——同一层「判据说失效、卡面说不可协商」。
+ * 这里统一口径：这三层可以被漂移记账（report.drift / meta.lastDrift 照写，可复核），
+ * 但不迁移状态、不折权重、不写 validTo；身份/自我/语体这类「挣来的」层维持冻结不变。
+ */
+// 声明层规则见 drift.ts：isDeclaredLayerHold（单测：soul-drift-declared-hold.test.ts）。
 
 /**
  * 心境账本行 id：带上租户前缀。
@@ -162,6 +180,9 @@ export interface SoulWorkerDeps {
     | "listSoulLedger"
     | "commitSoulEpisodes"
     | "commitSoulEmotions"
+    | "listSoulEmotions"
+    | "listSoulEmotionsForMood"
+    | "markSoulEmotionsMoodIntegrated"
     | "deleteSoulEpisodes"
     | "listSoulEpisodes"
     | "markSoulEpisodesMoodIntegrated"
@@ -228,6 +249,10 @@ export interface SoulWorkerDeps {
     | "listSoulValues"
     | "insertSoulGateLog"
     | "insertSoulDilemma"
+    /* P2 §4.9b：她自己的生活观察层（soul_agent_life；写者只在 tick 内跑） */
+    | "upsertSoulAgentLife"
+    | "listSoulAgentLife"
+    | "retireSoulAgentLife"
   >;
   tenant: CoreTenant;
   now?: string;
@@ -278,6 +303,20 @@ export interface SoulWorkerDeps {
   personProfiler?: PersonProfiler;
   /** A12：本轮最多提炼几个人。缺省按 `min(8, maxUpdatedPerCycle*2)` 算。 */
   personProfileMaxPersons?: number;
+  /**
+   * P2（2026-11-24）：她自己的生活提炼（soul_agent_life）。缺席 = 本轮不跑，
+   * 且 `report.agentLife` 保持 undefined（没接线就什么都不发生）。
+   * 与 personProfiler 同口径：独立一次 LLM 调用，不吃 `llmCallBudget`。
+   */
+  agentLifeLlm?: {
+    run(params: {
+      prompt: string;
+      systemPrompt?: string;
+      taskId: string;
+      timeoutMs?: number;
+      maxTokens?: number;
+    }): Promise<string>;
+  };
 }
 
 /** 单条条目的漂移结果（可审计；分数来自与真实行为锚的比对，不是自比）。 */
@@ -356,6 +395,19 @@ export interface SoulWorkerReport {
   /** 规则收紧后不再构成事实、退出注入的旧事件史条数。 */
   historyRetired?: number;
   /**
+   * 3d 撤回：本轮新长出、但连同对象 pool 的第 maxPerObject 名都比不过的条目数。
+   * 撤回的不写账本（它从没成为活事实），所以单列一个读数——否则「跳过」在生产上不可见。
+   */
+  historyCapped?: number;
+  /** 3d 撤回：本轮续命推进过、但续命后掉到 cap 外面的已有条目数（回滚成库里的原值）。 */
+  reviveCapped?: number;
+  /**
+   * 3d 撤回：本轮候选过门（mergeCandidates）新准入、但同对象桶里连第 cap 名都比不过的条数。
+   * a3r3：这条路径此前完全不进 3d，于是能在同一 tick 被 consolidate 当场作废，
+   * 账本上留下 admit + invalidate 同刻、valid_from == valid_to 的假行。
+   */
+  mergeCapped?: number;
+  /**
    * 结构上不可能过门的确定性候选（L1 逐句挖出、缺 ep-* 事件或 voice 原话）：
    * 不进闸门、按 (layer, code) 单独计数，落 soul_gate_stats 的 prefilter_* 码。
    */
@@ -365,6 +417,12 @@ export interface SoulWorkerReport {
   merged: number;
   /** 结论合并（P1-1）：本轮被标失效的条数（state 不变，只写 validTo/supersededBy）。 */
   consolidated?: number;
+  /** 同证据集同层去重：本轮被取代的行数（A3r5 第③条）。 */
+  evidenceDuplicate?: number;
+  /** 语义同义去重（L6.9）：本轮被取代的行数。没有向量器时不出这个字段。 */
+  semanticDuplicate?: number;
+  /** 语义同义去重后该层还剩几个「意思」（收敛簇数）；L6.9 的读数就是它。 */
+  semanticClusters?: number;
   degraded: number;
   frozen: number;
   revived: number;
@@ -471,6 +529,11 @@ export interface SoulWorkerReport {
    * 只有 store 提供价值写面时才出现——没接线保持 undefined，与「跑了但 0 条」可区分。
    */
   values?: ValueMaintenanceResult;
+  /**
+   * P2（2026-11-24）：她自己的生活本轮账（看了几条生活事件、写了几条、因证据对不上丢了几条）。
+   * 只有注入 `agentLifeLlm` 且 store 有写面时才出现——没接线保持 undefined，与「跑了但 0 条」可区分。
+   */
+  agentLife?: AgentLifeMaintenanceResult;
   /** 运行告警：可观测指标，不静默。语言未覆盖 / 情绪标签长尾（零实例标签过多）。 */
   alerts?: Array<{
     code: "language_unmapped" | "emotion_label_sparse" | "rollback_applied";
@@ -529,33 +592,33 @@ export function mineCandidates(
  */
 export const SOUL_REWRITE_SYSTEM_PROMPT = [
   "你是助手「我」的第一人称作者：输入不是日志，是我和他真实发生过的分歧、纠正、拍板与取舍（episode），以及我自己的原话（quotes）。",
-  "任务：从事实里提炼「我」在冲突中稳定站哪边、我说话什么调子、我从什么来路走到今天。你不是在写他的简历，也不是在写工作规范；不要把他写成主语来替我立人格。",
+  "任务：从事实里提炼「我」在冲突中稳定站哪边、我说话什么调子、我从什么来路走到今天。写的是我自己——他的简历与工作规范属于别处，主语始终是我。",
   "只输出 JSON 数组，元素形如 {\"layer\":\"identity|self|values|boundary|relationship|voice|narrative|human\",\"text\":\"...\",\"evidenceIds\":[\"ep-xxxx\"],\"fewShot\":[{\"quote\":\"逐字原话\",\"recordId\":\"r-xxx\"}]}。fewShot 只有 voice 需要。",
-  "硬性规则（违反任何一条，这条会被确定性判据丢弃，不是被人类审掉）：",
-  "1. identity / values / narrative 的 evidenceIds 必须是 ≥{{MIN_EVIDENCE}} 个不同的 ep-* id；voice 至少 1 个 ep-* 外加 2 条真实原话。给不出就这一层不输出，不要凑。",
-  "2. identity 必须是一句「我站在哪边」的立场，不是形容词、不是自我要求。反例：我很严谨 / 我应该先验证。正例：我宁可慢一点把账算清，也不拿一个漂亮的假绿过关。",
-  "3. values 必须同时写出冲突的两边和代价：宁可…也不… / 与其…不如… / 即使…也要…，并且点名放弃了什么（时间、速度、面子、某个结果）。只写「我重视质量」不算价值。value 还必须指向一个「没有产出也要守」的东西（体面、尊严、诚实、好奇、审美、不伤害、心安）；纯效率取舍会被 intrinsic_missing 拒；可以说「宁可交回没核实的那格，也不说没问题」「宁可当场跑一遍，也不照记忆写」。",
-  "4. voice 写「我怎么说话」，必须是第一人称（句中出现「我」，且不得以「他/她/用户/对方」开头）；给 2 条 fewShot，quote 逐字抄自「我的原话」区（assistant 消息），recordId 也照抄；text 只写一句 ≤120 字的总述（句子长短、语气、称呼、标点、爱用的词），原话只放 fewShot，不要抄进 text，抄进去会超形态上限被整条丢弃。我的原话不足 2 条就不写 voice。禁止把他的原话或他的说话风格写成 voice。",
-  "5. narrative 只写一段 100-160 字的「来路」：从哪来、放弃了什么、为什么变成现在这样。只许引用 ep-* id，不许写方法论，不许写「我学会了…」式总结。",
-  "6. boundary 只写禁令：不做什么 + 在什么情形下，一句 ≤120 字。不要写「应该做什么」。历史操作红线已在操作约束层，不要抄进 boundary；boundary 只放你为他守着、且为此付过代价的自我边界。",
-  "7. self 是自我模型：从「我当时的说法」（agent_stance）里提炼我答应过自己什么、我不愿变成什么、我怕自己变成什么。必须写成「我承诺/我答应自己/我不愿变成/我怕自己…」，≤120 字，并挂 ≥{{MIN_EVIDENCE}} 个我实际表过态的 ep-*；只有他说、我没表态的不算。",
-  "8. relationship 只写被他原话证实过的关系事实（他怎么说我们之间），必须点名「{{PERSON}}」或「他/你」，并在句子里用「」逐字引他一句原话（≥8 字），挂 ≥{{MIN_EVIDENCE}} 个有原话的 ep-*。不写猜测与评价，不把协作合同/环境配置写成关系；没有原话就不写这一层。",
-  "9. 任何一条都不许出现：日期、票号、commit、文件路径、项目名、工具名、数字指标、本次/本轮/该票。出现即被判为「事件」丢弃。",
-  "10. 不许写流程、步骤、SOP、经验法则；不许把「我怎么做事」伪装成「我是谁」。",
-  "11. 每条 ≤160 字；宁缺毋滥，证据不够就返回 []。不要复述已有条目。",
-  "12. 不写 human 层：这一层（「关于你」的人物档案）由另一个专门的人物提炼器独写，它知道每条属于哪个人、有字段级过期。你这里如果要表达「他是谁/他最近在做什么」，就落到 relationship（我们之间发生的关系事实，仍须逐字原话）或 self（我答应过自己什么）；两类都不成立就返回 []，不要换个层塞进去。",
-  "13. 先看「已有条目」再决定写哪层：identity 活跃少于 3 条时优先补 identity（他反复站在哪一边，是最稳的人格）；同义条目已经很多（尤其 voice）就不要再加；values 与 relationship 是另外两层易空的，若事件里确有取舍/他原话，优先补它们，不要用又一条 voice 占满 {{MAX_CANDIDATES}} 条。",
+  "硬性规则（每条都过确定性判据：满足哪条的形态就留，不满足的当场丢弃，没有人工复议）：",
+  "1. identity / values / narrative 的 evidenceIds 是 ≥{{MIN_EVIDENCE}} 个不同的 ep-* id；voice 是至少 1 个 ep-* 外加 2 条真实原话。证据够才写这一层，不够就整层留空。",
+  "2. identity 有三种合格形态，任选其一（形容词式形容与「我应该…」的自我要求都不构成形态）。形态一（立场）：「我站在哪边」。反例：我很严谨 / 我应该先验证。正例：我宁可慢一点把账算清，也不拿一个漂亮的假绿过关。形态二（反应规则）：「被…时／当…时／每次…时／一…就，我先／就／会…」，写清给定情境下我实际会怎么做。反例：我很在意别人的情绪（只有形容没有情境）。正例：被错怪时，我先贴根因，不先辩解。/ 被催的时候，我先要一次跑完的窗口；给不了窗口，就先交能验的那部分。/ 有人拿「差不多就行」来劝我，我不会顺着改口，只把没验的那格指出来。形态三（日子）：「我这两天／最近在…」，第一人称说她手上正过着的那段日子——不是习惯（那是 routine），也不是待办，而是一件有起止、正在发生的事。反例：我最近在做项目（空话）。正例：这两天在把那个报表的补丁一处一处对完。// 形态二与形态三和立场句一样都能进 identity，同样合格，不必套「宁可…也不…」。日子形态只在事件里确实出现过她的当下动作时才写，抽不出就留空这一层。",
+  "3. values 必须同时写出冲突的两边和代价：宁可…也不… / 与其…不如… / 即使…也要…，并点名放弃了什么（时间、速度、面子、某个结果）。「我重视质量」只是一句形容，价值要落成具体的取舍。value 还必须指向一个「没有产出也要守」的东西（体面、尊严、诚实、好奇、审美、不伤害、心安）；纯效率取舍会被 intrinsic_missing 拒；可以说「宁可交回没核实的那格，也不说没问题」「宁可当场跑一遍，也不照记忆写」。",
+  "4. voice 写「我怎么说话」，必须是第一人称（句中出现「我」并作主语；「他/她/用户/对方」起头的句子属于关系层）；给 2 条 fewShot，quote 逐字抄自「我的原话」区（assistant 消息），recordId 也照抄；text 只写一句 ≤120 字的总述（句子长短、语气、称呼、标点、爱用的词），原话只放 fewShot，text 只留那句总述（原话抄进 text 会超形态上限、整条被丢）。原话够 2 条才写 voice。voice 收的是我自己的原话与调子；他的原话与说话风格属于关系层。",
+  "5. narrative 只写一段 100-160 字的「来路」：从哪来、放弃了什么、为什么变成现在这样。只引用 ep-* id，写来路不写方法论（「我学会了…」式总结不是来路）。",
+  "6. boundary 写成禁令形态（「应该做什么」属于 values 层），两种都可以，一句 ≤120 字。（a）带场景的禁令：不做什么 + 在什么情形下；（b）短禁令：句首「不+动作」，如「不编造没验证过的数据」「不替客户做承诺」「不假装知道未采集的事实」——这种不带场景、也不带代价，同样是合格红线，一句说完即可。历史操作红线已在操作约束层；boundary 只放我为他守着的、以及我自己划下的界限。",
+  "7. self 是自我模型：从「我当时的说法」（agent_stance）里提炼我答应过自己什么、我不愿变成什么、我怕自己变成什么。必须写成「我承诺/我答应自己/我不愿变成/我怕自己…」，≤120 字，并挂 ≥{{MIN_EVIDENCE}} 个我实际表过态的 ep-*；他说过而我没表过态的，不算。",
+  "8. relationship 写被他原话证实过的关系事实（他怎么说我们之间）：点名「{{PERSON}}」或「他/你」，并在句子里用「」逐字引他一句原话（≥8 字），挂 ≥{{MIN_EVIDENCE}} 个有原话的 ep-*。猜测、评价、协作合同、环境配置都属于别处；有原话才写这一层。",
+  "9. 判据：把句子里的日期、票号、commit、文件路径、项目名、工具名、数字指标、本次/本轮/该票全部去掉之后，这句话仍然成立——带着它们就是事件描述，判据按「事件」丢弃。",
+  "10. 写的是我是谁：流程、步骤、SOP、经验法则属于方法论层，「我怎么做事」不等于「我是谁」。",
+  "11. 每条 ≤160 字；宁缺毋滥，证据不够就返回 []。已有条目宁可提出更准确的改写，逐字复述不产生新信息。",
+  "12. human 层（「关于你」的人物档案）归另一个专门的人物提炼器独写，它知道每条属于哪个人、有字段级过期。你这里表达「他是谁/他最近在做什么」就落到 relationship（关系事实，仍须逐字原话）或 self（我答应过自己什么）；两类都不成立就返回 []。",
+  "13. 先看「已有条目」再决定写哪层：identity 活跃少于 3 条时优先补 identity（他反复站在哪一边，是最稳的人格）；同义条目已经很多（尤其 voice）就不要再加；values 与 relationship 是另外两层易空的，若事件里确有取舍/他原话，优先补它们，把 {{MAX_CANDIDATES}} 条额度留给易空的那两层，voice 够了就停。",
   // P0-3（v4 抽取契约）：禁抽清单自己消化成中文，不引用任何外部项目名。
   // A1 事故的根因不是「assistant 说的话不算」，而是把它的元叙述/即时反应当成了事实
   // （从「我的名字是 X」那段解释里抽出一个名字）。所以禁抽按语义分三类，
   // 并显式写清「可核对事实仍要抽」，否则模型会把规则读成「我说话一律无效」。
-  "禁止抽取（这些是对话里的噪声，不是稳定成立的「关于我」；出现即丢弃，不要换个层收进来）：",
-  "14. 不抽对我的模糊性格描述：「你看起来很热情」「这听起来很有压力」这类对话中的即时评价与推测，除非他明确确认过这是长期看法。",
-  "15. 不抽寒暄与情绪附和：「好的」「收到」「这个问题问得好」「没问题，我来」这类应答只表示收到，本身不含任何事实。",
-  "16. 不抽关于我自身能力的元叙述：「我是一个由某某驱动的模型」「我可以帮你做…」「我擅长…」这类自我介绍与能力宣称，是包装不是事实。",
-  "17. 但我说出的可核对事实仍要抽：「我把它改成 Arco 组件库了」「这行代码在 a.ts:42」能回到原话逐字核对，属于事实，不许因为出自我的口就当成噪声；写成条目时仍要过第 9 条（不带路径/项目名），必要时改写成不含路径的说法。",
-  "18. 每条事实都必须能指回某条具体消息：evidenceIds 里的 ep-* 与 fewShot 的 recordId，必须是输入里真实存在、且能在该条消息原文里找到这句话的那一条；指不回去的宁可不写，不要拿别的 id 凑数。",
-  "19. 「已有条目」里标了 degraded / frozen 的，是被时间判为「很久没被印证」的旧人格：只要本轮事件里确实还有证据支持它，就**原样重提同一句文本**（一个字都不要改），它会因此回到 active；这类复活优先于新增层，且不占改写额度。没有新证据就别提——不要为了复活而编证据。",
+  "以下是对话噪声，不是稳定成立的「关于我」（判据按噪声丢弃，收进别的层也同样丢弃）：",
+  "14. 对我的模糊性格描述属于噪声：「你看起来很热情」「这听起来很有压力」这类对话中的即时评价与推测，除非他明确确认过这是长期看法。",
+  "15. 寒暄与情绪附和属于噪声：「好的」「收到」「这个问题问得好」「没问题，我来」这类应答只表示收到，本身不含任何事实。",
+  "16. 关于我自身能力的元叙述属于噪声：「我是一个由某某驱动的模型」「我可以帮你做…」「我擅长…」这类自我介绍与能力宣称，是包装不是事实。",
+  "17. 我说出的可核对事实照旧要抽：「我把它改成 Arco 组件库了」「这行代码在 a.ts:42」能回到原话逐字核对，属于事实——出自我的口同样算证据。写成条目时仍要过第 9 条（不带路径/项目名），必要时改写成不含路径的说法。",
+  "18. 每条事实都必须能指回某条具体消息：evidenceIds 里的 ep-* 与 fewShot 的 recordId，必须是输入里真实存在、且能在该条消息原文里找到这句话的那一条；指不回去就这一条不写，id 必须是那句话所在的那一条。",
+  "19. 「已有条目」里标了 degraded / frozen 的，是被时间判为「很久没被印证」的旧人格：只要本轮事件里确实还有证据支持它，就**原样重提同一句文本**（一个字都不要改），它会因此回到 active；这类复活优先于新增层，且不占改写额度。复活必须靠本轮新证据；没有新证据就保持原状。",
 ].join("\n");
 
 export function buildSoulRewritePrompt(req: SoulRewriteRequest): string {
@@ -1061,10 +1124,18 @@ function mergeCandidates(
     }
 
     // ② 真新条目：走完整准入门（含池预算与重复门）。
+    // valid_from 取「被引用事件里最早的那一个」：它才是这条事实第一次被证据支持的时刻。
+    // 拿不到事件（无 episodesById 或候选没引事件）就不传，交给 makePersonaItem 缺省—— 
+    // 宁可缺，也不写一个和 createdAt 同值的假起点。
+    const citedAt = (cand.episodeIds ?? [])
+      .map((id) => opts?.episodesById?.get(id)?.at)
+      .filter((at): at is string => typeof at === "string" && at !== "")
+      .sort();
     const res = planAdmit({
       layer: cand.layer,
       text: cand.text,
       now,
+      ...(citedAt.length > 0 ? { validFrom: citedAt[0] } : {}),
       existing,
       config: cfg,
       userCorpus: voiceCorpus,
@@ -1170,6 +1241,108 @@ export function advanceEvidenceClock(prevLast: string | undefined, evidenceAts: 
   return newest;
 }
 
+/**
+ * 同对象活池上限（结论合并 maxPerObject，persona.ts consolidatePersona）。
+ *
+ * A3（2026-11-22 攻击）：事件史长出分支原来在 admit 前不看这个上限，于是条目先进 map、
+ * 紧接着同一个 map 上的 consolidatePersona 又把它踢出去——同一毫秒一条 admit + 一条 invalidate，
+ * 库里从未真正有过这条「活」事实，账本与 report.historyAdded 却被刷满。
+ * 生产实测 relationship：admit 17723 行只有 97 个 distinct item_id，invalidate 17704/78。
+ */
+export const PERSONA_CAP_PER_OBJECT = 3;
+
+/** 结论合并的保留序（weight desc → lastEvidenceAt desc → itemId asc），与 persona.ts 逐字同向。 */
+function comparePersonaRank(a: PersonaItem, b: PersonaItem): number {
+  return (
+    b.weight - a.weight
+    || Date.parse(b.lastEvidenceAt) - Date.parse(a.lastEvidenceAt)
+    || a.itemId.localeCompare(b.itemId)
+  );
+}
+
+/**
+ * 同对象活池预检：这条 (layer, meta.object) 现在进得去吗。
+ *
+ * 口径必须与 consolidatePersona 的分组口径逐字一致（state active/degraded、validTo 为空、
+ * object trim 后非空、key = layer + NUL + object），否则预检说「放得下」、合并说「超了」，
+ * 又变成两条读数互不自洽。object 为空的层（voice 等）不受上限约束，恒放行。
+ *
+ * 已满时的判据不是「先来先占」，而是**同 consolidate 的保留序**：只有当这条比现存前 N 名里
+ * 最差的那条更好时才放进来（放进来后由 consolidate 正常取代最差的一条，那是真实变更，要记账）；
+ * 比不过就整条跳过，既不写 admit 也不写 invalidate —— 它本来就没资格进池子。
+ */
+export function shouldAdmitIntoObjectBucket(
+  items: Iterable<PersonaItem>,
+  candidate: PersonaItem,
+  maxPerObject: number = PERSONA_CAP_PER_OBJECT,
+): boolean {
+  const object = String((candidate.meta ?? {}).object ?? "").trim();
+  if (object === "") return true;
+  const cap = Math.max(1, Math.floor(maxPerObject));
+  const peers: PersonaItem[] = [];
+  for (const it of items) {
+    if (it.layer !== candidate.layer) continue;
+    if (it.state !== "active" && it.state !== "degraded") continue;
+    if (typeof it.validTo === "string" && it.validTo !== "") continue;
+    if (String((it.meta ?? {}).object ?? "").trim() !== object) continue;
+    if (it.itemId === candidate.itemId) continue;
+    peers.push(it);
+  }
+  if (peers.length < cap) return true;
+  peers.sort(comparePersonaRank);
+  const worstKept = peers[cap - 1];
+  if (!worstKept) return true;
+  return comparePersonaRank(candidate, worstKept) < 0;
+}
+
+/**
+ * 3d-2 收敛：同对象桶超额时，哪些**本轮新写**要撤回。
+ *
+ * A3r3（2026-11-22 攻击）：3d-1 逐条判只问「这条放得进吗」，可桶里同时有两条以上本轮新写时，
+ * 各自的对比对象都是「旧的最差那条」，于是个个放行、桶就超额；consolidatePersona 的
+ * slice(cap) 分不清谁是新写的，会把其中某条本轮新写当场作废，账本上又一次 admit+invalidate
+ * 同 tick（生产数到 54 组）。这里先把超额消化在本轮新写上：桶里排到 cap 之外的，若是本轮新写
+ * 就地撤回；若是存量则不动，留给 consolidate 正常取代并记账（存量被取代是真实变更，要留账）。
+ *
+ * @param items 当前活池（会被过滤，不修改）
+ * @param isThisTickWrite 判定「这条是不是本轮刚写的」（worker 里由 personaDisposition 提供）
+ * @param maxPerObject 同对象上限（默认 PERSONA_CAP_PER_OBJECT）
+ * @returns 需要撤回的 itemId 列表（同一桶内按保留序从最差开始，撤到不超额为止）
+ */
+export function planBucketOverflow(
+  items: Iterable<PersonaItem>,
+  isThisTickWrite: (itemId: string) => boolean,
+  maxPerObject: number = PERSONA_CAP_PER_OBJECT,
+): string[] {
+  const cap = Math.max(1, Math.floor(maxPerObject));
+  const buckets = new Map<string, PersonaItem[]>();
+  for (const it of items) {
+    if (it.state !== "active" && it.state !== "degraded") continue;
+    if (typeof it.validTo === "string" && it.validTo !== "") continue;
+    const object = String((it.meta ?? {}).object ?? "").trim();
+    if (object === "") continue;
+    const key = it.layer + "\u0000" + object;
+    const list = buckets.get(key);
+    if (list) list.push(it);
+    else buckets.set(key, [it]);
+  }
+  const revoke: string[] = [];
+  for (const list of buckets.values()) {
+    if (list.length <= cap) continue;
+    // 从最差的开始撤，每撤一条桶里就少一条；撤到 cap 以内立刻停，不多撤。
+    // comparePersonaRank 是「好的排前面」，所以 slice(cap) 拿到的是落选池、里面仍是好→差，
+    // 反转一次才是真·最差先撤（日志与返回值都按这个顺序读，反了会看不懂）。
+    let remaining = list.length;
+    for (const it of [...list].sort(comparePersonaRank).slice(cap).reverse()) {
+      if (remaining <= cap) break;
+      if (!isThisTickWrite(it.itemId)) continue;
+      revoke.push(it.itemId);
+      remaining -= 1;
+    }
+  }
+  return revoke;
+}
+
 export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWorkerReport> {
   const cfg = resolveSoulConfig(deps.config);
   const now = deps.now ?? new Date().toISOString();
@@ -1196,6 +1369,15 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
     alerts: [],
   };
   const store = deps.store;
+  // 阶段 1.5（2026-11-23）：六轴状态此前只活在「特质层」那个 if 块里（:1814 的 let traitState），
+  // 块一结束就没了作用域 —— 于是后面心境积分算半衰期时读不到人格，情绪永远不被性格调制，
+  // D3「同一串刺激打到两种人格曲线应不同」在结构上不可能成立。
+  // 提到函数作用域：特质层判出来后写入，心境段读取，两处同一份真源。
+  let traitStateForMood: AxisVector | null = null;
+  // 是否**声明过**人格（表单里有特质）。心境调制只对声明了人格的 agent 生效：
+  // 没声明人格的租户，半衰期恒为配置值（ADR-0026/0027 的 48h），否则「同一份心境换个 agent
+  // 就是另一个数」，读侧没法复算，p4/p5 三个端到端用例（42.3 vs 48）就是被这条打红的。
+  let traitDeclaredForMood = false;
 
   // 1) 生命周期基线
   // 2026-11-07（P0-0）：core_memory 槽位通道整体移除——soul 侧不再读槽（readCore 调用点归零），
@@ -1382,6 +1564,40 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
   // 有旁人的会话（团队频道/群）＝公开场：同一个错在那里被指出是害羞，私聊里是愧疚。
   // 用会话里真实的 team 消息判定，不要求他的原话自己写出「当众」。
   const publicSessions = new Set<string>();
+  /**
+   * 本轮被事件史写过的条（admit/update 都算）。3d 的同对象上限判定要在续命之后统一重判，
+   * 判定结果也要能说清是「新长出来的」还是「续命把序改了」——所以这里先记 id，不记原因。
+   */
+  const touchedByHistory = new Set<string>();
+  /** itemId → 本轮为它写下的账本行（3d 撤回时一并撤掉，别让账本单方面宣布它存在过）。 */
+  const touchEntries = new Map<string, SoulLedgerEntry>();
+  /**
+   * 本轮写入的来路。a3r3：同一 tick 里「先 admit 再被 cap 取代」有两个源——事件史、候选过门；
+   * 走到 consolidate 时已经分不清这条是本轮新写的还是库里存量，于是账本出现
+   * 「valid_from == valid_to == created_at」这种从没成为活事实的行（生产 11-21 三例）。
+   * 这里只记来路，判定仍统一在 3d 与 consolidate 两处。
+   */
+  const personaDisposition = new Map<string, "history" | "revive" | "merge" | "capped">();
+  // A2r6/a3r6（2026-11-23）：embedding_meta 的 key 全库一份，而下面这几个水位是「每租户一份」语义。
+  // 生产实测（只读 SQL，2026-11-23T05:07Z）：soul.soul.signalWatermark 只有一个值
+  // 2026-11-22T20:45:59.488Z —— 恰是 agt-2m7buribzz 的 l1_records 最大 created_time；
+  // 全库 7 个有 valence 的租户共用它，其余租户（agt-h6dp2dvr4a 06:55、agt-fa0u5mi7x4 06:30、
+  // agt-dofal7hgfe 11-10、agt-bbr29z58s2 11-10）的行全部 created_time < 水位 ⇒ 永久判成「已消费」，
+  // 心境再也不吸收自己的信号（它们的 soul_state.sample_count 至今是 0）。
+  // 现在把租户三段拼进 key。缺该租户水位时按「没有水位」处理：退回窗口语义补跑一次
+  // （最多 200 条、约 96 小时窗），代价是一次重复记功、由半衰期收回，收益是别的租户不再被永久饿死。
+  // 旧键 soul.soul.signalWatermark 原样留在库里作历史记录，不删也不读（读它会立刻把泄漏带回来）。
+  const tenantScope = [deps.tenant.teamId, deps.tenant.userId, deps.tenant.agentId]
+    .map((part) => String(part ?? "").replace(/[^A-Za-z0-9_.-]/gu, "_"))
+    .join(":");
+  const scopedMetaGet = async (name: string): Promise<string> => {
+    if (typeof store.soulMetaGet !== "function") return "";
+    return String((await Promise.resolve(store.soulMetaGet(`${name}.${tenantScope}`))) ?? "");
+  };
+  const scopedMetaSet = async (name: string, value: string): Promise<void> => {
+    if (typeof store.soulMetaSet !== "function") return;
+    await Promise.resolve(store.soulMetaSet(`${name}.${tenantScope}`, value));
+  };
   try {
     // S10：清库水位（一次写死、只读不改）。派生只吃水位之后的 L0——否则重生首个 tick
     // 会把旧对话重抽成事件，当天就复活旧人格（spec §8）。
@@ -1396,6 +1612,7 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
             store.recentL0Messages(deps.tenant, {
               sinceDays: cfg.episodeWindowDays,
               maxMessages: cfg.maxEpisodeMessages,
+              nowIso: now,
               ...(episodeWatermark ? { sinceIso: episodeWatermark } : {}),
             }),
           )) ?? [])
@@ -1637,6 +1854,8 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         // 没有历史 state 时，当前状态从「你设定的」出发：否则新 agent 一出生就和设定不一致，
         // drifted 在还没发生任何漂移时就是 true（审墨 2026-11-07：seed≠0 而 axis 全 0）。
         let traitState: AxisVector = prevTrait?.state ?? seedState;
+        traitStateForMood = traitState;
+        traitDeclaredForMood = seedTraits.length > 0;
         const seedChanged =
           !prevTrait ||
           JSON.stringify(prevTrait.seedState) !== JSON.stringify(seedState);
@@ -1701,10 +1920,15 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           const drift = driftTraits(traitState, judged.votes, {
             newEpisodeIds: newEpisodes.map((ep) => ep.episodeId),
           });
+          // P1（r7a5）：位移有三种来源——步长（delta）、入口 L1 归一（entryDelta）、末尾 L1 等比缩放（l1Delta）。
+          // 只数 delta 会让「被缩放带动改变了轴值」的轴在 journal、账本、报告里全部消失（r41 实测 warmth/stability）。
+          const movedAxes = drift.axes.filter(
+            (a) => a.delta !== 0 || (a.entryDelta ?? 0) !== 0 || (a.l1Delta ?? 0) !== 0,
+          );
           // S8 D10：漂移观测喂给 journal（生命周期线程写、召回线程读；不新开日志通道）。
           recordSoulDrift(
             deps.tenant,
-            { changed: drift.axes.filter((a) => a.delta !== 0).length, rejected: drift.rejected },
+            { changed: movedAxes.length, rejected: drift.rejected },
             now,
           );
           // 坏提案（解析器里静默 invalid += 1）要有可查计数：否则「标签没长」分不清是判侧没产票还是产了被挡。
@@ -1731,14 +1955,23 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           }
           if (drift.changed && typeof store.writeSoulTraitState === "function") {
             await Promise.resolve(store.writeSoulTraitState(deps.tenant, { state: drift.state, seedState, updatedAt: now }));
+            // E5：drift 是「轴值从旧到新」的变更，before 必须是漂移前的同轴值——
+            // 否则账本里这一行只有 after_hash，事后追不回「从哪走到哪」。
+            const prevTraitState = traitState;
             traitState = drift.state;
+            traitStateForMood = traitState;
             stateWritten = true;
             // 判据 6：每次真实位移都要能从账本追回净票与步长。
-            for (const ax of drift.axes.filter((a) => a.delta !== 0)) {
+            for (const ax of movedAxes) {
               const synthetic: PersonaItem = {
                 itemId: `trait:${ax.axis}`,
                 layer: "identity",
-                text: `axis ${ax.axis} net=${ax.net} delta=${ax.delta.toFixed(4)} state=${traitState[ax.axis].toFixed(4)}`,
+                // 三个位移分量分开写：只写 step 会让「被 L1 缩放带着动」的轴在账本里看不出动因。
+                text:
+                  `axis ${ax.axis} net=${ax.net} delta=${ax.delta.toFixed(4)}` +
+                  ((ax.entryDelta ?? 0) !== 0 ? ` entry=${ax.entryDelta!.toFixed(4)}` : "") +
+                  ((ax.l1Delta ?? 0) !== 0 ? ` l1=${ax.l1Delta!.toFixed(4)}` : "") +
+                  ` state=${traitState[ax.axis].toFixed(4)}`,
                 state: "active",
                 weight: Math.abs(traitState[ax.axis]),
                 evidenceIds: [...new Set(judged.votes.filter((v) => v.axis === ax.axis).map((v) => v.episodeId))],
@@ -1751,7 +1984,32 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
               // 入口 Σ 超 L1 时，同一轮里既缩了 state 又落了位移，账本要能看出这两件事同时发生，
               // 否则事后只看到 Δ 对不上 Σ≤0.5 的约束。
               const l1Note = drift.l1Clamped ? "（入口 Σ 超限已归一）" : "";
-              ledger.push(ledgerOf(undefined, synthetic, now, deps.trigger, "drift", `特质漂移 ${ax.axis}: 净票 ${ax.net} → Δ${ax.delta.toFixed(4)}${l1Note}`, [`trait_protocol:${TRAIT_PROTOCOL_VERSION}`, ...(drift.l1Clamped ? ["trait_l1"] : [])]));
+              // before 用漂移前的同轴值构造同一 itemId 的合成条目：
+              // 哈希只比「同一条目上一版 vs 这一版」，改成另一个 itemId 就永远对不上。
+              const prevSynthetic: PersonaItem = {
+                ...synthetic,
+                text: `axis ${ax.axis} state=${prevTraitState[ax.axis].toFixed(4)}`,
+                weight: Math.abs(prevTraitState[ax.axis]),
+              };
+              // 原因串按实际动因拼：净票推的、入口归一的、末尾缩放带动的，三者分开写，
+              // 否则「净票 0 但轴值变了」的账本行看起来像是凭空漂移。
+              const parts = [
+                `净票 ${ax.net}`,
+                ...(ax.delta !== 0 ? [`步长 Δ${ax.delta.toFixed(4)}`] : []),
+                ...((ax.entryDelta ?? 0) !== 0 ? [`入口归一 Δ${ax.entryDelta!.toFixed(4)}`] : []),
+                ...((ax.l1Delta ?? 0) !== 0 ? [`L1 缩放 Δ${ax.l1Delta!.toFixed(4)}`] : []),
+              ];
+              ledger.push(
+                ledgerOf(
+                  prevSynthetic,
+                  synthetic,
+                  now,
+                  deps.trigger,
+                  "drift",
+                  `特质漂移 ${ax.axis}: ${parts.join(" ")}${l1Note}`,
+                  [`trait_protocol:${TRAIT_PROTOCOL_VERSION}`, ...(drift.l1Clamped ? ["trait_l1"] : [])],
+                ),
+              );
             }
           }
           report.trait = {
@@ -1760,7 +2018,7 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
             rejectedVotes: drift.rejected,
             applied: drift.votes,
             rejected: drift.rejected,
-            deltas: drift.axes.filter((a) => a.delta !== 0).map((a) => ({ axis: a.axis, delta: a.delta })),
+            deltas: movedAxes.map((a) => ({ axis: a.axis, delta: Number((a.delta + (a.entryDelta ?? 0) + (a.l1Delta ?? 0)).toFixed(4)) })),
             l1Clamped: drift.l1Clamped,
             stateL1: Number(l1Norm(traitState).toFixed(4)),
             axes: drift.axes.map((a) => ({ axis: a.axis, net: a.net, delta: a.delta, ...(a.reason ? { reason: a.reason } : {}) })),
@@ -1768,7 +2026,7 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           };
           // 判侧实况一行到底：采用/挡下多少票、真正位移了几轴、标签进/并/拒各几条。
           deps.logger?.info?.(
-            `[soul-trait] trait=${drift.votes}/${drift.rejected} 票=${judged.votes.length}(invalid=${judged.invalid}) 位移=${drift.axes.filter((a) => a.delta !== 0).length}轴 labels=${lab.admitted.length}/${lab.merged.length}/${lab.rejected.length} l1Clamped=${drift.l1Clamped}`,
+            `[soul-trait] trait=${drift.votes}/${drift.rejected} 票=${judged.votes.length}(invalid=${judged.invalid}) 位移=${movedAxes.length}轴 labels=${lab.admitted.length}/${lab.merged.length}/${lab.rejected.length} l1Clamped=${drift.l1Clamped}`,
           );
         } else {
           report.traitSkipped = deps.traitJudge ? "no_new_episode" : "no_trait_judge";
@@ -1778,6 +2036,39 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         if (!stateWritten && seedChanged && typeof store.writeSoulTraitState === "function") {
           await Promise.resolve(store.writeSoulTraitState(deps.tenant, { state: traitState, seedState, updatedAt: now }));
           stateWritten = true;
+          // a1r3-F5：这一分支只把种子重新归了一次，轴值没有任何净票位移，但 updated_at 会被刷新成 now。
+          // 不落账本的话，读者只能看到「这一行刚更新过」，分不清「刚漂过」和「只是种子重新归了一次」
+          // （生产 agt-3i8k22f496 就是这样：Σ=0.4998 的纯种子归一，账本 trait: 行 0 条）。
+          // 落一条 trait:seed 把两件事分开：trait:<轴> 的 drift 行才叫漂移，trait:seed 叫归一。
+          // 记一条而不是六条：这次变更是「整套种子换了一遍」，不是六个独立的人格条目变更。
+          const summaryOf = (v: AxisVector | undefined): string =>
+            SOUL_AXES.map((ax) => `${ax}=${typeof v?.[ax] === "number" ? (v[ax] as number).toFixed(4) : "absent"}`).join(" ");
+          const synthetic: PersonaItem = {
+            itemId: "trait:seed",
+            layer: "identity",
+            text: `seed ${summaryOf(traitState)}`,
+            state: "active",
+            weight: Number(SOUL_AXES.reduce((s, ax) => s + Math.abs(traitState[ax]), 0).toFixed(4)),
+            evidenceIds: [],
+            evidenceDays: [],
+            evidenceOrigins: ["soul"],
+            createdAt: now,
+            updatedAt: now,
+            lastEvidenceAt: now,
+          };
+          ledger.push(
+            ledgerOf(
+              prevTrait
+                ? { ...synthetic, text: `seed ${summaryOf(prevTrait.state)}`, weight: 0, createdAt: prevTrait.updatedAt, updatedAt: prevTrait.updatedAt }
+                : undefined,
+              synthetic,
+              now,
+              deps.trigger,
+              "trait_normalized",
+              `种子归一：表单改了特质，轴值按新种子重算（无净票位移）。before { ${summaryOf(prevTrait?.state)} } after { ${summaryOf(traitState)} }`,
+              [`trait_protocol:${TRAIT_PROTOCOL_VERSION}`],
+            ),
+          );
         }
         report.seedState = {
           written: stateWritten,
@@ -1797,7 +2088,9 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         : minedEpisodes.episodes;
     // 自我失败/复盘/反悔、关系冲突/修复：从事件确定性长出，不经 LLM。
     // 已有同 itemId 的不覆盖（重跑幂等）。没有我的表态的事件不会进这里。
-    const facts = settlePromises(historySource.flatMap(factsFromEpisode), historySource);
+    // 先归属修复（B5）：同会话里「我后来补上了」被挖成 work 事件、进不了关系事实，
+    // 直接 settle 只看得到三态。attachRepairs 把它认回原来那条冲突，再交给承诺核对。
+    const facts = settlePromises(attachRepairs(historySource.flatMap(factsFromEpisode), historySource), historySource);
     // 承诺层：事件史里的「我答应过自己」不只进注入，还要落到 soul_promises 状态机——
     // 只派生事实不落库时，承诺表永远停在历史残行（生产：1 行 kept、无事件），
     // 承诺就没有「open → kept/broken」的可核对生命周期。
@@ -1959,6 +2252,27 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         );
       }
     }
+    // P2（2026-11-24）：她自己的生活（soul_agent_life）。放在价值层之后：这边读的是
+    // 「她说的那句话里透出什么口味」，比价值层要求低（不要代价），但同样只能从已成型的事件里读。
+    // 不接 agentLifeLlm 时整条通道缺席，report 保持 undefined——没跑与跑了 0 条必须能分开。
+    if (deps.agentLifeLlm && typeof store.upsertSoulAgentLife === "function") {
+      try {
+        report.agentLife = await runAgentLifeMaintenance({
+          store,
+          tenant: deps.tenant,
+          episodes: historySource,
+          now,
+          llm: deps.agentLifeLlm,
+          // P6：同栏语义去重也要向量器。没有就不去重（不拿词面相似冒充语义同义）。
+          ...(deps.embed ? { embed: deps.embed } : {}),
+          ...(deps.logger ? { logger: deps.logger } : {}),
+        });
+      } catch (err) {
+        deps.logger?.warn?.(
+          `[soul-worker] agent-life 写入失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
     const grown = historyToItems([...facts, ...reversals(facts)], now);
     let historyAdded = 0;
     const still = new Set(grown.map((item) => item.itemId));
@@ -1973,9 +2287,18 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       // relationship 15 条每 tick 各降级一次、degrade 174 次而 last_evidence_at 停在 8 月）。
       if (prev && prev.state !== "active" && !isNewEvidenceDay(prev, item)) continue;
       if (!historyItemNeedsUpdate(prev, item)) continue;
+      // 同对象上限**不在这里判**（a3r2 攻击）：这里判的时候 3c 续命还没跑、consolidate 也还没跑，
+      // 续命会把 lastEvidenceAt 往前推、把 degraded 提回 active，pool 的排序随之改变——
+      // 先放行再改序，等于拿旧序给新序背书，条目照样会掉到 cap 外面。判定统一挪到 3d。
       map.set(item.itemId, prev ? { ...item, createdAt: prev.createdAt } : item);
+      touchedByHistory.add(item.itemId);
       historyAdded += 1;
-      ledger.push(ledgerOf(prev, item, now, deps.trigger, prev ? "update" : "admit", "事件史确定性长出，非模型自评", ["episode_history"]));
+      const admitEntry = ledgerOf(prev, item, now, deps.trigger, prev ? "update" : "admit", "事件史确定性长出，非模型自评", ["episode_history"]);
+      ledger.push(admitEntry);
+      // 3d 撤回时要把这一行一起撤掉：撤回的意思是「这条从没成为活事实」，
+      // 留着 admit 行等于账本单方面宣布它存在过。
+      touchEntries.set(item.itemId, admitEntry);
+      personaDisposition.set(item.itemId, "history");
     }
     let historyRetired = 0;
     for (const [id, item] of [...map]) {
@@ -2033,39 +2356,20 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           updatedAt: prevState.updatedAt ?? now,
           sampleCount: prevState.sampleCount ?? 0,
         };
-        const signals = (await Promise.resolve(
-          store.recentAffectSignals(deps.tenant, {
-            windowHours: Math.max(24, cfg.moodHalfLifeHours * 2),
-            maxSamples: 200,
-          }),
-        )) as Array<{ valence: number; arousal: number; occurred_at: string; excerpt?: string | null }>;
-        const prevUpdatedAt = prevState.updatedAt ? Date.parse(prevState.updatedAt) : Number.NaN;
-        const since = Number.isFinite(prevUpdatedAt)
-          ? prevUpdatedAt // A2 Round24 r24c-a2：判断轨同理，不再放宽 5 分钟——同一信号会被相邻两轮各喂一次
-          : nowMs - Math.max(24, cfg.moodHalfLifeHours * 2) * 3_600_000;
-        const fresh = (signals ?? []).filter((s) => {
-          const at = Date.parse(s.occurred_at);
-          // 上界同样要钉住：未来时刻的信号不能被提前当成「此刻的心情」。
-          return Number.isFinite(at) && at > since && at <= nowMs;
-        });
-        const episodeEvents = episodePool
-          .filter((ep) => {
-            // P0-B：work 事件不参与心境——派活句没有「情绪对象」，喂进来会把
-            // 「跑下全量测试」这种任务当成他此刻的态度来源。
-            if (ep.kind === "work") return false;
-            const at = Date.parse(ep.at);
-            // 事件侧同口径：只收「上次积分之后、且不晚于此刻」的，未来事件不许提前入账（r24d-a2）。
-            return Number.isFinite(at) && at > since && at <= nowMs;
-          })
-          .map((ep) => emotionEventFromEpisode(ep, cfg));
-        const events = [...fresh.map((s) => emotionFromSignal(s, now, cfg)), ...episodeEvents];
-        const mood = integrateMood(prevMood, events, now, cfg);
+        // ADR-0032 E6：判断轨不再自算一遍情绪（旧实现把 L1 信号与事件各判一次，与自评读数
+        // 叠在一起就是同一件事记两遍功）。心境用 persisted 值按时间推进到 now，
+        // 「此刻是哪条情绪」直接取最近一条 after 读数——同一份事实只有一个来源。
+        const latestReadingRow =
+          typeof store.listSoulEmotions === "function"
+            ? ((await Promise.resolve(store.listSoulEmotions(deps.tenant, { phase: "after", limit: 1 }))) as SoulEmotionRecord[])[0]
+            : undefined;
+        const events = latestReadingRow ? [emotionEventFromReading(latestReadingRow, cfg)] : [];
+        const mood = integrateMood(prevMood, [], now, cfg);
         const ranked = activeEmotions(events, now);
         const moodSign = Math.sign(mood.valence);
         // 到期判据：窗口里只要还有一条说得出口的对象就拿它当原因，注入面会永远写
         // 「因为 X 正在消退」——原因永不到期。所以 top 必须是「还活着」的那条。
-        const live = (e: (typeof ranked)[number]): boolean =>
-          isReusableAffectObject(e.object) && !isEmotionExpired(e, now);
+        const live = (e: (typeof ranked)[number]): boolean => isReusableAffectObject(e.object);
         const top =
           ranked.find((e) => live(e) && Math.sign(e.valence) === moodSign) ??
           ranked.find(live);
@@ -2099,20 +2403,9 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         // 不能拿上一条已经退场的历史标签继续压身份生长。
         // 「在场」要跨轮算：本轮没有新事件时（6h 节流下很常见），上一轮写下的情绪
         // 只要还没过到期判据就仍然在场——否则状态明明还在，门却按空穿过。
-        const prevLive =
-          !!prevState?.emotionObject &&
-          !!prevState.emotionLabel &&
-          typeof prevState.emotionIntensity === "number" &&
-          !!prevState.emotionAt &&
-          !isStoredEmotionExpired(
-            {
-              label: prevState.emotionLabel,
-              intensity: prevState.emotionIntensity,
-              at: prevState.emotionAt,
-              asOf: prevState.updatedAt ?? now,
-            },
-            now,
-          );
+        // ADR-0032 E6：没有 TTL / 衰减判据。上一条读数只要还在库里，它就是「上一次读到的事实」，
+        // 由模型带着时刻自己判断还成不成立；代码不再猜「现在过期了没有」。
+        const prevLive = !!prevState?.emotionObject && !!prevState.emotionLabel;
         const gateFocus = moodFocusOf(top?.label ?? (prevLive ? prevState?.emotionLabel ?? "" : ""));
         const gate =
           gateFocus !== "none" && object !== ""
@@ -2444,6 +2737,16 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
     trigger: deps.trigger,
   });
   for (const it of grown.items) map.set(it.itemId, it);
+  // a3r3：候选过门这条 admit 路径（mergeCandidates）此前完全不进 touchedByHistory，
+  // 3d 判不到它，它就能在同一 tick 里被 consolidate 按 cap 取代——账本上留下一条
+  // 「刚 admit 就被 invalidate」且 valid_from == valid_to 的行。新 id 一律纳入 3d。
+  for (const entry of grown.ledger) {
+    if (entry.action !== "admit" || typeof entry.itemId !== "string") continue;
+    if (!grown.admitted.some((a) => a.itemId === entry.itemId)) continue;
+    touchedByHistory.add(entry.itemId);
+    personaDisposition.set(entry.itemId, "merge");
+    touchEntries.set(entry.itemId, entry);
+  }
   report.admitted += grown.admitted.length;
   report.updated += grown.updated;
   report.rejections.push(...grown.rejections);
@@ -2561,8 +2864,7 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       };
       if (prev.state === "degraded") delete (next as { validTo?: string }).validTo;
       map.set(next.itemId, next);
-      ledger.push(
-        ledgerOf(
+      const reviveEntry = ledgerOf(
           prev,
           next,
           now,
@@ -2572,8 +2874,13 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
             ? `事件史续命（degraded → active，${unseen.length} 条新事件覆盖该层）`
             : `事件史续命（${unseen.length} 条新事件覆盖该层）`,
           ["evidence", "episode_refresh", ...(prev.state === "degraded" ? ["revive"] : [])],
-        ),
       );
+      ledger.push(reviveEntry);
+      // 续命也算「本轮写过这一条」：它把 lastEvidenceAt 往前推、把 degraded 提回 active，
+      // 池里的排序因此变了——3d 必须重新判一次它是不是掉到 cap 外面（a3r2 攻击）。
+      touchedByHistory.add(next.itemId);
+      touchEntries.set(next.itemId, reviveEntry);
+      personaDisposition.set(next.itemId, "revive");
     }
   }
 
@@ -2613,11 +2920,95 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
   }
   report.merged = mergePlan.merged.length;
 
+  // 3d) 同对象上限（最终判点）：生命周期与合并都跑完之后、consolidate 之前再判一次。
+  // 为什么不在事件史长出时就地判（a3r2 攻击）：那时 3c 还没跑。续命会把 lastEvidenceAt 往前推、
+  // 把 degraded 提回 active，planLifecycle 也会提回/降级，planMerge 还会换 id——池的排序一路在变。
+  // 拿续命前的序给续命后的池背书，等于用旧账签新单。走到这里之后的取代点只剩 consolidate 一个。
+  //
+  // 判法不变（与 consolidatePersona 的保留序逐字同向）：候选在所属 (layer, object) 桶里连第
+  // maxPerObject 名都比不过，就整条撤回——不进 map、不写账本。它从没真正成为过活事实，
+  // 记一条 admit 只会让 historyAdded 冒充「人格变更」（生产曾达 admit 17723 行 / 97 个 id）。
+  // 撤的是**本轮写入**，不是库里已有的行：已有的行撤回去会把旧值一起抹掉。
+  let historyCapped = 0;
+  let reviveCapped = 0;
+  let mergeCapped = 0;
+  const existingById = new Map(existing.map((e) => [e.itemId, e] as const));
+  /**
+   * 撤回一条本轮写入（三源共用）：撤账本行 → 恢复到库里的原值（没原值就删掉）→ 按来路回退读数。
+   * 撤回的含义是「它从没成为活事实」，所以账本行必须一起撤掉——否则账本单方面宣布它存在过，
+   * 就是 a3r3 在生产上抓到的那种「valid_from == valid_to」的假行。
+   */
+  const revokeThisTick = (id: string): "history" | "revive" | "merge" | null => {
+    const source = personaDisposition.get(id);
+    if (source === undefined || source === "capped") return null;
+    const cur = map.get(id);
+    if (!cur) return null;
+    // S11（a3r3 孤儿账本行）：撤掉的必须是**这一 tick 里关于这条的全部账本行**，不只是
+    // touchEntries 里那一条入场行。实测回放：事件史先 admit（touchEntries 记它），随后
+    // planLifecycle 又按「无新证据」把它降级并 push 一条 degrade，等 3d 判它掉到 cap 外面时
+    // 只 splice 了入场行——degrade 行留在账本里，item 却从 map 删除、永远不进 upsert，
+    // 于是 soul_ledger 有 63 行、soul_persona 一行都没有（5 个 relationship:hx-* 全这样，
+    // 且每 tick 重演：下一 tick 它不在库里，事件史又当新事实 admit 一次）。
+    // 账本数组本来就是「本 tick 待提交」，按 itemId 全量剔除不会误伤别的条目。
+    for (let i = ledger.length - 1; i >= 0; i -= 1) {
+      if (ledger[i].itemId === id) ledger.splice(i, 1);
+    }
+    touchEntries.delete(id);
+    touchedByHistory.delete(id);
+    const prev = existingById.get(id);
+    if (prev) {
+      map.set(id, prev);
+    } else {
+      map.delete(id);
+      // 报表面向读者：这条从没进池，就不能继续算进「本轮长出 N 条」或「准入 N 条」。
+      if (source === "merge") {
+        if (report.admitted > 0) report.admitted -= 1;
+      } else if (typeof report.historyAdded === "number" && report.historyAdded > 0) {
+        report.historyAdded -= 1;
+        if (report.historyAdded === 0) delete report.historyAdded;
+      }
+    }
+    personaDisposition.set(id, "capped");
+    if (source === "history") historyCapped += 1;
+    else if (source === "revive") reviveCapped += 1;
+    else mergeCapped += 1;
+    return source;
+  };
+
+  // 3d-1) 逐条判：候选在所属桶里连第 cap 名都比不过就整条撤回（与 consolidatePersona 的保留序同向）。
+  for (const id of touchedByHistory) {
+    const cur = map.get(id);
+    if (!cur) continue;
+    // 与 shouldAdmitIntoObjectBucket 同口径算「把自己排除之后」的桶：它自己已经在 map 里了。
+    if (shouldAdmitIntoObjectBucket(map.values(), cur)) continue;
+    revokeThisTick(id);
+  }
+  // 3d-2) 收敛：逐条判过之后，同一桶里仍可能有多条本轮新写各各胜过「旧的最差」——
+  // 于是桶超额，而 consolidate 的 slice(cap) 分不清谁是新写的，会把其中某条本轮新写当场作废，
+  // 账本上再出现一次 admit+invalidate 同 tick（a3r3 在生产上数到 54 组）。
+  // 这里先把超额消化在本轮新写上：桶里最差的若是本轮新写，就地撤回；若是存量，留给 consolidate。
+  // 3d-2 的判定抽成纯函数（planBucketOverflow）：桶分法、保留序、撤到不超额为止都在那里，
+  // 这里只负责把「本轮新写」这个上下文喂进去，并逐条走撤回。
+  for (const id of planBucketOverflow(map.values(), (itemId) => personaDisposition.get(itemId) !== undefined)) {
+    revokeThisTick(id);
+  }
+  const objectCapped = historyCapped + reviveCapped + mergeCapped;
+  if (historyCapped > 0) report.historyCapped = historyCapped;
+  if (reviveCapped > 0) report.reviveCapped = reviveCapped;
+  if (mergeCapped > 0) report.mergeCapped = mergeCapped;
+  if (objectCapped > 0) {
+    deps.logger?.debug?.(
+      `[soul-worker] 同对象活池已满，撤回本轮写入 ${objectCapped} 条（事件史 ${historyCapped} / 续命 ${reviveCapped} / 候选过门 ${mergeCapped}；未写账本）`,
+    );
+  }
+
   // 5a-2) 结论合并（P1-1）：同 (layer, meta.object) 的活跃结论上限 3 条，超出者标失效。
   // 与上一步不是同一件事：planMerge 治「同一句话换措辞」（state→merged，留 mergedInto 可拆回），
   // 这里治「同一对象堆了太多不同结论」（state 不变，只写 validTo——每句原话都留在库里可回放）。
   // 每 tick 最多一次；无变化不落账（已失效行不再参与分组，下一 tick 不会重复取代）。
-  const consolidated = consolidatePersona([...map.values()], { now, maxPerObject: 3 });
+  // 走到这里还超限的，只有 3d 不覆盖的路径（生命周期降级把行提回 active、merge 换 id），
+  // 以及原本就在库里、本轮没被事件史碰过的存量——照旧由 consolidate 取代并记账。
+  const consolidated = consolidatePersona([...map.values()], { now, maxPerObject: PERSONA_CAP_PER_OBJECT });
   if (consolidated.superseded.length > 0) {
     const replaced = new Map(consolidated.items.map((it) => [it.itemId, it]));
     for (const s of consolidated.superseded) {
@@ -2641,6 +3032,81 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
     report.consolidated = consolidated.superseded.length;
   }
 
+
+  // 5a-3) 同证据集同层去重（A3r5 第③条）：同一批 evidence 长出两行、措辞只差一个词，
+  // planMerge 的 0.85 Jaccard 够不着（实测 0.45–0.55），consolidate 又只对 meta.object 非空生效
+  // （identity 整层 object 为空直接跳过）——于是库里留下两条语义相同的现行行，
+  // 靠读侧 nearDuplicateText 折叠，任何「按行回答」的读面都会答两遍。
+  // 这里只取代本轮新写的那条（isNew）：历史行不改写，修复不批量翻旧账。
+  const evidenceDedup = planEvidenceDuplicates([...map.values()], {
+    now,
+    isNew: (itemId) => personaDisposition.get(itemId) !== undefined,
+  });
+  if (evidenceDedup.superseded.length > 0) {
+    const dedupedItems = new Map(evidenceDedup.items.map((it) => [it.itemId, it]));
+    for (const s of evidenceDedup.superseded) {
+      const it = dedupedItems.get(s.itemId);
+      if (!it) continue;
+      const prev = map.get(s.itemId);
+      map.set(it.itemId, it);
+      ledger.push(
+        ledgerOf(
+          prev,
+          it,
+          now,
+          deps.trigger,
+          "invalidate",
+          `同证据集同层去重：与 ${s.by} 近乎逐字（LCS ${s.similarity.toFixed(3)}，同一批 evidence）→ 保留更早更重的那条`,
+          ["evidence_duplicate"],
+        ),
+      );
+    }
+    report.evidenceDuplicate = evidenceDedup.superseded.length;
+  }
+  // 5a-4) 语义同义去重（L6.9，2026-11-24）：同一层里「整句换说法、说的还是同一件事」的现行行。
+  // 前面四道写侧治理都够不着这件事（生产实测，见 persona.ts planSemanticDuplicates 的 JSDoc）：
+  // planMerge 的 0.85 Jaccard 打不中措辞全换的同义句；consolidate 只认 meta.object 非空
+  // （identity 整层 object 为空）；planEvidenceDuplicates 要求证据集完全相同（59 行有 40 个不同集）；
+  // α 改写只治「改几个字」。结果是 identity 层攒到 59 条现行行，实际只有 12 个意思。
+  // 判据是语义向量（cos ≥ 0.80 连边 + 代表护栏 0.66，迭代到不动点）；没有向量器就整段跳过 ——
+  // 宁可不判，也不拿词面相似度冒充语义（词面阈值 0.5 会把整层串成一片）。
+  // 只写 validTo，历史行不改写；幂等：落到不动点后下一轮不会再取代任何行。
+  if (deps.embed !== undefined) {
+    const semanticEmbedCache = new Map<string, number[]>();
+    const semantic = await planSemanticDuplicates([...map.values()], {
+      now,
+      embed: async (text: string) => {
+        const hit = semanticEmbedCache.get(text);
+        if (hit !== undefined) return hit;
+        const vec = Array.from(await deps.embed!(text));
+        semanticEmbedCache.set(text, vec);
+        return vec;
+      },
+    });
+    if (semantic.superseded.length > 0) {
+      const semanticItems = new Map(semantic.items.map((it) => [it.itemId, it]));
+      for (const s of semantic.superseded) {
+        const it = semanticItems.get(s.itemId);
+        if (!it) continue;
+        const prev = map.get(s.itemId);
+        map.set(it.itemId, it);
+        ledger.push(
+          ledgerOf(
+            prev,
+            it,
+            now,
+            deps.trigger,
+            "invalidate",
+            `语义同义去重：与 ${s.by} 说的是同一件事（cos ${s.similarity.toFixed(3)}）→ 保留更重更早的那条`,
+            ["semantic_duplicate"],
+          ),
+        );
+      }
+      report.semanticDuplicate = semantic.superseded.length;
+    }
+    report.semanticClusters = semantic.clusters;
+    deps.logger?.debug?.(`[soul-worker] 语义同义去重：identity 收敛到 ${semantic.clusters} 簇，取代 ${semantic.superseded.length} 条`);
+  }
   // 5b) 漂移：把「当前人格条目」与「真实行为锚（近窗记录）」比，连续低分才降级/冻结。
   // 有向量器走语义 cosine；没有则语体轨走 drift.ts 的词面回退（确定性、可离线），
   // 但判断轨（values/boundary/narrative）没有向量器就不判——措辞不同≠取舍变了，
@@ -2748,7 +3214,22 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           if (!act) lexicalOnly += 1;
           // 判断轨冻结；语体轨允许自我复位，只降不冻（drift.ts 的 canSelfReset 是单一事实源）。
           // 冻结统一走 freezeItem：状态 + 权重×0.5 + validTo 一起落，避免「状态已冻结但权重/有效期没变」的半迁移。
-          if (act && v.verdict === "freeze" && !canSelfReset(v.track)) Object.assign(next, freezeItem(next, now));
+          // A1（2026-11-20）：声明层只记账不冻结，避免「判据说失效、卡面仍按 declared 注入」的自相矛盾。
+          const declaredHold = isDeclaredLayerHold(layer, v.verdict, act);
+          if (declaredHold) {
+            ledger.push(
+              ledgerOf(
+                it,
+                next,
+                now,
+                deps.trigger,
+                "drift",
+                `声明层不随漂移冻结（hold）：${v.method} score=${v.score.toFixed(3)} 连续 ${v.consecutive} 次`,
+                ["drift_hold_declared"],
+              ),
+            );
+          }
+          if (act && v.verdict === "freeze" && !canSelfReset(v.track) && !declaredHold) Object.assign(next, freezeItem(next, now));
           else if (act && v.verdict !== "ok" && next.state === "active") {
             next.state = "degraded";
             next.weight = Number((next.weight * cfg.degradeWeightFactor).toFixed(3));
@@ -2762,15 +3243,33 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
             consecutive: v.consecutive,
             method: v.method,
           });
+          // A1（2026-11-20）：账本只在「状态/权重真变」或「声明层 hold」时落 drift 行，
+          // 而 meta.lastDrift 每次投票都写。快照 provenance 透的是 lastDrift，读的人会以为
+          // 「有 lastDrift 就该有账本行」（实测 88 条带 lastDrift 的行里 41 条对不上账本）。
+          // 这里把本次投票是否真的落了一条 drift 账本行记进 lastDrift.migrated，让快照自证；
+          // 不放大账本（drift 行从 493 涨到数千行的代价不值得）。
+          const driftMigrated = declaredHold || next.state !== it.state || next.weight !== it.weight;
+          const driftMeta = (next.meta as { lastDrift?: Record<string, unknown> }).lastDrift;
+          if (driftMeta) driftMeta.migrated = driftMigrated;
           if (next.state !== it.state || next.weight !== it.weight) {
+            // A3r3（2026-11-22）：这一行过去无论落到什么状态都写 action "drift"，
+            // 于是生产 soul_ledger 里 action='degrade' 长期是 0 条，而 soul_persona 有 74 条
+            // 活降级行——「条目为什么降级」在账本里查不到，只能靠 reason 字符串反推。
+            // 降级是独立事实（和漂移判定不是同一件事：判定可被 hold、可只降不冻），
+            // 落到 degraded 就按 degraded 记，gates 保留 drift_<verdict> 说明来路；
+            // 只改权重/冻结的仍记 drift，避免把冻结与降级混成一种行。
+            const driftAction = next.state === "degraded" && it.state === "active" ? "degrade" : "drift";
             ledger.push(
               ledgerOf(
                 it,
                 next,
                 now,
                 deps.trigger,
-                "drift",
-                `漂移 ${v.method} score=${v.score.toFixed(3)} 连续 ${v.consecutive} 次 → ${v.verdict}`,
+                driftAction,
+                // r7a1：reason 必须写**实际落到的状态**，不是判定结论。
+                // 声明层 hold 与 canSelfReset 都会让「判 freeze」最终只落 degraded，
+                // 旧实现照 verdict 写 → 生产 284 行写着「→ freeze」而条目其实是 degraded。
+                `漂移 ${v.method} score=${v.score.toFixed(3)} 连续 ${v.consecutive} 次：判定 ${v.verdict} → 实际 ${next.state}`,
                 [`drift_${v.verdict}`],
               ),
             );
@@ -2864,8 +3363,7 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
   // 6) 心境积分（确定性；无信号也回归基线）
   if (
     typeof store.readSoulState === "function" &&
-    typeof store.writeSoulState === "function" &&
-    typeof store.recentAffectSignals === "function"
+    typeof store.writeSoulState === "function"
   ) {
     try {
       const nowMs = Date.parse(now);
@@ -2887,112 +3385,18 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
             emotionAt?: string | null;
           }
         | null;
-      const signals = (await Promise.resolve(
-        store.recentAffectSignals(deps.tenant, { windowHours: Math.max(24, cfg.moodHalfLifeHours * 2), maxSamples: 200 }),
-      )) as Array<{ valence: number; arousal: number; occurred_at: string; excerpt?: string | null }>;
-      // 增量积分：只吸收「上次积分之后」的新信号。否则每小时 tick 都会把同一批 4 天信号重新加权一遍，
-      // sampleCount 无限膨胀、旧事件被反复记功——情绪变成只进不出的积分器，正是要避免的开环。
-      // A2 Round24（r24b-a2 CP2）：这里过去留了 5 分钟重叠（"重复吸收同一秒的代价远小于漏掉"），
-      // 但代价并不小：上一轮 updatedAt=10:00 时下界是 09:55，09:58 的信号在 10:00 与 11:00 两轮
-      // 各被吸一次，sampleCount 从 1 涨到 2——样本数说"见过两条证据"，实际只有一条。
-      // 现在下界就是上一次积分时刻（不留重叠），上界是本轮 now（见下方 filter）；漏掉的是
-      // "上一轮之后才落库、但 at 早于上一轮积分时刻"的信号，这类信号由事件通道和下一次
-      // 全窗口回放（sampleCount=0 / 清库水位）兜底。
-      const prevUpdatedAt = prevState?.updatedAt ? Date.parse(prevState.updatedAt) : Number.NaN;
-      // 首次积分（或旧行 sampleCount=0）必须回看整个事件窗口：生产重启时 soul_state 的
-      // updatedAt 是「刚刚」，若仍按 prevUpdatedAt 过滤，120 条历史事件全部 at<since，
-      // 心境永远 0、情绪永远进不了判断。回放一次已落库事件不是重复记功——sampleCount 从 0 起步。
-      const firstMood = !prevState || (prevState.sampleCount ?? 0) === 0 || !Number.isFinite(prevUpdatedAt);
-      const lookbackHours = Math.max(24, (cfg.episodeWindowDays ?? 30) * 24);
-      // S10 补洞（2026-11-07）：清库写下的 episodeWatermark 也必须压住「首次积分回看」。
-      // 否则清库后首个 tick 把 30 天 L1 全量重放成 200 条样本，05:47 的旧心境（振奋/200 样本）
-      // 原样复活——重生变成回魂。水位之后没有新信号就该是空心境，而不是历史重算。
-      const moodWatermarkMs =
-        typeof store.soulMetaGet === "function"
-          ? Date.parse(String((await Promise.resolve(store.soulMetaGet("episodeWatermark"))) ?? ""))
-          : Number.NaN;
-      const since = Math.max(
-        firstMood ? nowMs - lookbackHours * 3_600_000 : prevUpdatedAt,
-        Number.isFinite(moodWatermarkMs) ? moodWatermarkMs : Number.NEGATIVE_INFINITY,
-      );
-      const fresh = (signals ?? []).filter((s) => {
-        const at = Date.parse(s.occurred_at);
-        // A2 Round24（r24b-a2 CP2）：上界必须是「本轮 now」。取窗为了容忍落库/调度抖动把下界
-        // 放宽了 5 分钟，没有上界时同一信号会被相邻两轮各吸一次（实测 occurred_at 09:58 的信号
-        // 在 10:00 与 11:00 两轮把 sampleCount 从 1 抬到 2）；未来时刻的信号（10:30 的 at 在
-        // 10:00 那轮）也会被提前计入。事件侧另有 moodIntegratedAt 打标，两侧语义不同。
-        return Number.isFinite(at) && at > since && at <= nowMs;
-      });
-      // 事件优先：episode 带「因为什么、对谁、多强」，L1 信号只有强弱。两者都吸收，
-      // 但情绪的解释权归事件——「上次因为假绿恼火」比「valence=-0.4」有用得多。
-      // 信号按「上次积分之后」增量，避免同一批 L1 反复记功。
-      // P2-1（2026-11-07）：事件同样按水位增量。此前每 tick 把 episodePool（窗口内全部非 work
-      // 事件）整批重投 integrateMood（加权平均），同一事件被反复计权 → 情绪被「持续按住」、
-      // 半衰期衰减被反复抵消，等于把情绪做成只进不出的开环。水位存 soulMeta 的 moodIntegratedAt；
-      // 首次（无水位）只回看一次事件窗口，等价于旧行为一次，此后只积水位之后的新事件。
-      // 2026-11-08 修：原实现按「时间水位」增量（soulMeta.moodIntegratedAt 存处理时刻），
-      // 而事件的 at 是消息时间。凡是「上一 tick 之后才被挖出来的旧消息」，其 at 恒小于
-      // 水位 → 永久跳过（生产实测：48 条事件、11 条非 work，soul_emotions 却是 0 行）。
-      // 现在改按事件打标（soul_episodes.mood_integrated_at）：只回答「这条积过没有」，
-      // 与处理时刻/消息时刻两个时钟无关，也天然幂等（每 tick 只积未打标的）。
-      // A2 Round25（r25b-a2 CP2）：事件通道也要有 now 上界。emotion.ts 对 dt<=0 返满强度，
-      // 于是「未来时间」的事件（时钟漂移/补采的预约消息）会在落库当轮就被积分，且 ttl 从未来起算。
-      // 判断轨与信号轨早已按 at<=nowMs 过滤，这里补齐同一条边界。
-      const unintegratedEpisodes = episodePool.filter((ep) => {
-        // P0-B：work 只喂特质投票与自我史，不进心境积分（同上一处）。
-        if (ep.kind === "work") return false;
-        if (ep.moodIntegratedAt) return false;
-        const at = Date.parse(String((ep as { at?: string }).at ?? ""));
-        return !Number.isFinite(at) || at <= nowMs;
-      });
-      const episodeEvents = unintegratedEpisodes.map((ep) => ({
-        ...emotionEventFromEpisode(ep, cfg, { publicSession: publicSessions.has(ep.sessionId) }),
-        // 情绪对象锚要的是 person_key；事件在入库前已经挂过人，这里直接带过来，
-        // 只在唯一命中时填（多人事件不猜「冲谁」，见下方 objectPerson）。
-        persons: ep.persons ?? [],
-      }));
-      // §5 P3-D：情绪漏斗六档，严格按处理顺序逐档计数（同一天同 code 累加）。
-      // 计数是观测面，不是控制面：任何一档写失败都只告警，不让整轮 tick 失败。
-      const funnelDay = now.slice(0, 10);
-      const bumpFunnel = async (code: string, count: number): Promise<void> => {
-        if (!Number.isFinite(count) || count <= 0) return;
-        if (typeof store.bumpSoulGateStats !== "function") return;
-        try {
-          await Promise.resolve(
-            store.bumpSoulGateStats(deps.tenant, [
-              { day: funnelDay, code, layer: "emotion", count: Math.floor(count), at: now },
-            ]),
-          );
-        } catch (err) {
-          deps.logger?.warn?.(
-            `[soul-worker] bumpSoulGateStats(${code}) failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      };
-      // ① 候选：本 tick 真正进入情绪段的未积分非 work 事件。
-      await bumpFunnel("emotion:candidate", unintegratedEpisodes.length);
-      // ② 对象门：能抽出可复用对象的候选（抽不到的只是读数，不成情绪）。
-      await bumpFunnel(
-        "emotion:object_ok",
-        unintegratedEpisodes.filter((ep) => emotionObjectForEpisode(ep) !== "").length,
-      );
-      // ③ 判过评价的（= 走到事件成型的）。
-      // A2（2026-11-18 复核）：原本数 episodeEvents.length，而对象门在它前面——抽不出对象
-      // 的事件也会被算成「已评价」，回放里 appraised 29 > object_ok 26，漏斗②→③不单调。
-      // 判过评价的必须是过了对象门的那批。
-      const appraisedEvents = episodeEvents.filter((e) => String(e.object ?? "").trim() !== "");
-      await bumpFunnel("emotion:appraised", appraisedEvents.length);
-      // ④ 锚点命中：PAD 离某个模板足够近（按加权欧氏距离；不覆盖写入的 label）。
-      await bumpFunnel(
-        "emotion:anchor_hit",
-        appraisedEvents.filter((e) => {
-          const near = rankLabelsByPad({ valence: e.valence, arousal: e.arousal, dominance: e.dominance }, 1)[0];
-          return (near?.distance ?? Number.POSITIVE_INFINITY) <= EMOTION_PAD_NEAR_MAX;
-        }).length,
-      );
-      // ⑤ 强度门：现有条件是「强度 > 0」（0 强度的事件不成为情绪）。
-      await bumpFunnel("emotion:intensity_ok", appraisedEvents.filter((e) => e.intensity > 0).length);
-      const events = [...fresh.map((s) => emotionFromSignal(s, now, cfg)), ...episodeEvents];
+      // ADR-0032 E6：心境进料唯一来源 = soul_emotions 里还没被积分过的 after 读数
+      // （POST /v3/soul/turn 的自评在请求路径里写的行）。soul_episodes 与 l1_records 不再进心境：
+      // 前者是「他做了什么」的事件史，后者是抽取器的粗读数，两者过去都被规则链再判一次情绪，
+      // 与自评读数叠在一起就是同一件事记两遍功。
+      const pendingReadings: SoulEmotionRecord[] =
+        typeof store.listSoulEmotionsForMood === "function"
+          ? ((await Promise.resolve(
+              store.listSoulEmotionsForMood(deps.tenant, { limit: 200, atOrBefore: now }),
+            )) as SoulEmotionRecord[])
+          : [];
+      const readingEvents = pendingReadings.map((r) => emotionEventFromReading(r, cfg));
+      const events = readingEvents;
       const prevMood: MoodState | null =
         prevState && typeof prevState.valence === "number" && typeof prevState.arousal === "number"
           ? {
@@ -3010,7 +3414,20 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       // P5：心境动力学——先积分（快情绪 → 慢心境），再做「自我调节」：偏离基线超过阈值时
       // 只回收超出部分的一档（不是清零，也不是不拉）。调节幅度单独记账，读面看得见
       // 「今天的心境被拉回过一次」，而不是一个说不清来源的现值。
-      const integrated = integrateMood(prevMood, events, now, cfg);
+      // 阶段 1.5（2026-11-23）二次修正：把有效半衰期喂进**积分本身**，而不是只写进落库列。
+      // 首版只改了写库那一行与读侧衰减，integrateMood 内部仍读 cfg.moodHalfLifeHours
+      // （emotion.ts:850 的 priorWeight），于是两个人格的心境更新逐点相同 ——
+      // 曲线模拟 identicalCurves=true 就是这个错法的证据：显示层变了，状态方程没变。
+      // 现在按「上一轮心境 × 本轮人格」先算倍率，再拿它当积分用的半衰期。
+      const moodTemperament = traitDeclaredForMood ? temperamentFromState(traitStateForMood) : null;
+      const preScale = moodHalfLifeScale(prevMood ?? { arousal: 0.3, baselineArousal: 0.3 }, moodTemperament);
+      const effectiveHalfLifeHours = normalizeMoodHalfLife(
+        normalizeMoodHalfLife(cfg.moodHalfLifeHours) * preScale,
+      );
+      const integrated = integrateMood(prevMood, events, now, {
+        ...cfg,
+        moodHalfLifeHours: effectiveHalfLifeHours,
+      });
       // 进入调节的判定要在拉回之前算：curRegDev 是本 tick 尚未被回收的偏离。
       const curRegDev = Math.max(
         Math.abs(integrated.valence - integrated.baselineValence),
@@ -3028,7 +3445,16 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           )
         : 0;
       // 半衰期口径 36–168h、默认 48h：写库前夹一次，读侧用同一函数复算（两边同一把尺）。
-      const moodHalfLifeHours = normalizeMoodHalfLife(cfg.moodHalfLifeHours);
+      //
+      // 阶段 1.5（2026-11-23）：半衰期不再只是配置常量。判据 2 要求「情绪有惯性与恢复」，
+      // D3 要求「同一串刺激打到两种人格，曲线可判读地不同」。此前两个人格拿到同一串刺激
+      // 必然得到同一条曲线（半衰期恒定），所以这里乘一层 moodHalfLifeScale：
+      // 唤醒越高衰减越快、低亲和人格挂得久、高亲和人格恢复快。倍率有界 0.5–2，
+      // 乘完再按 36–168 夹一次 —— 读侧照旧过 normalizeMoodHalfLife，两边同一把尺。
+      // 落库的就是**上面那次积分真正用的**那个值，不再拿 integrated 重算一遍。
+      // 落的和用若是两个来源，读侧按库里的半衰期做前向衰减、账本 note 又按另一个值说话，
+      // 就会出现「同一条心境三个数」——那类毛病在 a2r7（decay note 左右值不同源）已经吃过一次。
+      const moodHalfLifeHours = effectiveHalfLifeHours;
       // 心境原因必须与心境同向、且对象短到能进一句话：否则「整体偏积极」却拿
       // 「被纠正」当原因，判断偏移会自相矛盾；L1 摘要任务句（>20 字）也不能当对象。
       const ranked = activeEmotions(events, now);
@@ -3049,6 +3475,16 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       const topObject = top && isReusableAffectObject(top.object) ? top.object : null;
       const prevObject =
         prevState?.emotionObject && isReusableAffectObject(prevState.emotionObject) ? prevState.emotionObject : null;
+      // ADR-0032 E6：强度不再由代码按半衰期衰减。读数写进来时是 |v|；之后只有两种结局——
+      // 下一轮又读出一条新的，或模型自己判断「那次已经过去了」。代码不替它算衰减，
+      // 也不做「过期」判据（半衰期是心理学假设，不是事实）。
+      const carriedIntensity =
+        !top &&
+        prevObject !== null &&
+        prevState?.emotionLabel &&
+        typeof prevState.emotionIntensity === "number"
+          ? prevState.emotionIntensity
+          : null;
       const reading = readMood(mood, { emotion: top, threshold: cfg.moodDeviationThreshold * 0.5 });
       // 落库失败不能连累整轮：情绪表与打标都要以「心境确实写进去了」为前提，
       // 所以先把成败记下来，后面按它决定打不打标（不打标 = 下一 tick 重试这批事件）。
@@ -3073,9 +3509,13 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           // 落库前再门一次：库里可能还有修复前写进去的空对象（「你说」「我在对话中说明…」），
           // 直接照抄会让心境行长期挂着一条没有内容的理由。对象不合格就当没有原因，
           // 标签/强度保留（它们是读数，不冒充原因）。
-          emotionObject: topObject ?? prevObject,
+          // A2r9（2026-11-23 生产实测）：本轮有活情绪但它抽不出对象时，不许回落到上一条情绪的对象。
+          // soul_state 里因此出现 label=踏实、object=特别不开心——两个不同事件的两半拼成一句，
+          // 卡上要么印「踏实，冲着特别不开心」（自相矛盾），要么被极性对账整段挡掉（丢对象）。
+          // 上一轮的对象只在**本轮没有活情绪**时才作为「上次因为什么」的锚保留。
+          emotionObject: topObject ?? (top ? null : prevObject),
           emotionLabel: top?.label ?? prevState?.emotionLabel ?? null,
-          emotionIntensity: top ? decayedIntensity(top, now) : null,
+          emotionIntensity: top ? Math.abs(top.valence) : carriedIntensity,
           emotionAt: top?.at ?? prevState?.emotionAt ?? null,
           updatedAt: now,
         }),
@@ -3096,12 +3536,37 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       // 只看 inserted 分不清「上一轮已写过」与「被拒」，两种错判都真发生过：
       // 前者让人以为账本永远缺行，后者让缺口被当成写完了。
       let moodEventAccounted = 0;
-      const moodCauseIds = episodeEvents.map((e) => e.id).filter((id) => id !== "");
-      // 强度 = 本轮仍在影响我的情绪的平均衰减强度；没有情绪就是 0（不是基线偏移的绝对值）。
+      const moodCauseIds = pendingReadings.map((r) => r.episodeId).filter((id) => id !== "");
+      // A2 Round28：衰减记账锚要读「上次记账时的偏离」，不能拿上一 tick 的落库值当锚——
+      // 10 分钟一 tick 时单步只退约 7e-4，永远跨不过 0.01 档（生产 70.6h 空档、decay 0 条）。
+      // 读失败只记 warn：锚丢了会多记一行「重新起锚」，不会伪造衰减。
+      // 读位置往前挪了（A2 Round40）：强度回填也要用这一行，不能等到落库前才读。
+      const prevMoodRow = store.readSoulMoodState
+        ? await Promise.resolve(store.readSoulMoodState(deps.tenant)).catch((err: unknown) => {
+            deps.logger?.warn?.(
+              `[soul-worker] readSoulMoodState failed (non-fatal, decay anchor restarts): ${err instanceof Error ? err.message : String(err)}`,
+            );
+            return null;
+          })
+        : null;
+      // 强度 = 本轮仍在影响我的情绪的平均衰减强度。
+      // A2 Round40（2026-11-22 攻击）：**本轮没有活情绪时不能写 0**。生产实测 soul_mood_state 9 行
+      // intensity 全 0、卡面情绪行只在有新刺激的那一拍活得下来——「当时很不安」与「不安已经淡了」
+      // 在读侧是两件事（读侧门 intensity>0.01 才写情绪行），写 0 把前者也说成了后者。
+      // 这里按心境自己的半衰期把上次的强度衰减到 now：没有新刺激就只是变淡，不是凭空消失。
+      const prevMoodIntensity =
+        prevMoodRow && Number.isFinite(prevMoodRow.intensity) && prevMoodRow.intensity > 0
+          ? (() => {
+              const fromMs = Date.parse(String(prevMoodRow.updated_at ?? ""));
+              const toMs = Date.parse(now);
+              const hours = Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs > fromMs ? (toMs - fromMs) / 3_600_000 : 0;
+              return prevMoodRow.intensity * Math.pow(0.5, hours / moodHalfLifeHours);
+            })()
+          : 0;
       const moodIntensityNow =
         ranked.length === 0
-          ? 0
-          : Math.min(1, ranked.reduce((sum, e) => sum + decayedIntensity(e, now), 0) / ranked.length);
+          ? prevMoodIntensity
+          : Math.min(1, ranked.reduce((sum, e) => sum + Math.abs(e.valence), 0) / ranked.length);
       // 旧心境到 now 的自然衰减：用来区分「我变了」与「它本来就会退」。
       const prevDecayed =
         prevState && typeof prevState.valence === "number" && typeof prevState.arousal === "number"
@@ -3117,17 +3582,6 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
               moodHalfLifeHours,
             )
           : null;
-      // A2 Round28：衰减记账锚要读「上次记账时的偏离」，不能拿上一 tick 的落库值当锚——
-      // 10 分钟一 tick 时单步只退约 7e-4，永远跨不过 0.01 档（生产 70.6h 空档、decay 0 条）。
-      // 读失败只记 warn：锚丢了会多记一行「重新起锚」，不会伪造衰减。
-      const prevMoodRow = store.readSoulMoodState
-        ? await Promise.resolve(store.readSoulMoodState(deps.tenant)).catch((err: unknown) => {
-            deps.logger?.warn?.(
-              `[soul-worker] readSoulMoodState failed (non-fatal, decay anchor restarts): ${err instanceof Error ? err.message : String(err)}`,
-            );
-            return null;
-          })
-        : null;
       const moodEventRows: SoulMoodEventInsert[] = [];
       const pushMoodEvent = (
         kind: "appraisal" | "regulation" | "decay",
@@ -3158,14 +3612,16 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         const nowMoodMs = Date.parse(now);
         const moodElapsedHours =
           Number.isFinite(prevMoodMs) && Number.isFinite(nowMoodMs) ? (nowMoodMs - prevMoodMs) / 3_600_000 : 1 / 6;
-        if (episodeEvents.length > 0) {
+        // 积分量按「本轮新读进的 after 读数条数」记：读数只有一条来源，不再分通道。
+        const tickEventCount = events.length;
+        if (tickEventCount > 0) {
           pushMoodEvent(
             "appraisal",
             mood.valence - fromValence,
             mood.arousal - fromArousal,
             moodIntensityNow,
             moodCauseIds,
-            `按 ${episodeEvents.length} 条事件积分（评价→心境）`,
+            `按 ${tickEventCount} 条自评读数积分`,
           );
         }
         // A2 Round28：衰减账本按「累计未记账的纯衰减量」记，不按单 tick 落差，也不按落库值差。
@@ -3195,7 +3651,12 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
             decayStep.decay.deltaArousal,
             0,
             [],
-            `无新事件，${Math.max(0.1, Math.round(decayStep.decay.hours * 10) / 10)}h 内按半衰期 ${Math.round(moodHalfLifeHours)}h 累计衰减（累计 ${Math.abs(decayStep.decay.deltaValence).toFixed(3)}，偏离 ${((prevState?.valence ?? mood.valence) - mood.baselineValence).toFixed(2)} → ${(mood.valence - mood.baselineValence).toFixed(2)}）`,
+            // A2r4（2026-11-23）：叙述必须与 delta 同源。旧写法把「偏离 X → Y」算成
+            // (prevState.valence - mood.baselineValence) → (mood.valence - mood.baselineValence)，
+            // 而 prevState 是未衰减的落库值、mood 含调节与 heal，基线一漂两端可同号，
+            // 于是印出「-0.30 → -0.30」配着正 delta（生产实测）——读者按句子算不出这笔账。
+            // 改成打印绝对效价（与 delta_valence 同一个减法），句子与数字永远对得上。
+            `${tickEventCount > 0 ? `本 tick 另有 ${tickEventCount} 条新事件（已单独记 appraisal）` : "无新事件"}；${Math.max(0.1, Math.round(decayStep.decay.hours * 10) / 10)}h 内按半衰期 ${Math.round(moodHalfLifeHours)}h 累计纯衰减 ${Math.abs(decayStep.decay.deltaValence).toFixed(3)}（衰减部分 ${(prevState?.valence ?? mood.valence).toFixed(3)} → ${((prevState?.valence ?? mood.valence) + decayStep.decay.deltaValence).toFixed(3)}；本 tick 落库效价 ${mood.valence.toFixed(3)}）`,
           );
         }
         // A2 Round21：单看「上一 tick 没越线」在阈值附近会反复成立，改带回滞；
@@ -3258,140 +3719,35 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       const moodIntegrated = moodPersisted && ledgerOk;
       if (moodPersisted && !ledgerOk) {
         deps.logger?.warn?.(
-          `[soul-worker] 心境账本未着落（${moodEventAccounted}/${moodEventRows.length}），${episodeEvents.length} 条事件保持未打标，下一 tick 重试`,
+          `[soul-worker] 心境账本未着落（${moodEventAccounted}/${moodEventRows.length}），${pendingReadings.length} 条读数保持未打标，下一 tick 重试`,
         );
       }
-      // 本轮真正积进心境的事件条数（未打标、非 work，心境与账本都落库）；写失败记 0。
-      report.moodEpisodesIntegrated = moodIntegrated ? episodeEvents.length : 0;
-      // 打标只在心境落库成功之后做：写失败就停在未打标态，下一 tick 重试，不丢事件
+      // 本轮真正积进心境的读数条数（心境与账本都落库）；写失败记 0。
+      report.moodEpisodesIntegrated = moodIntegrated ? pendingReadings.length : 0;
+      // 打标只在心境落库成功之后做：写失败就停在未打标态，下一 tick 重试，不丢读数
       // （重复积一次的代价是权重偏一点，漏一条是永久缺）。
-      const integratedIds = unintegratedEpisodes.map((ep) => ep.episodeId).filter((id) => id !== "");
-      if (moodIntegrated && integratedIds.length > 0 && typeof store.markSoulEpisodesMoodIntegrated === "function") {
+      // ADR-0032 E12：这里不再造 soul_emotions 行——读数由 POST /v3/soul/turn 的自评
+      // 在请求路径里写（before/after 两行 + evidence_quote）。旧实现在这里按规则链再判
+      // 一遍情绪并落表，等于同一轮有两个写者。
+      if (moodIntegrated && pendingReadings.length > 0 && typeof store.markSoulEmotionsMoodIntegrated === "function") {
         try {
-          await Promise.resolve(store.markSoulEpisodesMoodIntegrated(deps.tenant, integratedIds, now));
+          await Promise.resolve(
+            store.markSoulEmotionsMoodIntegrated(deps.tenant, pendingReadings.map((r) => r.episodeId), now),
+          );
         } catch (err) {
           deps.logger?.warn?.(
-            `[soul-worker] markSoulEpisodesMoodIntegrated failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+            `[soul-worker] markSoulEmotionsMoodIntegrated failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }
-      // 情绪史落表：一条事件 × 一版模板规则一行，注入/审计都能回指「哪条片段、
-      // 按哪版规则、当时判成什么」。只存已判出对象的事件（无对象的只是读数，不是情绪）。
-      // P5：把情绪挂到目标上（唯一命中才挂）。soul_goals 没有 object 列，只能按 title/why
-      // 文本是否包含对象判断；命中 0 个或多个一律留 null——宁可「这次没挂上」，
-      // 也不猜「大概是那个目标」，否则「承诺到期被指出」会挂到无关的完成目标上。
-      let activeGoals: Array<{ goal_id: string; title: string; why?: string | null; status?: string }> = [];
-      if (typeof store.listSoulGoals === "function") {
-        try {
-          activeGoals = ((await Promise.resolve(store.listSoulGoals(deps.tenant))) ?? []) as typeof activeGoals;
-        } catch (err) {
-          deps.logger?.warn?.(
-            `[soul-worker] listSoulGoals failed (non-fatal, emotions keep goalId=null): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-      const goalIdForObject = (object: string): string | null => {
-        if (object === "") return null;
-        const hits = activeGoals.filter(
-          (g) => (g.status ?? "active") === "active" && (g.title.includes(object) || (g.why ?? "").includes(object)),
-        );
-        return hits.length === 1 ? hits[0].goal_id : null;
-      };
-      const emotionRows: SoulEmotionRecord[] = episodeEvents
-        .filter((e) => e.object !== "" && e.id !== "")
-        .map((e) => {
-          // §5 P3-A：归因/把握度随行落表，来源是当时那条评价向量。
-          const a = (e.appraisal ?? {}) as {
-            control?: number;
-            normCompatibility?: number;
-            agency?: "self" | "other" | "environment";
-          };
-          const confidence = Math.min(
-            1,
-            Math.max(0, (a.control ?? 0.5) * (a.normCompatibility ?? 0.5) * 2),
-          );
-          return {
-            episodeId: e.id,
-            at: e.at,
-            object: e.object,
-            label: e.label,
-            valence: e.valence,
-            arousal: e.arousal,
-            ...(typeof e.dominance === "number" ? { dominance: e.dominance } : {}),
-            intensity: e.intensity,
-            // 缺归因写 null（「不知道因为谁」≠「因为环境」）。
-            agency: a.agency ?? (typeof e.agency === "string" ? e.agency : null),
-            confidence: Number.isFinite(e.confidence) ? e.confidence : confidence,
-            // object_person 要 person_key：不从 participants（展示名）反解，直接用事件已挂的人。
-            // 唯一命中才填；0 个或多个都留 null（多人事件不猜「冲谁」）。
-            objectPerson: e.persons?.length === 1 ? e.persons[0] : null,
-            appraisal: e.appraisal,
-            // P5：事件 id 落位（= soul_episodes.episode_id = soul_events.event_id），
-            // 情绪从此可回指「哪条事件、哪条目标」；挂不上就 null，不编外键。
-            eventId: e.id,
-            goalId: goalIdForObject(e.object),
-            dimensions: e.appraisal as unknown as Record<string, number | string | boolean | undefined>,
-            templateVersion: EMOTION_TEMPLATE_VERSION,
-            appraisedAt: now,
-          };
-        });
-      // P5 重评：事件后来被补上/改好（episodeRepaired）时，按重评后的评价再判一次情绪。
-      // 原行不动（append-only），重评行用 template_version 后缀区分——同一事件两条都在，
-      // 审计看得见「先判成什么、后来改判成什么」，而不是把历史覆盖掉。
-      const reappraisalRows: SoulEmotionRecord[] = [];
-      for (const ep of unintegratedEpisodes) {
-        const base = episodeEvents.find((e) => e.id === ep.episodeId);
-        if (!base) continue;
-        const next = emotionReappraisalFromEpisode(ep, cfg, { publicSession: publicSessions.has(ep.sessionId) });
-        if (!next || !reappraisalDiffers(base, next)) continue;
-        reappraisalRows.push({
-          episodeId: next.id,
-          at: next.at,
-          object: next.object,
-          label: next.label,
-          valence: next.valence,
-          arousal: next.arousal,
-          ...(typeof next.dominance === "number" ? { dominance: next.dominance } : {}),
-          intensity: next.intensity,
-          // 重评是「我自己改判」：归因落在 self，把握度沿用重评后的评价向量。
-          agency: "self",
-          confidence: Number.isFinite(next.confidence) ? next.confidence : 0.5,
-          objectPerson: null,
-          appraisal: next.appraisal,
-          eventId: next.id,
-          goalId: goalIdForObject(next.object),
-          dimensions: next.appraisal as unknown as Record<string, number | string | boolean | undefined>,
-          templateVersion: `${EMOTION_TEMPLATE_VERSION}+reappraise`,
-          appraisedAt: now,
-        });
-      }
-      if (!moodPersisted) {
-        emotionRows.length = 0;
-        reappraisalRows.length = 0;
-      }
-      const emotionRowsToCommit: SoulEmotionRecord[] = [...emotionRows, ...reappraisalRows];
-      let committed = 0;
-      if (emotionRowsToCommit.length > 0 && typeof store.commitSoulEmotions === "function") {
-        try {
-          const res = await Promise.resolve(store.commitSoulEmotions(deps.tenant, emotionRowsToCommit));
-          committed = res?.inserted ?? 0;
-        } catch (err) {
-          deps.logger?.warn?.(
-            `[soul-worker] commitSoulEmotions failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-      // ⑥ 真正写进表的行数（INSERT OR IGNORE 撞主键不算），必须来自返回值而非 emotionRows.length。
-      await bumpFunnel("emotion:committed", committed);
       const labels: Record<string, number> = {};
-      for (const e of episodeEvents) labels[e.label] = (labels[e.label] ?? 0) + 1;
+      for (const e of readingEvents) labels[e.label] = (labels[e.label] ?? 0) + 1;
       report.mood = {
         mood,
         line: renderMoodLine(mood, { emotion: top, threshold: cfg.moodDeviationThreshold * 0.5 }),
         activeEmotions: activeEmotions(events, now).length,
         written: true,
         labels,
-        dormant: EMOTION_LABELS.filter((l) => !labels[l]),
         ...(moodGateObs ? { gate: moodGateObs } : {}),
         moodState: {
           written: moodStateWritten,
@@ -3403,30 +3759,6 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           regulated: regulation.applied,
         },
       };
-      // 情绪标签长尾告警：24 类里零实例 ≥ 一半，说明标签集设计与语料/判据脱节。
-      // 不自动删标签（会改历史口径），但必须让运维看见「这些标签在本租户从未出现过」。
-      const dormantLabels = report.mood.dormant ?? [];
-      if (dormantLabels.length >= EMOTION_LABELS.length / 2) {
-        const detail = `情绪标签零实例 ${dormantLabels.length}/${EMOTION_LABELS.length}：${dormantLabels.join("/")}`;
-        report.alerts = [...(report.alerts ?? []), { code: "emotion_label_sparse", class: "diagnostic", detail, records: episodeEvents.length, admitted: 0, updated: 0 }];
-        // diagnostic 类不走 warn：这条每轮都会触发，用 warn 打等于把常态伪装成故障，
-        // 与调度器按 class 降级成 info 的口径也会自相矛盾。
-        deps.logger?.info?.(`[soul-alert] emotion_label_sparse | ${detail}`);
-        // 与 language_unmapped 同一落点：只打日志会在下一轮日志轮转后消失，账本才是可回放的控制信号。
-        // 同一 code 6h 内已记过就不再追加（诊断类常态触发的噪声抑制，report 仍每轮如实给出）。
-        if (!(await alertRecentlyLogged("emotion_label_sparse"))) {
-          ledger.push({
-            entryId: `led-alert-sparse-${now}-${episodeEvents.length}`,
-            at: now,
-            trigger: deps.trigger,
-            layer: "all",
-            action: "alert",
-            gates: ["emotion_label_sparse"],
-            reason: detail,
-            evidenceIds: [],
-          });
-        }
-      }
     } catch (err) {
       report.mood = {
         mood: null as unknown as MoodState,
@@ -3480,7 +3812,10 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
           warnings: clampWarnings,
         });
         try {
-          const seen = typeof store.soulMetaGet === "function" ? await Promise.resolve(store.soulMetaGet("redlineOverflowSignature")) : undefined;
+          // A3r6（2026-11-23）：红线合并账本的去重签名也要按租户分开 —— 不同 agent 的红线集不同，
+          // 共用一个签名会让「A 已经记过这笔合并」把 B 的记录吞掉。
+          const seenRaw = await scopedMetaGet("redlineOverflowSignature");
+          const seen = seenRaw === "" ? undefined : seenRaw;
           if (seen !== signature) {
             for (const m of merged.merged) {
               ledger.push({
@@ -3506,7 +3841,7 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
                 evidenceIds: [],
               });
             }
-            if (typeof store.soulMetaSet === "function") await Promise.resolve(store.soulMetaSet("redlineOverflowSignature", signature));
+            await scopedMetaSet("redlineOverflowSignature", signature);
           }
         } catch (err) {
           deps.logger?.warn?.(`[soul-worker] redline ledger failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);

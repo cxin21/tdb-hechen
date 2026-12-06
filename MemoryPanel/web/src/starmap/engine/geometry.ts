@@ -33,11 +33,14 @@ export interface StarPoint extends Vec3 {
   alpha: number;
 }
 
+/** 层色与 tokens.css 的 --c-l0..l3 逐字对齐（D2 换血后：去深蓝偏色的中性暖灰系）。
+ *  这里同时是右栏图例色点（StarmapLayout.tsx:547/:575）与 Starfield 精灵取色的唯一真源。
+ *  person / day 是语义色（人物、日期），不是层色，保持原值。 */
 export const KIND_COLOR: Record<MapNode['kind'], string> = {
-  L0: '#7f93bd',
-  L1: '#7fc8ff',
-  L2: '#ffb86b',
-  L3: '#9fe6c8',
+  L0: '#98a6a1',
+  L1: '#acd6e8',
+  L2: '#e8b98a',
+  L3: '#ace0cf',
   person: '#ff8fc7',
   day: '#ffd479',
 };

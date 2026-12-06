@@ -77,12 +77,6 @@ volatile:
     minScore: 0.02   # float default=0.02 — 传给 core 的相关度下限（clamp [0,10]），本地不再二次过滤；调高后段可能空 [src:529]
     maxChars: 800   # int default=800 — wiki 段字符上限（clamp [0,2000]，0=不注入）；还得与主块预算抢余量 [src:530]
     timeoutMs: 2500   # ms default=2500 — 单次 wiki 调用预算（floor 100） [src:531]
-# · volatile.knowledge 子段
-  knowledge:
-    enabled: true   # bool default=true — 是否注入 <knowledge_tools> 段（团队知识库清单） [src:526]
-    maxChars: 3000   # int default=3000 — 该段字符上限（clamp [0,3000]，0=不注入） [src:530]
-    maxResources: 8   # int default=8 — 最多渲染几个知识资源（clamp [1,32]） [src:539]
-    timeoutMs: 2500   # ms default=2500 — 单次 /v3/knowledge/list 预算（floor 100） [src:531]
 
 # ─── writeback ────────────────────────────────────────────  [config.ts:538]
 # 回写（outbox → /v3/conversation/add）：容量、重试、硬顶
@@ -116,11 +110,10 @@ identity:
   statePath: ""   # path default="" — 绑定状态文件；空=与 outbox 同目录的 session-identity.json；rememberSession=false 时只留内存 [src:582]
 
 # ─── skill ────────────────────────────────────────────────  [config.ts:605]
-# 技能面（task-72）：头包段 + 六个读写工具
+# 技能面（task-72）：六个读写工具 + 宿主 <available_skills> 目录的 skill provider
 skill:
-  enabled: true   # bool default=true — 技能面总开关（头包段 + 工具）；关掉后模型看不到团队技能库 [src:614]
+  enabled: true   # bool default=true — 技能面总开关（工具 + 目录 provider）；关掉后模型看不到团队技能库 [src:614]
   allowLlmWrite: false   # bool default=false — 是否暴露六个写工具（create/patch/delete 共享团队技能）；缺省关=只读，破坏性操作要显式开 [src:616]
-  headPackChars: 8000   # int default=8000 — <available_skills> 段字符上限（clamp [0,64000]）；8000≈90 个技能名 [src:618]
   searchTopK: 10   # int default=10 — skill_search 缺省 top_k（clamp [1,50]） [src:619]
   maxResultChars: 20000   # int default=20000 — 单个工具结果回给模型的字符上限（clamp [1000,60000]）；现实测单个技能头 30318 字符 [src:622]
   timeoutMs: 2500   # ms default=2500 — 每次 /v3/skill/* 预算（floor 100） [src:623]

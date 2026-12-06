@@ -100,6 +100,10 @@ const COMPLAINT_MARKERS: RegExp[] = [
   /(?:不是要求|说好的|不是说好).{0,8}(?:用|按|组件|库)/u,
   /\b(?:why (?:do|did|does|is|are) you|you (?:again|always|never)|this is broken|it (?:doesn't|does not) work|not working)\b/iu,
   /\b(?:that's not what (?:i|we) (?:asked|agreed)|you were supposed to)\b/iu,
+  // 2026-11-20（41 用例矩阵 B10 第三层）：变更没发生是最常见的追责句，但旧八类词表一个都不命中
+  // （「我刚打开，还是原来的长段。这件一点没动。」），整条丢在挖掘阶段 → 承诺永远停在 open。
+  // 只收「确定没动过」的说法，不收「还没看到 / 没来得及」这种尚在过程中的。
+  /(?:一点(?:也)?没动|完全没动|根本没动|没动过|还是原来的|没改过|没有改)/u,
 ];
 
 /** 催促：时间压力本身就是一种情绪来源，和「你错怪我了」不是一回事。 */
@@ -984,8 +988,12 @@ export function mineEpisodes(
           : {}),
         userStance: truncate(stanceText, 160),
         agentStance: prevAssistant ? truncate(firstSentence(prevAssistant), 120) : "",
+        // 全文列（截 400 字）：修复措辞常落在第二句（「有。三条都补上了…」），首句口径
+        // 判不出已修 → 承诺永远停在 open。判据优先读全文、缺列回落首句（见 episodeRepaired）。
+        ...(prevAssistant ? { agentStanceFull: truncate(prevAssistant, 400) } : {}),
         cost,
         outcome: nextAssistant ? truncate(firstSentence(nextAssistant), 100) : "",
+        ...(nextAssistant ? { outcomeFull: truncate(nextAssistant, 400) } : {}),
         valence: affect.valence,
         arousal: affect.arousal,
         intensity: affect.intensity,

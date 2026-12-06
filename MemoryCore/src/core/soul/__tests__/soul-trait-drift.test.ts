@@ -67,6 +67,25 @@ describe("driftTraits：净票 / 步长 / L1", () => {
     expect(res.state.rigor).toBeGreaterThan(0);
   });
 
+  it("P1：入口归一与末尾 L1 缩放的位移也进 axes（账本才能逐轴追到）", () => {
+    // 存量 Σ=0.6 已超预算 0.5 → 入口先归一把 warmth 从 0.6 缩到 0.5 附近；
+    // 再给 agency 两票让它涨，末尾等比缩放会把 warmth/agency 同时往下带。
+    const start = state({ warmth: 0.6 });
+    const res = driftTraits(start, [vote("agency", 1), vote("agency", 1, "ep-b")], { alpha: 0.02, maxStep: 0.05 });
+    const warmth = res.axes.find((a) => a.axis === "warmth");
+    const agency = res.axes.find((a) => a.axis === "agency");
+    // warmth 没票（net=0），但它的值确实变了：入口归一与缩放都得有记录。
+    expect(warmth?.delta).toBe(0);
+    expect(warmth?.entryDelta ?? 0).not.toBe(0);
+    // 实际轴值变化 = 三者之和，必须能对上（否则「轴值变了但账本没有行」）。
+    const warmthSum = (warmth?.delta ?? 0) + (warmth?.entryDelta ?? 0) + (warmth?.l1Delta ?? 0);
+    expect(warmthSum).toBeCloseTo(res.state.warmth - start.warmth, 3);
+    const agencySum = (agency?.delta ?? 0) + (agency?.entryDelta ?? 0) + (agency?.l1Delta ?? 0);
+    expect(agencySum).toBeCloseTo(res.state.agency - start.agency, 3);
+    // 有票那轴至少记了步长（可能还叠了缩放）。
+    expect((agency?.delta ?? 0) + (agency?.l1Delta ?? 0)).not.toBe(0);
+  });
+
   it("G3：只对本轮新增 episode 计票，旧事件票计 rejected", () => {
     const res = driftTraits(state(), [vote("rigor", 1, "ep-old"), vote("rigor", 1, "ep-new")], {
       newEpisodeIds: ["ep-new"],

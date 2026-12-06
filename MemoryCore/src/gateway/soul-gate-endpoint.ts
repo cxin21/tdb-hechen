@@ -240,7 +240,22 @@ export async function handleSoulGateRoute(
   const stage: SoulGateStage = (stageRaw === "" ? "output" : stageRaw) as SoulGateStage;
   const audience = asPersonList(body.audience);
   const persons = asPersonList(body.persons);
+  // P5 第三层：no_restate 的对照原话。插件从本回合 messages 里取；缺省/空串一律不判 ——
+  // 没有原话就断言「没有复述」是猜，断言「有复述」更是猜。
+  const previousUserText =
+    typeof body.previousUserText === "string" && body.previousUserText.trim() !== ""
+      ? body.previousUserText.slice(0, SOUL_GATE_MAX_TEXT_CHARS)
+      : undefined;
   const eventId = typeof body.eventId === "string" && body.eventId.trim() !== "" ? body.eventId.trim() : undefined;
+  // A4r7 第④条：会话标识。插件既发 body.sessionId 也发 x-tdai-session-id 头，
+  // 这里优先取 body（走写面 body 口径），回退取头（走 Core 既有会话口径）。
+  const sessionHeader = headerValue(req, "x-tdai-session-id");
+  const sessionId =
+    typeof body.sessionId === "string" && body.sessionId.trim() !== ""
+      ? body.sessionId.trim()
+      : sessionHeader && sessionHeader.trim() !== ""
+        ? sessionHeader.trim()
+        : undefined;
   const now = deps.now?.() ?? new Date().toISOString();
 
   // privacy 规则要「有边界的原话」才能判；读不到就不判 privacy（判不了不猜）。
@@ -264,10 +279,15 @@ export async function handleSoulGateRoute(
       ...(persons.length > 0 ? { persons } : {}),
       ...(eventId ? { eventId } : {}),
       privateQuotes,
+      ...(previousUserText === undefined ? {} : { previousUserText }),
     });
     // shadow：判了也不改输出。这里必须走 toShadowOutcome 而不是 toEnforcedOutcome。
     const outcome = toShadowOutcome(evaluation);
-    const logRow = buildSoulGateLogRow(evaluation, outcome, { now, ...(eventId ? { eventId } : {}) });
+    const logRow = buildSoulGateLogRow(evaluation, outcome, {
+      now,
+      ...(eventId ? { eventId } : {}),
+      ...(sessionId ? { sessionId } : {}),
+    });
     let logged = 0;
     if (typeof store?.insertSoulGateLog === "function") {
       try {

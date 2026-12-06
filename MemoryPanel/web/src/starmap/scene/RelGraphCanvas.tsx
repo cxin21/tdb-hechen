@@ -41,11 +41,13 @@ export interface RelGraphCanvasProps {
   emptyText?: string;
 }
 
+/* 记忆层四色与 tokens.css 的 --c-l0..l3 逐字对齐；file/class/function/method 是
+   代码图谱的语法分组色（不是记忆层），D2 换血不动它们。 */
 const GROUP_COLOR: Record<string, string> = {
-  L0: '#7f93bd',
-  L1: '#7fc8ff',
-  L2: '#ffb86b',
-  L3: '#9fe6c8',
+  L0: '#98a6a1',
+  L1: '#acd6e8',
+  L2: '#e8b98a',
+  L3: '#ace0cf',
   file: '#7fc8ff',
   class: '#9fe6c8',
   function: '#ffb86b',
@@ -112,7 +114,7 @@ export default function RelGraphCanvas({
       ctx.clearRect(0, 0, w, h);
 
       if (nodes.length === 0) {
-        ctx.fillStyle = '#66799b';
+        ctx.fillStyle = '#7a7e79';
         ctx.font = '12px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -220,7 +222,7 @@ export default function RelGraphCanvas({
       for (const p of placed) {
         if (!labelled.has(p.node.id)) continue;
         const strong = p.node.id === focus || p.node.id === selectedId || p.node.id === hoverRef.current;
-        ctx.fillStyle = strong ? '#e8f1ff' : '#7b8db0';
+        ctx.fillStyle = strong ? '#ecece9' : '#a5a6a1';
         ctx.fillText(clip(p.node.label, 18), p.x, p.y + p.r + 5);
       }
     };

@@ -10,7 +10,7 @@ import path from "node:path";
 import { VectorStore } from "../../store/sqlite.js";
 import type { L0Record } from "../../store/types.js";
 import { runSoulMaintenance } from "../worker.js";
-import { emotionEventFromEpisode } from "../episode.js";
+import { emotionEventFromEpisode, emotionObjectForEpisode } from "../episode.js";
 import { resolveSoulConfig } from "../types.js";
 
 const T = { teamId: "t-e2e", userId: "u-e2e", agentId: "a-e2e" };
@@ -127,6 +127,35 @@ describe("端到端：LLM 候选走真实事件准入，情绪欠账把 identity
         now: "2026-11-05T12:00:00.000Z",
         rewriter: async () => [],
       });
+      // ADR-0032：情绪门读的是「最近一条自评读数」与 episode 池里同对象的欠账。
+      // 生产里这条读数由插件每轮写；这里第一轮挖出事件之后按 episode 自己派生出的
+      // 对象补一条——对象必须与 emotionObjectForEpisode 同源，否则复发计数恒为 0。
+      const mined = await store.listSoulEpisodes(T, { since: "2026-10-01T00:00:00.000Z", limit: 50 });
+      const counts = new Map<string, number>();
+      for (const ep of mined) {
+        const obj = emotionObjectForEpisode(ep);
+        if (obj !== "") counts.set(obj, (counts.get(obj) ?? 0) + 1);
+      }
+      const target = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+      if (target !== "") {
+        store.commitSoulEmotions?.(T, [
+          {
+            episodeId: "r-gate#after",
+            at: "2026-11-05T12:05:00.000Z",
+            object: target,
+            label: "不安",
+            valence: -0.5,
+            arousal: 0.6,
+            intensity: 0.5,
+            agency: "self",
+            templateVersion: "llm-self-appraisal-v1",
+            appraisedAt: "2026-11-05T12:05:00.000Z",
+            phase: "after",
+            turnId: "r-gate",
+            evidenceQuote: "原话",
+          },
+        ]);
+      }
       let epIds: string[] = [];
       const report = await runSoulMaintenance({
         ...base,
@@ -150,7 +179,7 @@ describe("端到端：LLM 候选走真实事件准入，情绪欠账把 identity
     const out = await run("我重做了这块，下一轮再跑");
     expect(out.epIds.length).toBeGreaterThanOrEqual(2);
     expect(out.report.rejections.some((r) => r.codes.includes("mood_defer_self"))).toBe(false);
-    expect(out.report.mood?.gate?.opened).toBe(true);
+    expect(out.report.mood?.gate?.opened, JSON.stringify(out.report.mood?.gate)).toBe(true);
     expect(out.report.mood?.gate?.focus).toBe("self");
   });
 

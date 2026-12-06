@@ -61,7 +61,16 @@ function asVolatile(value: unknown): RecallJournalInjection["volatile"] | undefi
   const hash = asHash(v.hash);
   const skipped = v.skipped === true;
   if (chars === undefined || hash === undefined) return undefined;
-  return { chars: skipped ? 0 : chars, hash, skipped };
+  // A4（2026-11-20 复核）：personaChars 是「人格尾巴段」字数，stats 的 pairs 对账全靠它。
+  // 以前这里只放行 chars/hash/skipped，插件报上来的人格段字数被白名单直接丢掉，
+  // pairs.charsVerified 因此结构性恒 0——那不是「对上了」，是「永远收不到」。
+  const personaChars = asCount(v.personaChars);
+  return {
+    chars: skipped ? 0 : chars,
+    hash,
+    skipped,
+    ...(personaChars === undefined ? {} : { personaChars }),
+  };
 }
 
 /** A4（Round5）：回复侧写照的字段白名单（计数，不含正文）。 */
@@ -128,6 +137,7 @@ export async function handleSoulInjectionRoute(
   const card = asCard(body?.card);
   const volatile = asVolatile(body?.volatile);
   const failReason = asFailReason(body?.failReason);
+  const failDetail = asString(body?.failDetail, 64);
   const usage = asUsage(body?.usage);
   if (!card && !volatile && failReason === undefined && usage === undefined) {
     sendJson(res, 400, { code: 400, message: "empty_injection" });
@@ -153,6 +163,8 @@ export async function handleSoulInjectionRoute(
     ...(phase ? { phase } : {}),
     ...(failReason ? { failReason } : {}),
     ...(failReason === "http_status" ? { failStatus: asCount(body?.failStatus, 599) } : {}),
+    // A5（F1）：原始失败串只做归因，长度裁到 64（与插件侧 detail 同口径）。
+    ...(failDetail ? { failDetail } : {}),
   };
   appendRecallJournalInjection(deps.journalDir, { teamId: team, agentId: agent }, entry, deps.journalOpts);
   sendJson(res, 200, { code: 0, data: { ok: true } });

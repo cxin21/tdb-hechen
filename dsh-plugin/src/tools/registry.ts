@@ -18,6 +18,14 @@ import type { LoggerLike, ToolDefinitionShape } from '../types.js';
  * whole tool); a name is registered once per process.
  */
 
+/** The isolation triple one call should travel with (bound session first). */
+export interface ToolIdentity {
+  teamId: string;
+  userId?: string;
+  agentId?: string;
+  serviceId?: string;
+}
+
 export interface ToolModuleDeps {
   client: MemoryClient;
   config: AgememConfig;
@@ -26,6 +34,19 @@ export interface ToolModuleDeps {
   skillClient?: SkillClient;
   /** Current session id; used by tools that act on this session (skill_extract). */
   sessionId?: () => string | undefined;
+  /**
+   * Which tenant/agent this particular call belongs to.
+   *
+   * 工具是跨会话复用的，而身份按会话绑定 —— 挂载时拍一个静态快照，等于让第一个
+   * 会话的租户渗进后面所有会话（实测后果：config.server.teamId 为空时知识资源
+   * 一条都取不到）。所以这里是**现问**的函数，不是对象；空 teamId（显式不关联）
+   * 返回 undefined，调用方据此当成「没有身份」。
+   *
+   * 参数是这次调用所在会话 id（2026-11-27 用户 m01874「单一身份注入」）：不给就
+   * 由实现决定用哪个会话。实现方是 index.ts 的 identityOf —— 插件里唯一一份
+   * 身份解析，memory 客户端、人格卡、volatile、工具、wiki 段全走它。
+   */
+  identity?: (sessionId?: string) => ToolIdentity | undefined;
 }
 
 export interface ToolModule {
@@ -62,9 +83,4 @@ export function enabledToolModules(config: AgememConfig): ToolModule[] {
       return false;
     }
   });
-}
-
-/** Test hook: forget every registration (the barrel's imports do not re-run). */
-export function resetToolModulesForTests(): void {
-  modules.length = 0;
 }

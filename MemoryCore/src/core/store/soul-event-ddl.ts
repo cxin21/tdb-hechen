@@ -150,6 +150,11 @@ export const SOUL_EVENT_CHAT_TABLE_DDL = `CREATE TABLE IF NOT EXISTS soul_event_
   title TEXT NOT NULL DEFAULT '',
   user_stance TEXT NOT NULL DEFAULT '',
   agent_stance TEXT NOT NULL DEFAULT '',
+  -- B10（2026-11-20）：同一条回复存两份。带 _full 的是全文（截 400 字），不带的是首句。
+  -- 展示仍然只看首句（卡上要短），但「有没有修好」的判据必须看全文：
+  -- 「有。三条都补上了，时间按原发生日写的。」首句只有「有」，判据读首句就会认定没修。
+  agent_stance_full TEXT NOT NULL DEFAULT '',
+  outcome_full TEXT NOT NULL DEFAULT '',
   cost TEXT NOT NULL DEFAULT '',
   valence REAL NOT NULL DEFAULT 0,
   arousal REAL NOT NULL DEFAULT 0,
@@ -494,6 +499,47 @@ export const SOUL_DILEMMA_TABLE_DDL = `CREATE TABLE IF NOT EXISTS soul_dilemma (
   review_at TEXT
 )`;
 
+/**
+ * P2 她自己的生活（观察层，2026-11-24）：`soul_agent_life`。
+ *
+ * 为什么单独一张表而不是复用 soul_values：价值是「我按什么做取舍」（带代价、可退休、
+ * 进 values 层）；这里是「我是什么口味、平常在干什么」，是能被追问、能被违背的生活事实。
+ * 两者来源都是 episode，但前者要求「选择 + 代价」，后者只要「她说的话里透出的偏好」。
+ *
+ * 与 meta_agent_persona 的 likes/dislikes/routine 分工：那边是**人填的设定**（declared），
+ * 这边是**从事件里提炼出来的**（observed）。同一栏两处都有时，卡上先印设定的，
+ * 再用观察行补足——设定是她本人说的，观察是我看出来的，可信度不同，不能混成一栏。
+ *
+ * field 四值固定（likes/dislikes/routine/doings）而不是自由键：卡上有对应的模板位，
+ * 多出来的键无处安放，写进去只会变成永远不会被读到的孤儿行。
+ * P6（2026-11-25）扩了第四个值 doings（最近在忙什么）：存量库的 CHECK 装不下新值，
+ * 由 VectorStore.init() 的 migrateSoulAgentLifeFieldEnum() 轻量重建扩容（SQLite 不能 ALTER CHECK）。
+ *
+ * evidence_event_ids_json 必填语义：没有 episode 回指的偏好一律不落库（不编她没说过的话）。
+ */
+export const SOUL_AGENT_LIFE_TABLE_DDL = `CREATE TABLE IF NOT EXISTS soul_agent_life (
+  life_id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL DEFAULT 'default',
+  agent_id TEXT NOT NULL DEFAULT 'default',
+  field TEXT NOT NULL CHECK (field IN ('likes','dislikes','routine','doings')),
+  statement TEXT NOT NULL,
+  confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
+  evidence_event_ids_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active','retired')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`;
+
+/**
+ * 读面索引：卡每轮按租户取 active 行，量小但次数多。
+ * 不做 (field) 唯一约束——同一栏允许多条（「白米饭」和「追剧」都是喜欢），
+ * 唯一性由写入侧的 statement 规范化哈希保证（同句不翻倍，不同句共存）。
+ */
+export const SOUL_AGENT_LIFE_TENANT_INDEX_DDL =
+  "CREATE INDEX IF NOT EXISTS idx_soul_agent_life_tenant ON soul_agent_life(team_id, user_id, agent_id, status)";
+
 // ─────────────────────────────── §4.10 投影与迁移元数据 ───────────────────────────────
 
 /**
@@ -569,6 +615,9 @@ export const SOUL_EVENT_DDL: readonly string[] = [
   SOUL_VALUES_TABLE_DDL,
   SOUL_GATE_LOG_TABLE_DDL,
   SOUL_DILEMMA_TABLE_DDL,
+  // P2（2026-11-24）：她自己的观察层生活事实
+  SOUL_AGENT_LIFE_TABLE_DDL,
+  SOUL_AGENT_LIFE_TENANT_INDEX_DDL,
   // §4.10
   SOUL_WORKING_STATE_TABLE_DDL,
   SOUL_SCHEMA_MIGRATIONS_TABLE_DDL,
@@ -617,4 +666,8 @@ export const SOUL_EVENT_MIGRATION_DDL: readonly string[] = [
   "ALTER TABLE soul_narrative ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE soul_narrative ADD COLUMN last_accessed_at TEXT",
   "ALTER TABLE soul_narrative ADD COLUMN updated_at TEXT",
+  // B10（2026-11-20）：聊天事件的双方立场/结果补全文列。旧库补列后存量行是空串，
+  // 读侧据此回落首句字段（见 sqlite.ts mapSoulEpisodeRow），不当成「全文是空的」。
+  "ALTER TABLE soul_event_chat ADD COLUMN agent_stance_full TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE soul_event_chat ADD COLUMN outcome_full TEXT NOT NULL DEFAULT ''",
 ];

@@ -55,6 +55,10 @@ import type {
   SoulGoalEventRow,
   SoulGoalInsert,
   SoulGoalRow,
+  SoulAgentLifeField,
+  SoulAgentLifeInsert,
+  SoulAgentLifeRow,
+  SoulAgentLifeStatus,
   SoulGoalStatus,
   SoulPersonStateEventInsert,
   SoulPersonStateEventRow,
@@ -1186,8 +1190,28 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
    *  （UTC ISO 字典序比较），occurred_at DESC 取 ≤maxSamples；valence IS NOT NULL。只读、零写库、零 LLM。 */
   recentAffectSignals?(
     tenant?: CoreTenant,
-    opts?: { windowHours: number; maxSamples: number },
-  ): MaybePromise<Array<{ valence: number; arousal: number | null; occurred_at: string; excerpt?: string | null }>>;
+    opts?: {
+      windowHours: number;
+      maxSamples: number;
+      /** A2r5：已消费水位（created_time）。给了就改走「水位之后」的增量取数，不再按样本窗截断。 */
+      afterCreatedTime?: string | null;
+      /** A2r5：水位相等时的次级键（record_id），用于同刻并列不丢行。 */
+      afterRecordId?: string | null;
+    },
+  ): MaybePromise<
+    Array<{
+      valence: number;
+      arousal: number | null;
+      occurred_at: string;
+      /** A2r5：行主键，水位并列时的第二排序键。 */
+      record_id?: string | null;
+      excerpt?: string | null;
+      /** A16：L1 自己写的**话题**（metadata_json.subject），情绪对象首选它。 */
+      subject?: string | null;
+      /** A2r4：落库时刻，心境积分的已消费水位按它推进。 */
+      created_time?: string | null;
+    }>
+  >;
   /** #30（S9/R5，2026-10-16）：soul 快照 append-only 账本（三方法可选签名，缺实现=调用侧静默跳过）。
    *  只追加不更新不删除（禁删红线同构）；payload_json=soul 渲染全文，时间旅行可重建任一时点；
    *  capture point=渲染路径，指纹变化后首次渲染落行（at-least-once），last-hash 去重零落行防膨胀。 */
@@ -1233,6 +1257,16 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
       updatedAt: string;
     },
   ): MaybePromise<void>;
+  /**
+   * 2026-11-20（A2 D1）：L1 观测单行 upsert——**只写 observed_\* 三列**，不碰
+   * valence/arousal/updated_at。抽取旁路走这里；积分态只由 soul worker 的
+   * writeSoulState 写。观测是测量、积分是判决，共写同一对列会让抽取每轮覆盖心境
+   * 积分并把它当积分水位（worker 的 since=updatedAt）→ 历史信号被跳过。
+   */
+  writeSoulStateObservation?(
+    tenant: CoreTenant,
+    obs: { valence: number; arousal?: number | null; at: string },
+  ): MaybePromise<void>;
   readSoulState?(
     tenant: CoreTenant,
   ): MaybePromise<{
@@ -1240,6 +1274,9 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
     arousal: number;
     baselineValence?: number | null;
     baselineArousal?: number | null;
+    /** 情绪第三维（p7）：sqlite.ts 早在 SELECT 里读它，只是端口类型漏声明；缺省=没算过。 */
+    dominance?: number | null;
+    baselineDominance?: number | null;
     sampleCount?: number | null;
     topValue?: string | null;
     turnSeq?: number | null;
@@ -1247,6 +1284,10 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
     emotionLabel?: string | null;
     emotionIntensity?: number | null;
     emotionAt?: string | null;
+    /** 2026-11-20（A2 D1）：L1 观测（与积分态分列；缺省=该租户还没有观测行）。 */
+    observedValence?: number | null;
+    observedArousal?: number | null;
+    observedAt?: string | null;
     updatedAt: string;
   } | null>;
 
@@ -1334,8 +1375,20 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
   ): MaybePromise<{ inserted: number }>;
   listSoulEmotions?(
     tenant?: CoreTenant,
-    opts?: { limit?: number; object?: string; since?: string },
+    // phase：只取本轮的 before / after（ADR-0031）。旧行 phase 为 null，加了过滤就不会混进来。
+    opts?: { limit?: number; object?: string; since?: string; phase?: "before" | "after" },
   ): MaybePromise<SoulEmotionRecord[]>;
+  /** 心境进料：还没被积分过的 phase='after' 读数（ADR-0032 E6）。 */
+  listSoulEmotionsForMood?(
+    tenant?: CoreTenant,
+    opts?: { limit?: number; atOrBefore?: string },
+  ): MaybePromise<SoulEmotionRecord[]>;
+  /** 给读数打「已积分」标记；返回真正标记的条数。 */
+  markSoulEmotionsMoodIntegrated?(
+    tenant: CoreTenant | undefined,
+    episodeIds: string[],
+    at: string,
+  ): MaybePromise<number>;
   /* —— P5 心境层（soul_mood_state / soul_mood_events，2026-11-10 §4.7）——
    * 心境是「按租户一行」的当前态 + append-only 变化账本（appraisal/regulation/decay）。
    * 读侧按 half_life_hours（36–168，默认 48）算衰减；写侧不改 intensity。全部可选：缺实现时
@@ -1427,6 +1480,19 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
     tenant?: CoreTenant,
     opts?: { limit?: number; minChars?: number },
   ): MaybePromise<SoulPrivateQuoteRow[]>;
+  /* —— P2 她自己的生活（soul_agent_life，2026-11-24）——
+   * 从 daily/preference episode 提炼的**她自己的**口味与日常（观察层，不经过 human 层）。
+   * 与 meta_agent_persona 的 likes/dislikes/routine 分工：那边是人填的设定，这边是看出来的。
+   * 全部可选：缺实现时卡面只用设定层，绝不拿推断冒充自述。 */
+  upsertSoulAgentLife?(
+    tenant: CoreTenant | undefined,
+    insert: SoulAgentLifeInsert,
+  ): MaybePromise<SoulAgentLifeRow | null>;
+  retireSoulAgentLife?(tenant: CoreTenant | undefined, lifeId: string, at?: string): MaybePromise<boolean>;
+  listSoulAgentLife?(
+    tenant?: CoreTenant,
+    opts?: { status?: SoulAgentLifeStatus; field?: SoulAgentLifeField; limit?: number },
+  ): MaybePromise<SoulAgentLifeRow[]>;
   /* —— P6 叙事层（soul_narrative / soul_narrative_evidence，2026-11-10 §4.8）——
    * 自传是「章节」不是事件列表：每章必须有 1–3 条证据回指 soul_events，同一时段只许一条 active。
    * 遗忘 = 显著度衰减后停止注入，不删行（list 不过滤）。全部可选：缺实现时维护整体跳过，不伪造自传。 */
@@ -1583,7 +1649,7 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
    *  单列出来的理由：人格要的是「原话」，不是摘要；queryL1Records 已经损失了声口。 */
   recentL0Messages?(
     tenant?: CoreTenant,
-    opts?: { sinceDays?: number; maxMessages?: number; sinceIso?: string },
+    opts?: { sinceDays?: number; maxMessages?: number; sinceIso?: string; nowIso?: string },
   ): MaybePromise<
     Array<{
       record_id: string;

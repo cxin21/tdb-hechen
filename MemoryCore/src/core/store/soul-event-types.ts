@@ -146,6 +146,13 @@ export interface SoulEventChatRow {
   title: string;
   user_stance: string;
   agent_stance: string;
+  /**
+   * 我这条回复的全文（截到 400 字）。agent_stance 是首句，给人看的；判据（修复/失守）
+   * 必须读全文，否则「有。三条都补上了」会被判成没修。旧库补列后是空串，读侧回落首句。
+   */
+  agent_stance_full: string;
+  /** 下一条回复的全文（截到 400 字）；语义同 agent_stance_full。 */
+  outcome_full: string;
   cost: string;
   valence: number;
   arousal: number;
@@ -163,6 +170,8 @@ export type SoulEventChatInsert = InsertOf<
   | "title"
   | "user_stance"
   | "agent_stance"
+  | "agent_stance_full"
+  | "outcome_full"
   | "cost"
   | "valence"
   | "arousal"
@@ -686,6 +695,56 @@ export interface SoulDilemmaRow {
 export type SoulDilemmaInsert = InsertOf<
   SoulDilemmaRow,
   "team_id" | "user_id" | "agent_id" | "regret" | "outcome_event_id" | "review_at"
+>;
+
+// ─────────────────── P2 她自己的生活（soul_agent_life，2026-11-24） ───────────────────
+
+/**
+ * 生活事实的四栏：喜欢 / 受不了 / 平常在干什么 / 最近在忙什么。
+ *
+ * P6（2026-11-25）新增 doings：前三栏只回答「她是什么口味、什么习惯」，全是静止的属性，
+ * 于是「她正在过什么日子」在注入面上一条都没有（生产实测：稳定的 6 小时卡里，
+ * 讲她自己的只有 150 字身份 + 56 字六轴，日子是零）。routine 是「我平常…」的习惯，
+ * doings 是「我这两天在弄…」的当下——两者时效与落点都不同，不能合成一栏。
+ */
+export const SOUL_AGENT_LIFE_FIELDS = ["likes", "dislikes", "routine", "doings"] as const;
+export type SoulAgentLifeField = (typeof SOUL_AGENT_LIFE_FIELDS)[number];
+
+/** 生活事实状态：active / retired。退休不删行——「口味变了」也是她的经历。 */
+export const SOUL_AGENT_LIFE_STATUSES = ["active", "retired"] as const;
+export type SoulAgentLifeStatus = (typeof SOUL_AGENT_LIFE_STATUSES)[number];
+
+/**
+ * 表 soul_agent_life：从 episode 提炼的**她自己的**生活事实（观察层）。
+ *
+ * 与 soul_values 的分工：那边要「选择 + 代价」才算价值；这里只要「这句话透出了什么口味」。
+ * 与 meta_agent_persona 的 likes/dislikes/routine 分工：那边是人填的设定（declared），
+ * 这边是看出来的（observed）；卡面先印设定，再用观察行补足。
+ */
+export interface SoulAgentLifeRow {
+  life_id: string;
+  team_id: string;
+  user_id: string;
+  agent_id: string;
+  field: SoulAgentLifeField;
+  statement: string;
+  confidence: number;
+  evidence_event_ids_json: string;
+  status: SoulAgentLifeStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export type SoulAgentLifeInsert = InsertOf<
+  SoulAgentLifeRow,
+  | "team_id"
+  | "user_id"
+  | "agent_id"
+  | "confidence"
+  | "evidence_event_ids_json"
+  | "status"
+  | "created_at"
+  | "updated_at"
 >;
 
 // ─────────────────────────────── §4.10 投影与迁移元数据 ───────────────────────────────

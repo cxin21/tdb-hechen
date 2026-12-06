@@ -16,6 +16,7 @@ import {
   freezeItem,
   planAdmit,
   planContradiction,
+  planEvidenceDuplicates,
   planLifecycle,
   planMerge,
   planRevive,
@@ -847,3 +848,83 @@ describe("worker：七阶段一轮跑完并如实记账", () => {
     expect(out).toHaveLength(2);
   });
 });
+
+describe("A3r5 第③条：同证据集同层去重", () => {
+  const now = "2026-11-23T03:00:00.000Z";
+  const mk = (over: Partial<PersonaItem> & { itemId: string; text: string }): PersonaItem => ({
+    layer: "identity",
+    state: "active",
+    weight: 0.6,
+    evidenceIds: ["ep-abc"],
+    evidenceDays: ["2026-11-20"],
+    evidenceOrigins: ["episode"],
+    createdAt: "2026-11-20T00:00:00.000Z",
+    updatedAt: "2026-11-20T00:00:00.000Z",
+    lastEvidenceAt: "2026-11-20T00:00:00.000Z",
+    ...over,
+  } as PersonaItem);
+
+  it("同一批 evidence、措辞只差一个词：保留更早的那条，后者写 validTo", () => {
+    const a = mk({ itemId: "identity:a", text: "交付前我自己跑一遍全量测试，把结果贴出来" });
+    const b = mk({
+      itemId: "identity:b",
+      text: "交付前我自己跑一遍全量测试，把结果标出来",
+      createdAt: "2026-11-21T00:00:00.000Z",
+    });
+    const plan = planEvidenceDuplicates([a, b], { now });
+    expect(plan.superseded).toHaveLength(1);
+    expect(plan.superseded[0]?.itemId).toBe("identity:b");
+    expect(plan.superseded[0]?.by).toBe("identity:a");
+    expect(plan.superseded[0]?.reason).toBe("evidence:duplicate");
+    const outB = plan.items.find((it) => it.itemId === "identity:b");
+    expect(outB?.validTo).toBe(now);
+    expect(outB?.supersededBy).toBe("identity:a");
+    // 保留者原样不动（不写 validTo、不改 weight）。
+    const outA = plan.items.find((it) => it.itemId === "identity:a");
+    expect(outA?.validTo).toBeUndefined();
+  });
+
+  it("证据集不同就不去重（那是 planMerge 的活，不是这条判据）", () => {
+    const a = mk({ itemId: "identity:a", text: "交付前我自己跑一遍全量测试，把结果贴出来" });
+    const b = mk({
+      itemId: "identity:b",
+      text: "交付前我自己跑一遍全量测试，把结果标出来",
+      evidenceIds: ["ep-other"],
+    });
+    expect(planEvidenceDuplicates([a, b], { now }).superseded).toHaveLength(0);
+  });
+
+  it("证据集相同但意思不同（LCS 不够）不并：只按证据集分桶还不够", () => {
+    const a = mk({ itemId: "identity:a", text: "交付前我自己跑一遍全量测试" });
+    const b = mk({ itemId: "identity:b", text: "红线条数不足时先补红线，别急着加新结论" });
+    expect(planEvidenceDuplicates([a, b], { now }).superseded).toHaveLength(0);
+  });
+
+  it("跨层不去重：同证据同文本落在两层是两层各自的结论", () => {
+    const a = mk({ itemId: "identity:a", text: "交付前我自己跑一遍全量测试，把结果贴出来" });
+    const b = mk({
+      itemId: "self:b",
+      layer: "self",
+      text: "交付前我自己跑一遍全量测试，把结果贴出来",
+    });
+    expect(planEvidenceDuplicates([a, b], { now }).superseded).toHaveLength(0);
+  });
+
+  it("isNew 只取代本轮新写的行：历史行原样保留（修复不批量翻旧账）", () => {
+    const a = mk({ itemId: "identity:a", text: "交付前我自己跑一遍全量测试，把结果贴出来" });
+    const b = mk({
+      itemId: "identity:b",
+      text: "交付前我自己跑一遍全量测试，把结果标出来",
+      createdAt: "2026-11-21T00:00:00.000Z",
+    });
+    expect(planEvidenceDuplicates([a, b], { now, isNew: () => false }).superseded).toHaveLength(0);
+    expect(planEvidenceDuplicates([a, b], { now, isNew: (id) => id === "identity:b" }).superseded).toHaveLength(1);
+  });
+
+  it("已写 validTo 的行不再进组（幂等：重跑不产生新的取代）", () => {
+    const a = mk({ itemId: "identity:a", text: "交付前我自己跑一遍全量测试，把结果贴出来" });
+    const b = mk({ itemId: "identity:b", text: "交付前我自己跑一遍全量测试，把结果标出来", validTo: now });
+    expect(planEvidenceDuplicates([a, b], { now }).superseded).toHaveLength(0);
+  });
+});
+

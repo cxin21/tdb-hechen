@@ -87,19 +87,16 @@ export const VOLATILE_PATHS = [
   'identity.followUserSessionInit',
   'identity.rememberSession',
   // task-72: the skill surface. Two knobs an operator must be able to flip
-  // without a rebuild — the listing (read) and the six destructive write tools
-  // (opt-in) — plus the listing's own budget.
+  // without a rebuild — the tool surface (read) and the six destructive write
+  // tools (opt-in). The listing itself is no longer a prompt knob: the host
+  // <available_skills> catalog carries it through a registered skill provider.
   'skill.enabled',
   'skill.allowLlmWrite',
-  'skill.headPackChars',
-  // task-74/97: the per-turn capability segments. Wiki is OFF by default (the
-  // 8420 build has no /v3/wiki/search — see config.ts), so the switch and its
-  // ceiling are the two knobs an operator needs; knowledge is ON and gets the
-  // same pair.
+  // task-74: the per-turn capability segment still alive. 2026-11-26: Wiki is
+  // ON by default (五段式的 WiKi召回 段); the switch and its ceiling are the two
+  // knobs an operator needs.
   'volatile.wiki.enabled',
   'volatile.wiki.maxChars',
-  'volatile.knowledge.enabled',
-  'volatile.knowledge.maxChars',
   // task-82: the reflection block is an eval-only knob, but it changes what the
   // model is told, so an operator must be able to switch it without a rebuild.
   'debug',
@@ -123,13 +120,10 @@ const DESCRIPTIONS: Record<string, string> = {
   'identity.enabled': 'Master switch for the session identity chip: off means never resolve an identity, never fetch candidates, and use the configured triple (automation).',
   'identity.followUserSessionInit': 'Honour the per-user session_init config: a preset binds silently (its default agent is shown locked, not selectable), default_associate=0 associates nothing.',
   'identity.rememberSession': 'Remember the binding per session on disk, so a restart does not resolve it again.',
-  'skill.enabled': 'Inject the <available_skills> listing into the head pack and register the skill tools.',
+  'skill.enabled': 'Register the skill tools and expose skills through the host <available_skills> catalog (registered skill provider).',
   'skill.allowLlmWrite': 'Let the model create, patch and delete shared team skills (six write tools). Off by default.',
-  'skill.headPackChars': 'Character budget for the <available_skills> head-pack section (0-64000).',
-  'volatile.wiki.enabled': 'Inject a <team-wiki> block into the per-turn volatile block (off until the core answers /v3/wiki/search).',
-  'volatile.wiki.maxChars': 'Character ceiling for the <team-wiki> segment (0-2000).',
-  'volatile.knowledge.enabled': 'Inject the <knowledge_tools> resource list into the per-turn volatile block.',
-  'volatile.knowledge.maxChars': 'Character ceiling for the <knowledge_tools> segment (0-3000).',
+  'volatile.wiki.enabled': 'Inject the 【WiKi召回】 segment into the per-turn volatile block (on by default since 2026-11-26; the core answers /v3/wiki/search).',
+  'volatile.wiki.maxChars': 'Character ceiling for the 【WiKi召回】 segment (0-2000).',
   debug: 'Verbose plugin logging (never logs secrets).',
 };
 

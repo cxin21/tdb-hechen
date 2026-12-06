@@ -67,12 +67,13 @@ interface Props {
 // 层色与 tokens.css 的 --c-l0..l3 逐字对齐：画布取不到 CSS 变量时用同一个字面量，
 // 改色只改 tokens.css 与本表两处，别的文件不许再写死（DESIGN.md 验收第 6 条）。
 const LAYER_COLOR: Record<MemoryLayer, string> = {
-  L3: '#9fe6c8',
-  L2: '#ffb86b',
-  L1: '#7fc8ff',
-  L0: '#7f93bd',
+  L3: '#ace0cf',
+  L2: '#e8b98a',
+  L1: '#acd6e8',
+  L0: '#98a6a1',
 };
-/** 暗星＝团队可见但未挂到本 agent。旧的 #41506e 对面板底只有 2.39:1，低于 3:1 地板。 */
+/** 暗星＝团队可见但未挂到本 agent。旧的 #41506e 对面板底只有 2.39:1，低于 3:1 地板；
+ *  现行 STAR_DIM #7a7e79 对 --surface #151617 = 4.39:1、对 --bg #0b0b0c = 4.77:1（DESIGN.md:179 自定地板 4.38）。 */
 /* 同一朵云里「不同库」用不同色：典籍云是冷青绿系变体、构筑云是暖金橙系变体。
    颜色由资产 id 哈希取，增删别的库不会改变某个库的颜色。 */
 const ASSET_PALETTE: Partial<Record<CloudKey, string[]>> = {
@@ -96,7 +97,7 @@ const SPIN_SPEED: Record<CloudKey, number> = { memory: 0.085, wiki: -0.071, code
 /* 每朵云的盘面扁率：不扁的正圆盘自转是不可避免「看不出来」的 */
 const FLAT: Record<CloudKey, number> = { memory: 0.70, wiki: 0.78, code: 0.66, skills: 0.80 };
 const CLOUD_GAIN: Record<CloudKey, number> = { memory: 0.64, wiki: 1.02, code: 1.06, skills: 1.18 };
-const STAR_DIM = '#66799b';
+const STAR_DIM = '#7a7e79';
 /* 雾体取「中间调」而不是近白：四团都用近白内芯，叠加后整张图会被洗成一团蓝白，
      四色在画面上根本分不出来（左栏色点与画布对不上就是这个原因）。 */
 export const CLOUD_COLOR: Record<CloudKey, { inner: string; outer: string; star: string }> = {

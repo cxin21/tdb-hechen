@@ -148,7 +148,10 @@ describe('the L2 budget', () => {
 describe('the L2 segment inside the head-pack runner', () => {
   it('contributes to the composed pack without stealing the persona remainder', async () => {
     const rich = vi.fn(async () => ({ ok: true, entries: [{ path: 'deploy.md', summary: '部署流程', updated: '2026-10-29' }] }));
-    const d = deps({}, rich) as any;
+    // The remainder slot only exists while the narrative leg is on: it is the one
+    // cap:'remainder' segment, so with personaLegacy off there is no remainder to
+    // steal and this would assert nothing.
+    const d = deps({ headPack: { personaLegacy: true } }, rich) as any;
     d.client.readCore = vi.fn(async () => ({ content: '# Persona' + String.fromCharCode(10) + '- 用户偏好简洁回答。' }));
     const { text, segments } = await runHeadPackSegments(d, 20000);
 

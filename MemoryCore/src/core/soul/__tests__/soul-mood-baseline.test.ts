@@ -58,6 +58,23 @@ describe("底子行四档（0.10 / 0.25 / 0.45）", () => {
     expect(baselineToneOf(moodAt(-0.7))).toEqual({ tier: "strong", text: "底子很沉" });
   });
 
+  it("r6a2：长期压在低位、近来没再变差，不能说成「底子平静」（绝对水位披露）", () => {
+    // 旧实现只看 |valence - baselineValence|：两者同为 −0.55 时 abs=0 → 输出「底子平静」。
+    // 实际在 −0.55 这个水位上人并不平静，读侧也不该看到「平静」二字。
+    const low = { ...emptyMood(NOW), valence: -0.55, baselineValence: -0.55, sampleCount: 12 };
+    const lowTone = baselineToneOf(low);
+    expect(lowTone.tier).toBe("calm");
+    expect(lowTone.text).not.toContain("平静");
+    expect(lowTone.text).toContain("偏低");
+    expect(renderMoodLine(low)).not.toContain("底子平静");
+    // 高位镜像：同样不许说「平静」。
+    const high = { ...emptyMood(NOW), valence: 0.55, baselineValence: 0.55, sampleCount: 12 };
+    expect(baselineToneOf(high).text).toContain("偏高");
+    // 真的在平静带内（绝对值也接近中性）才允许写「底子平静」。
+    const mid = { ...emptyMood(NOW), valence: -0.05, baselineValence: -0.05, sampleCount: 12 };
+    expect(baselineToneOf(mid)).toEqual({ tier: "calm", text: "底子平静" });
+  });
+
   it("R28：valence 全量程里至少读出 7 种不同底子（可判读粒度下限，r28f-a2 CP1）", () => {
     const seen = new Set<string>();
     for (let v = -0.9; v <= 0.9001; v += 0.01) {

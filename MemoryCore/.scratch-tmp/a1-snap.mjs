@@ -1,0 +1,14 @@
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T = ['team-2k12lgb650','usr-2m7b1144d9','agt-2m7buribzz'];
+const q = (sql, ...a) => db.prepare(sql).all(...a);
+console.log('=== latest 6 snapshots ===');
+for (const r of q('SELECT id, ts, content_hash, version, trigger, parent_hash, length(payload_json) len FROM soul_snapshots WHERE team_id=? AND user_id=? AND agent_id=? ORDER BY id DESC LIMIT 6', ...T)) console.log(r.id+' | '+r.ts+' | v'+r.version+' | '+String(r.content_hash).slice(0,20)+' | '+r.trigger+' | parent='+String(r.parent_hash).slice(0,12)+' | len='+r.len);
+console.log('=== persona: expired rows still admitted (prod) ===');
+for (const r of q("SELECT layer, state, COUNT(*) c, SUM(CASE WHEN valid_to IS NOT NULL AND valid_to<>'' THEN 1 ELSE 0 END) expired, SUM(CASE WHEN valid_from > '2026-11-20' THEN 1 ELSE 0 END) future FROM soul_persona WHERE team_id=? AND user_id=? AND agent_id=? GROUP BY 1,2", ...T)) console.log(r.layer+' | '+r.state+' | c='+r.c+' expired='+r.expired+' future='+r.future);
+console.log('=== persona expired admitted rows detail (prod, top 12) ===');
+for (const r of q("SELECT layer, item_id, state, valid_from, valid_to, substr(text,1,50) t FROM soul_persona WHERE team_id=? AND user_id=? AND agent_id=? AND valid_to IS NOT NULL AND valid_to<>'' AND state='admitted' ORDER BY valid_to DESC LIMIT 12", ...T)) console.log(r.layer+' | '+r.item_id+' | '+r.state+' | '+r.valid_from+'..'+r.valid_to+' | '+r.t);
+console.log('=== persona drift_json on the most-drifted self item ===');
+for (const r of q("SELECT item_id, state, drift_json, confidence, epistemic, last_evidence_at, valid_to FROM soul_persona WHERE team_id=? AND user_id=? AND agent_id=? AND item_id='self:hx-47e2ffc59513'", ...T)) console.log(JSON.stringify(r).slice(0,1200));
+console.log('=== trait_state axes (prod) ===');
+for (const r of q('SELECT axis_json, seed_state_json, updated_at FROM soul_trait_state WHERE team_id=? AND user_id=? AND agent_id=?', ...T)) console.log('axis='+r.axis_json+' seed='+r.seed_state_json+' updated='+r.updated_at);

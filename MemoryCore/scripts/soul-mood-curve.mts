@@ -15,7 +15,8 @@ for (const e of emotions) {
     agency: e.agency ?? null, confidence: e.confidence ?? null,
     decay: [1, 2, 3, 6, 12, 24].map((h) => ({
       h,
-      intensity: Number(decayedStoredIntensity({ label: e.label, intensity: e.intensity, at: e.at }, new Date(Date.parse(e.at) + h * 3600_000).toISOString()).toFixed(4)),
+      // A2（2026-11-20 复核）：函数读的是 e.asOf（emotion.ts:592）；旧写法传 at，asOf 恒 undefined → NaN → 衰减列恒 0，曲线是假的空闲线。
+      intensity: Number(decayedStoredIntensity({ label: e.label, intensity: e.intensity, asOf: e.at }, new Date(Date.parse(e.at) + h * 3600_000).toISOString()).toFixed(4)),
     })),
   };
   rows.push(row);

@@ -213,6 +213,41 @@ function MemGraphControls() {
   );
 }
 
+/**
+ * R22：单次图视图里同时在飞的 neighbors 请求上限。
+ * 旧实现把前 60 条一次性 Promise.all 出去，一屏就吃掉面板 120/min 限速的一半
+ * （07-integration.md §4.1 遗留 #1）。这里改成固定 4 个 worker 从队列顺序取任务：
+ * 覆盖的节点集合不变，只是分 15 批推进。
+ */
+const NEIGHBOR_CONCURRENCY = 4;
+
+/** 纳入邻接计算的节点数上限（与改动前 `slice(0, 60)` 完全一致，勿单独调）。 */
+const NEIGHBOR_NODE_CAP = 60;
+
+/**
+ * 并发受限 map：开 `min(limit, items.length)` 个 worker 从共享游标取下标，
+ * 每个 worker 串行 await 自己那条，整体同时在飞 <= limit。不引入任何依赖。
+ * 下标先自增再判断，因此即使 fn 抛错（本处 fn 自带 catch）也不会重复消费同一条。
+ */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    for (;;) {
+      const i = cursor;
+      cursor += 1;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i]!);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 export function MemoryGraphView({ blockId, items }: { blockId?: string; items: AtomicItem[] }) {
   const [selected, setSelected] = useState<AtomicItem | null>(null);
   const [adj, setAdj] = useState<
@@ -222,14 +257,13 @@ export function MemoryGraphView({ blockId, items }: { blockId?: string; items: A
   useEffect(() => {
     if (!blockId || items.length === 0) return;
     let cancelled = false;
-    const nodes = items.slice(0, 60);
-    Promise.all(
-      nodes.map((n) =>
-        chatMemoryApi.neighbors(blockId, n.id, { maxN: 24 }).catch(() => ({
-          id: n.id,
-          neighbors: [] as Array<{ id: string; type: string; strength?: number }>,
-        })),
-      ),
+    const nodes = items.slice(0, NEIGHBOR_NODE_CAP);
+    // 单条失败沿用既有兜底（空邻接），且一条失败不影响其它节点：catch 在 fn 内。
+    mapWithConcurrency(nodes, NEIGHBOR_CONCURRENCY, (n) =>
+      chatMemoryApi.neighbors(blockId, n.id, { maxN: 24 }).catch(() => ({
+        id: n.id,
+        neighbors: [] as Array<{ id: string; type: string; strength?: number }>,
+      })),
     ).then((res) => {
       if (cancelled) return;
       const m: Record<
@@ -247,7 +281,7 @@ export function MemoryGraphView({ blockId, items }: { blockId?: string; items: A
   }, [blockId, items]);
 
   const { nodes, edges } = useMemo(() => {
-    const visible = items.slice(0, 60);
+    const visible = items.slice(0, NEIGHBOR_NODE_CAP);
     const ids = new Set(visible.map((it) => it.id));
     // 时间轴：以 occurred_at ?? valid_start ?? created_at 归一化到 [0,1]，供时空网络 X 播种
     const times = visible

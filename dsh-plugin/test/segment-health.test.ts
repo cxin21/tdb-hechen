@@ -12,13 +12,7 @@ import {
   type WikiCallResult,
   type WikiSearchData,
 } from '../src/wiki-segment.js';
-import {
-  describeKnowledgeDiagnostic,
-  executeKnowledgeTool,
-  fetchKnowledgeSegment,
-  resolveKnowledgeSegmentConfig,
-  type KnowledgeCoreResult,
-} from '../src/knowledge-segment.js';
+import { executeKnowledgeTool } from '../src/knowledge-segment.js';
 
 /** Deterministic clock so cooldown math is asserted, not slept through. */
 function clock(start = 1_000_000) {
@@ -254,25 +248,8 @@ describe('wiki segment breaker', () => {
   });
 });
 
-describe('knowledge segment breaker', () => {
-  const config = resolveKnowledgeSegmentConfig({ enabled: true });
-  const coreFail = (): KnowledgeCoreResult => ({ ok: false, status: 0, reason: 'ECONNREFUSED' }) as never;
-
-  it('core leg: three transport failures stop the list requests', async () => {
-    const health = createSegmentHealth({ name: 'knowledge-core' });
-    let count = 0;
-    const call = async (): Promise<KnowledgeCoreResult> => { count += 1; return coreFail(); };
-    const out = [];
-    for (let i = 0; i < 4; i += 1) {
-      out.push(await fetchKnowledgeSegment({ call: call as never, identity: { teamId: 'team-1' }, config, health }));
-    }
-    expect(count).toBe(3);
-    expect(out[0].diagnostic.reason).toBe('transport');
-    expect(out[3].diagnostic.reason).toBe('circuit_open');
-    expect(describeKnowledgeDiagnostic(out[3].diagnostic)).toContain('circuit=open(transport, 3');
-  });
-
-  it('tools leg: three http_500s stop the tools/call requests, with its own breaker', async () => {
+describe('knowledge tools breaker', () => {
+  it('three http_500s stop the tools/call requests', async () => {
     const health = createSegmentHealth({ name: 'knowledge-tools' });
     let count = 0;
     const request = async () => { count += 1; return { status: 500 }; };
@@ -293,23 +270,7 @@ describe('knowledge segment breaker', () => {
     expect(out[3].health).toMatch(/^open\(http_500, 3/u);
   });
 
-  it('the two legs are independent: a tripped core leg leaves the tools leg closed', async () => {
-    const coreHealth = createSegmentHealth({ name: 'knowledge-core' });
-    const toolsHealth = createSegmentHealth({ name: 'knowledge-tools' });
-    for (let i = 0; i < 3; i += 1) {
-      await fetchKnowledgeSegment({
-        call: (async () => coreFail()) as never,
-        identity: { teamId: 'team-1' },
-        config,
-        health: coreHealth,
-      });
-    }
-    expect(coreHealth.describe()).toMatch(/^open\(/u);
-    expect(toolsHealth.describe()).toBe('closed');
-    expect(toolsHealth.shouldAttempt()).toBe(true);
-  });
-
-  it('bad_tool (no request at all) does not count as a segment failure', async () => {
+  it('bad_tool (no request at all) does not count as a failure', async () => {
     const health = createSegmentHealth({ name: 'knowledge-tools', threshold: 1 });
     const result = await executeKnowledgeTool({
       serviceUrl: 'http://127.0.0.1:8421/v3',
@@ -319,20 +280,5 @@ describe('knowledge segment breaker', () => {
     });
     expect(result.reason).toBe('bad_tool');
     expect(health.describe()).toBe('closed');
-  });
-
-  it('registerVolatileKnowledgeSegment passes the core-leg breaker through', async () => {
-    const health = createSegmentHealth({ name: 'knowledge-core' });
-    const { registerVolatileKnowledgeSegment } = await import('../src/knowledge-segment.js');
-    const handle = registerVolatileKnowledgeSegment({
-      call: (async () => coreFail()) as never,
-      identity: { teamId: 'team-1' },
-      health,
-    });
-    expect(handle.health).toBe(health);
-    for (let i = 0; i < 3; i += 1) await handle.retrieve();
-    expect(health.describe()).toMatch(/^open\(transport, 3/u);
-    const blocked = await handle.retrieve();
-    expect(blocked.diagnostic.reason).toBe('circuit_open');
   });
 });

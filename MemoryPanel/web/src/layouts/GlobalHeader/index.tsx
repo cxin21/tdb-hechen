@@ -53,6 +53,14 @@ export function GlobalHeader({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
+  /**
+   * 回星图的落点：把控制台路径的 /legacy 前缀换成 /starmap 前缀，
+   * 于是 /legacy/soul → /starmap/soul、/legacy → /starmap，回到星图后仍停在同一个站台。
+   * 不在 /legacy 子树里（如 /guide）一律回星图首页，避免拼出没有路由的 /starmap/guide。
+   */
+  const legacySub = location.pathname.replace(/^\/legacy/, '');
+  const starmapPath = legacySub === location.pathname ? '/starmap' : `/starmap${legacySub}`;
+
   return (
     <header className="_memory-global-header">
       {/* 左侧：品牌 + 团队切换器 */}
@@ -78,6 +86,16 @@ export function GlobalHeader({
           onClick={() => navigate('/guide')}
         >
           {t('header.guide')}
+        </button>
+
+        {/* 回星图：控制台是兜底壳，任何时候都能一键折回常驻画布 */}
+        <button
+          type="button"
+          className="_memory-global-header-guide-btn"
+          title={`回到记忆星图${starmapPath === '/starmap' ? '' : `（${starmapPath}）`}`}
+          onClick={() => navigate(starmapPath)}
+        >
+          回星图
         </button>
 
         <LanguageSwitcher />

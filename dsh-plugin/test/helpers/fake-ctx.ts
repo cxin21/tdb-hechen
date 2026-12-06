@@ -7,6 +7,8 @@ import type { AgememContext, PromptSectionOptions } from '../../src/types.js';
 export interface FakeContext {
   ctx: AgememContext;
   listeners: Map<string, Array<(...args: any[]) => unknown>>;
+  /** Registration options per listener, so a test can assert `{ global: true }`. */
+  listenerOptions: Map<string, Array<{ prepend?: boolean; global?: boolean } | undefined>>;
   sections: PromptSectionOptions[];
   logs: string[];
   /** Structured log calls: `logs` renders parts with String(), so a debug
@@ -24,8 +26,16 @@ export function createFakeContext(options?: {
   services?: Record<string, unknown>;
   sectionOrder?: number;
   withLogger?: boolean;
+  /**
+   * 2026-12-04：declined 注入面测试需要驱动 chip 的 choose 路由。identity-control
+   * 走 ctx.inject(['webServer'], sub => sub.webServer.register(route))，fake ctx
+   * 默认没有 inject（identity-control 落 debug 分支）。给出 webServer mock 时才
+   * 注入 inject，路由被 register 收进调用方的收集器。
+   */
+  webServer?: { register: (route: unknown) => unknown };
 }): FakeContext {
   const listeners = new Map<string, Array<(...args: any[]) => unknown>>();
+  const listenerOptions = new Map<string, Array<{ prepend?: boolean; global?: boolean } | undefined>>();
   const sections: PromptSectionOptions[] = [];
   const logs: string[] = [];
   const rawLogs: Array<{ level: string; parts: unknown[] }> = [];
@@ -57,10 +67,17 @@ export function createFakeContext(options?: {
         return name === 'DEPLOYMENT_PERSONA_SUFFIX' ? (options?.sectionOrder ?? 10200) : 0;
       },
     },
-    on(event: string, listener: (...args: any[]) => unknown) {
+    on(
+      event: string,
+      listener: (...args: any[]) => unknown,
+      options?: { prepend?: boolean; global?: boolean },
+    ) {
       const bucket = listeners.get(event) ?? [];
       bucket.push(listener);
       listeners.set(event, bucket);
+      const optionBucket = listenerOptions.get(event) ?? [];
+      optionBucket.push(options);
+      listenerOptions.set(event, optionBucket);
       return () => {
         const current = listeners.get(event) ?? [];
         const index = current.indexOf(listener);
@@ -73,11 +90,28 @@ export function createFakeContext(options?: {
         return services[serviceName];
       },
     },
+    ...(options?.webServer !== undefined
+      ? {
+          inject: (
+            deps: unknown,
+            callback: (sub: { webServer?: unknown; effect?: (factory: () => unknown, note: string) => void }) => unknown,
+          ) => {
+            callback({
+              webServer: options.webServer,
+              // identity-control 对每条路由都走 effect(factory, note)；fake 直接执行。
+              effect: (factory: () => unknown) => {
+                void factory();
+              },
+            });
+          },
+        }
+      : {}),
   };
 
   return {
     ctx,
     listeners,
+    listenerOptions,
     sections,
     logs,
     rawLogs,
@@ -122,6 +156,19 @@ export function createFakeContext(options?: {
       sections.length = 0;
     },
   };
+}
+
+/**
+ * Drive one `system-prompt/assemble` waterfall the way the host does: the
+ * listeners run in registration order, each calling `next()`, and the LAST
+ * returned value is what `renderPrompt` would consume.
+ */
+export async function runAssemble(
+  listener: (...args: any[]) => unknown,
+  assembled: unknown,
+  context: unknown,
+): Promise<any> {
+  return await listener(assembled, context, async () => assembled);
 }
 
 /** Run an agent/pre-step waterfall listener with a canned `next()`. */

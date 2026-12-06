@@ -466,16 +466,47 @@ export function compactStructuredBlock(parsed: ParsedStructuredBlock, maxBlockBy
  *  - 压到 maxBlockBytes。
  * 返回可直接写盘的文本；与入参相同表示无需改写。
  */
+export interface StructuredFormResult {
+  text: string;
+  /** 为压到 maxBlockBytes 而删掉的主张条数（按 heat 从低到高）。 */
+  droppedClaims: number;
+  /** 为压到 maxBlockBytes 而删掉的事件行数（从最旧开始，append-only 语义被迫让步）。 */
+  droppedEvents: number;
+  /** 被删主张的正文（便于账本留证；与 droppedClaims 一一对应）。 */
+  droppedClaimTexts: string[];
+  /** 被删事件行原文（与 droppedEvents 一一对应）。 */
+  droppedEventLines: string[];
+}
+
+/**
+ * 应用结构化形态并**把压缩代价带出来**：调用方必须能看见丢了什么，
+ * 否则「贴上限静默丢」无法归因（A3 攻击点 5）。
+ */
+export function applyStructuredFormDetailed(params: {
+  raw: string;
+  previousRaw?: string | null;
+  maxBlockBytes?: number;
+}): StructuredFormResult {
+  const cap = params.maxBlockBytes && params.maxBlockBytes > 0 ? params.maxBlockBytes : DEFAULT_MAX_BLOCK_BYTES;
+  const current = parseStructuredBlock(params.raw);
+  const previous = params.previousRaw ? parseStructuredBlock(params.previousRaw) : null;
+  const events = mergeAppendOnlyEvents(previous?.events ?? [], current.events);
+  const compacted = compactStructuredBlock({ ...current, events }, cap);
+  return {
+    text: compacted.text,
+    droppedClaims: compacted.droppedClaims.length,
+    droppedEvents: compacted.droppedEvents.length,
+    droppedClaimTexts: compacted.droppedClaims.map((c) => c.text),
+    droppedEventLines: [...compacted.droppedEvents],
+  };
+}
+
 export function applyStructuredForm(params: {
   raw: string;
   previousRaw?: string | null;
   maxBlockBytes?: number;
 }): string {
-  const cap = params.maxBlockBytes && params.maxBlockBytes > 0 ? params.maxBlockBytes : DEFAULT_MAX_BLOCK_BYTES;
-  const current = parseStructuredBlock(params.raw);
-  const previous = params.previousRaw ? parseStructuredBlock(params.previousRaw) : null;
-  const events = mergeAppendOnlyEvents(previous?.events ?? [], current.events);
-  return compactStructuredBlock({ ...current, events }, cap).text;
+  return applyStructuredFormDetailed(params).text;
 }
 
 /**

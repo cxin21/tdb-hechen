@@ -1,0 +1,13 @@
+import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
+import { writeFileSync } from "node:fs";
+const require = createRequire("D:/TDB/td-agemem/MemoryCore/package.json");
+const sqliteVec = require("sqlite-vec");
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true, allowExtension: true });
+sqliteVec.load(db);
+const t1 = Date.now();
+const rows = db.prepare("SELECT record_id, embedding FROM l1_vec").all();
+console.log("scan:", rows.length, "in", Date.now()-t1, "ms; dim", rows[0]?.embedding?.length);
+const out = rows.map(r => ({ id: r.record_id, e: Array.from(r.embedding) }));
+writeFileSync("D:/TDB/data/run/real-vec.json", JSON.stringify(out));
+console.log("dumped", out.length);

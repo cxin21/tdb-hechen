@@ -236,6 +236,26 @@ export class SkillClient {
     return { ok: true, data: items.filter((item) => item !== null && typeof item === 'object') };
   }
 
+  /**
+   * `/v3/skill/list`: this agent's own skill heads.
+   *
+   * Filters stay off on purpose: `SkillCore.list` resolves `owner_agent_id` from
+   * the echoed `agent_id` when the caller omits it (MemoryCore/src/core/skill/
+   * skill-core.ts:480-499), and `status` defaults to active-only in the store
+   * (skill-store.ts:510-544). So the body is just a page size, and the identity
+   * echo does the scoping — which is what keeps the catalog at this agent's ~12
+   * entries instead of the team's 493.
+   */
+  async list(options: { limit?: number } = {}): Promise<SkillOutcome<SkillRecord[]>> {
+    const body: Record<string, unknown> = {
+      pagination: { limit: Math.min(1000, Math.max(1, Math.floor(options.limit ?? 200))) },
+    };
+    const res = await this.post<{ items?: unknown }>(SKILL_ROUTES.list, body);
+    if (!res.ok) return { ok: false, code: res.code, status: res.status, error: res.error };
+    const items = Array.isArray(res.data?.items) ? (res.data.items as SkillRecord[]) : [];
+    return { ok: true, data: items.filter((item) => item !== null && typeof item === 'object') };
+  }
+
   /** `/v3/skill/get` by id. `include` decides whether the body comes along. */
   async get(
     skillId: string,

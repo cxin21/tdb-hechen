@@ -516,6 +516,8 @@ window.__ModuleLoader__.load({
 		identityChipNone: "TDB 记忆 · 未关联",
 		identityEditable: "可改",
 		identityUnresolved: "上次解析未完成（核心服务不可达或候选有歧义）。在这里重新选一次即可生效。",
+		identityDeclinedOpen: "这条对话上次选了「本次不关联」（还没被用过）。现在仍可改：选一个 Agent 就生效，或者继续不关联。",
+		identityDeclinedStaged: "已按「本次不关联」暂存。换 Team / Agent 之后要再按一次「确定」才生效。",
 		identityChipUnresolved: "TDB 记忆 · 未关联 · 点此设置",
 		identityEmpty: "选一个 Agent，或本次不关联",
 		identityPanelTitle: "本次会话的记忆范围",
@@ -542,6 +544,8 @@ window.__ModuleLoader__.load({
 		identityChipNone: "TDB memory · none",
 		identityEditable: "editable",
 		identityUnresolved: "The last resolution did not finish (core unreachable or ambiguous candidates). Pick here to apply it.",
+		identityDeclinedOpen: "This conversation was left unassociated last time (and nothing has been written yet). You can still change it: pick an agent, or stay unassociated.",
+		identityDeclinedStaged: "Currently staged as 本次不关联. After changing the Team / Agent, press 确定 again for the pick to apply.",
 		identityChipUnresolved: "TDB memory · none · set it here",
 		identityEmpty: "Pick an agent, or leave this conversation unassociated",
 		identityPanelTitle: "Memory scope for this conversation",
@@ -1187,11 +1191,21 @@ window.__ModuleLoader__.load({
 			: state.editable === true
 				? (bound !== null && bound.agentId !== ""
 					? t("identityChip") + " · " + agentLabel(bound.agentId) + " · " + t("identityEditable")
-					: t("identityChipChoose"))
+					: state.declined === true ? t("identityChipUnresolved") : t("identityChipChoose"))
 				: state.unresolved === true ? t("identityChipUnresolved") : t("identityChipChoose");
 		const rows = [];
 		rows.push(px("p", { className: "_tdbAgemem_panelTitle", children: t("identityPanelTitle") }));
-		if (state.unresolved === true) {
+		if (state.staged && state.staged.associate === false) {
+			// 现场（2026-11-22 用户自述）：先点「本次不关联」，又在面板里换了
+			// Team/Agent，然后直接发消息 —— 换选只是本地状态，没有按「确定」
+			// 就还是那条「不关联」生效。这里把话说明白，别让人以为换过了。
+			rows.push(px("p", { className: "_tdbAgemem_hint", children: t("identityDeclinedStaged") }));
+		}
+		if (state.declined === true) {
+			// Nothing failed here: this conversation was left unassociated. Saying
+			// 「上次解析未完成」would blame the core for the user's own answer.
+			rows.push(px("p", { className: "_tdbAgemem_hint", children: t("identityDeclinedOpen") }));
+		} else if (state.unresolved === true) {
 			rows.push(px("p", { className: "_tdbAgemem_hint", children: t("identityUnresolved") }));
 		}
 		if (state.status === "failed") {

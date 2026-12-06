@@ -174,10 +174,54 @@ export interface PersonaCardRead {
   identity?: SoulCardSegment;
   anchor?: SoulCardSegment;
   /**
+   * P5 红线段（新版 Core 才有）：声明层安全红线，插件注册成独立 section
+   * （排在末尾锚之后、固定契约之前）。缺省 = 旧 Core，红线仍只在整卡文本里。
+   */
+  redline?: SoulCardSegment;
+  /**
+   * P6 self 段（新版 Core 才有）：第一人称的她自己。缺省 = 旧 Core，插件回退到
+   * 身份段/整卡，注入不会凭空消失。
+   */
+  self?: SoulCardSegment;
+  /**
    * P2-C：Core 本次实际用于按人过滤的 person_key。三态：字段不存在 = 不过滤；
    * `[]` = 只剩全局共性行；非空 = 过滤到这些人。
    */
   persons?: string[];
+  /**
+   * P7 prompt 段（新版 Core 才有）：九节 MD 的唯一人格段，插件注册成唯一的注入
+   * section。缺省 = 旧 Core 没有这一段，插件就不注入人格——不回退到 self / 身份段 /
+   * 整卡（用户明确要求「有问题就是有问题，不留回退」）。
+   */
+  prompt?: SoulCardSegment;
+  /**
+   * A4r2 环2：整卡 chars 是快照大小，不是注入量。这一项给出真进提示词的字节数与
+   * 从不进提示词的块；缺字段 = 旧 Core，插件按 null 处理（不猜、不补算）。
+   */
+  coverage?: SoulCardCoverage;
+}
+
+/** A4r2 环2：卡覆盖率（Core card-v13 的 CardSegmentCoverage 的宽松视图）。 */
+export interface SoulCardCoverage {
+  totalChars: number;
+  injectedChars: number;
+  omittedKeys: string[];
+  omittedChars: number;
+}
+
+function soulCardCoverageOf(raw: unknown): SoulCardCoverage | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const o = raw as Record<string, unknown>;
+  const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const totalChars = num(o.totalChars);
+  const injectedChars = num(o.injectedChars);
+  if (totalChars === undefined || injectedChars === undefined) return undefined;
+  return {
+    totalChars,
+    injectedChars,
+    omittedKeys: Array.isArray(o.omittedKeys) ? o.omittedKeys.filter((k): k is string => typeof k === 'string') : [],
+    omittedChars: num(o.omittedChars) ?? 0,
+  };
 }
 
 /** 一段的文本（P1-2）。只带 `text`，原样不裁。 */
@@ -223,13 +267,12 @@ export interface SoulInjectionReportPayload {
   /** 稳定段：哪一版人格卡进了 system prompt。 */
   card?: { version: number; hash: string; chars: number };
   /**
-   * 每轮段：真正 append 的字符数（跳过时 chars=0, skipped=true）。
-   * personaChars = 其中人格尾巴那一段的字符数，与 Core 召回行 soul.turnChars 同定义
-   * （见 volatile.ts 的 audit）。A4（2026-11-20 复核）：类型里此前没有这个键，
-   * 序列化时被丢掉，Core 侧 pairs.charsVerified 结构性恒 0——那不是「对上了」，
-   * 是「永远收不到」。缺这个键 = 旧插件，该会话不参与 chars 对账。
+   * 每轮段：真正 append 的字符数（跳过时 chars=0, skipped=true）。只带字符数与
+   * 哈希，绝不带块正文。人格尾巴自 2026-11-27（用户 m01596）起不再注入，原来
+   * 用来拆分对账的 personaChars 已随之删除——它失去了产生者，Core 侧读到的是
+   * 「永远不存在的键」，与「旧插件没报」无法区分。
    */
-  volatile?: { chars: number; hash: string; skipped: boolean; personaChars?: number };
+  volatile?: { chars: number; hash: string; skipped: boolean };
   /**
    * 通道标记：插件一次注入会 POST 两次（取卡 / 每轮），Core 侧对账要按通道
    * 各算各的（卡冻结后每会话只变一次；volatile 每轮一行且可能 skip）。
@@ -247,6 +290,11 @@ export interface SoulInjectionReportPayload {
   failReason?: 'http_status' | 'timeout' | 'empty' | 'parse' | 'section_install_failed';
   /** reason=http_status 时的状态码。 */
   failStatus?: number;
+  /**
+   * A5（F1）：归类前的原始失败串（bad_json / too_large / transport failure /
+   * response was not an envelope / code 500: ...）。只作归因，不上送正文。
+   */
+  failDetail?: string;
 }
 
 /**
@@ -309,16 +357,24 @@ export interface SoulEventPayload {
 export function classifySoulCardFailure(result: {
   status?: number;
   reason?: string;
-}): { reason: PersonaCardFailureReason; status?: number } {
-  if (typeof result.status === 'number') return { reason: 'http_status', status: result.status };
-  const reason = String(result.reason ?? '');
-  if (reason === 'timeout') return { reason: 'timeout' };
+}): { reason: PersonaCardFailureReason; status?: number; detail: string } {
+  // A5（F1）：四类是**给人看的桶**，不是原始原因。原始 reason（bad_json /
+  // too_large / transport failure / response was not an envelope / code 500: ...）
+  // 只活在 detail 里——没有它，生产上 47 条 parse 全糊成一桶，看不出到底是
+  // 「Core 回的 JSON 坏了」还是「请求根本没到」。detail 只进日志与 stats 的
+  // byRawReason，不上送正文、不参与判据。
+  const raw = String(result.reason ?? '');
+  const detail = raw === '' ? 'unknown' : raw.slice(0, 64);
+  if (typeof result.status === 'number') {
+    return { reason: 'http_status', status: result.status, detail: 'HTTP ' + String(result.status) };
+  }
+  if (raw === 'timeout') return { reason: 'timeout', detail };
   // 没绑定身份 = 没可读的卡，不是故障。
-  if (reason === 'identity missing') return { reason: 'empty' };
+  if (raw === 'identity missing') return { reason: 'empty', detail };
   // 信封 code!=0：Core 明确拒绝了这个读。
-  if (reason.startsWith('code ')) return { reason: 'http_status' };
+  if (raw.startsWith('code ')) return { reason: 'http_status', detail };
   // bad_json / too_large / 非信封 / transport failure：应答不可用。
-  return { reason: 'parse' };
+  return { reason: 'parse', detail };
 }
 
 /** Outbox payload shape, owned by writeback.ts; the client only consumes it. */
@@ -1981,6 +2037,7 @@ export class MemoryClient {
     if (text === undefined) return undefined;
     const persons = soulCardPersons(data.persons);
     this.rememberPersons(options.sessionId, persons);
+    const coverage = soulCardCoverageOf(data.coverage);
     return {
       version: typeof data.version === 'number' ? data.version : 0,
       hash: nonEmpty(data.hash) ?? '',
@@ -1991,8 +2048,16 @@ export class MemoryClient {
       // P1-2：两段原样透传（不 trim），插件侧按段注入。
       identity: soulCardSegment(data.identity),
       anchor: soulCardSegment(data.anchor),
+      // P5：红线段独立透传（同理：不 trim，段 hash 要对得上账）。
+      redline: soulCardSegment(data.redline),
+      // P6：self 段是第一人称的她自己；P7 起只作诊断，不再注册 section。
+      self: soulCardSegment(data.self),
+      // P7：九节 MD 是注入面的唯一来源；旧 Core 无此字段时 undefined，插件不注入人格。
+      prompt: soulCardSegment(data.prompt),
       // P2-C：Core 本次实际用于过滤的 person_key（不过滤时整个字段不出现）。
-      persons: soulCardPersons(data.persons),
+      persons,
+      // A4r2 环2：覆盖率原样透传；旧 Core 没有这个字段时整个字段不出现。
+      ...(coverage === undefined ? {} : { coverage }),
     };
   }
 
@@ -2003,7 +2068,11 @@ export class MemoryClient {
    */
   async soulCardDetailed(
     options: { timeoutMs?: number; sessionId?: string; participants?: string[] } = {},
-  ): Promise<{ ok: true; card: PersonaCardRead } | { ok: false; reason: PersonaCardFailureReason; status?: number }> {
+  ): Promise<
+    | { ok: true; card: PersonaCardRead }
+    // A5（F1）：detail 是归类前的原始失败串，供上层写进 card-bound-failed 与 stats 的 byRawReason。
+    | { ok: false; reason: PersonaCardFailureReason; status?: number; detail?: string }
+  > {
     const result = await this.read<Record<string, unknown>>(
       '/v3/soul/card',
       this.soulCardQuery(options),
@@ -2014,7 +2083,9 @@ export class MemoryClient {
     if (data === undefined) return { ok: false, reason: 'empty' };
     const text = nonEmpty(data.text);
     if (text === undefined) return { ok: false, reason: 'empty' };
-    this.rememberPersons(options.sessionId, soulCardPersons(data.persons));
+    const detailedPersons = soulCardPersons(data.persons);
+    this.rememberPersons(options.sessionId, detailedPersons);
+    const coverage = soulCardCoverageOf(data.coverage);
     return {
       ok: true,
       card: {
@@ -2027,23 +2098,76 @@ export class MemoryClient {
         // P1-2：两段原样透传（不 trim），插件侧按段注入。
         identity: soulCardSegment(data.identity),
         anchor: soulCardSegment(data.anchor),
+        // P5：红线段独立透传；旧 Core 无此字段时 undefined，插件退化为「红线只在整卡文本里」。
+        redline: soulCardSegment(data.redline),
+        // P6：self 段同样是原样透传；P7 起只作诊断。
+        self: soulCardSegment(data.self),
+        // P7：注入面唯一来源（九节 MD）；旧 Core 无此字段时 undefined，不注入人格。
+        prompt: soulCardSegment(data.prompt),
         // P2-C：同 soulCard（留因版也要带，否则 session-identity 拿不到 person_key）。
-        persons: soulCardPersons(data.persons),
+        persons: detailedPersons,
+        // A4r2 环2：覆盖率原样透传；旧 Core 无此字段时不出现。
+        ...(coverage === undefined ? {} : { coverage }),
       },
     };
   }
 
   /**
-   * GET /v3/soul/turn — 通道 B：本轮心境 + 未完的事（≤400 字符，Core 已裁）。
-   * 失败一律 undefined；空文本意味着本轮没有可说的。
+   * GET /v3/soul/card/meta —— 只问「Core 现在最新一版卡是第几版」，不取正文、不渲染。
+   *
+   * A4r3：会话里的卡是冻结的（保前缀），旧实现只按卡龄 6h 决定要不要换，生产实测长会话
+   * 能落后 Core 60 多个版本。有了这个探针，插件可以「版本不一致就换」——代价是一次
+   * 几十字节的 GET，换掉的是整卡取回 + 比较。
+   *
+   * 纯读、无副作用；失败一律 undefined（调用方据此保留旧卡，绝不因为探不到版本就清卡）。
+   */
+  async soulCardMeta(
+    options: { timeoutMs?: number; sessionId?: string } = {},
+  ): Promise<{ version: number; hash: string; chars: number } | undefined> {
+    const { teamId, agentId, userId } = this.identityOf(options.sessionId);
+    const result = await this.read<Record<string, unknown> | null>("/v3/soul/card/meta", {
+      team: nonEmpty(teamId),
+      user: nonEmpty(userId),
+      agent: nonEmpty(agentId),
+    }, options);
+    if (!result.ok) return undefined;
+    const data = result.data;
+    if (data === undefined || data === null) return undefined;
+    if (typeof data.version !== "number") return undefined;
+    return {
+      version: data.version,
+      hash: nonEmpty(data.hash) ?? "",
+      chars: typeof data.chars === "number" ? data.chars : 0,
+    };
+  }
+
+  /**
+   * POST /v3/soul/turn —— 通道 B（ADR-0032 E7）：每轮一次，带本轮原话去问「读之前 / 读之后
+   * 什么心情」，拿回性格段 + 情绪段 + 处境行 + 读数元信息。
+   *
+   * 为什么是 POST：原话只能进 body（不进访问日志、不被 URL 长度截断），turnId 进 body
+   * 才能幂等。失败一律 undefined —— 这一轮没有这一段，绝不复用上一轮文本（E12）。
    */
   async soulTurn(
-    options: { timeoutMs?: number; sessionId?: string } = {},
-  ): Promise<{ text: string; openLoops: string[] } | undefined> {
+    options: {
+      timeoutMs?: number;
+      sessionId?: string;
+      message?: string;
+      turnId?: string;
+      emotionBudget?: number;
+    } = {},
+  ): Promise<{
+    text: string;
+    openLoops: string[];
+    sections?: { character: string; emotion: string };
+    state?: PersonaTurnRuntimeState;
+    emotion?: { traceId: string; asOf: string; label: string | null; valence: number; arousal: number };
+    emotionMiss?: string;
+  } | undefined> {
     const { teamId, agentId, userId } = this.identityOf(options.sessionId);
     // §6：把卡里定下的 person 带上，端点才有关系段可读（不带 = 生产恒空）。
     const person = options.sessionId === undefined ? undefined : this.personBySession.get(options.sessionId);
-    const result = await this.read<{ text?: unknown; openLoops?: unknown; state?: unknown }>('/v3/soul/turn', {
+    const body: Record<string, unknown> = {
       team: nonEmpty(teamId),
       user: nonEmpty(userId),
       agent: nonEmpty(agentId),
@@ -2051,17 +2175,61 @@ export class MemoryClient {
       person: nonEmpty(person),
       // §8：400 是「标头 + 正文」总预算。把标头占位交给 Core，Core 按这个预算排版，
       // 插件端就不再二次裁掉尾行「优先级：先做」（第三轮评审 MAJOR-1）。
-      stateBudget: String(Math.max(0, PERSONA_STATE_MAX_CHARS - PERSONA_STATE_SECTION_HEADER.length)),
-    }, options);
+      stateBudget: Math.max(0, PERSONA_STATE_MAX_CHARS - PERSONA_STATE_SECTION_HEADER.length),
+    };
+    const appraisedMessage = typeof options.message === 'string' ? options.message : '';
+    if (appraisedMessage !== '') body.message = appraisedMessage;
+    if (options.turnId !== undefined && options.turnId !== '') body.turnId = options.turnId;
+    if (typeof options.emotionBudget === 'number' && Number.isFinite(options.emotionBudget)) {
+      body.emotionBudget = options.emotionBudget;
+    }
+    // 身份已由 x-tdai-* 头带上；这条路由不吃 echoIsolationInBody 那一份重复身份。
+    const result = await this.call<Record<string, unknown>>('/v3/soul/turn', body, {
+      timeoutMs: options.timeoutMs,
+      sessionId: options.sessionId,
+      echoIsolationInBody: false,
+    });
     if (!result.ok || result.data === undefined) return undefined;
-    const text = typeof result.data.text === 'string' ? result.data.text : '';
-    const raw = result.data.openLoops;
-    const openLoops = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [];
-    // §6：运行时状态（mood/relation/goals/flags/asOf/stateHash/dynamicText）与 400 字
-    // 尾巴分开给。Core 旧版本没有这个字段 → undefined，插件逐字走旧路径。
-    // 扁平装配体：状态字段就长在 data 上，不是 data.state（Core 侧没有那层包装）。
-    const state = soulTurnState(result.data);
-    return { text, openLoops, ...(state === undefined ? {} : { state }) };
+    const data = result.data;
+    // 2026-11-27：sections 是「每轮现渲染的段」，形状不对就整块当没有，绝不猜。
+    const rawSections = data.sections;
+    let sections: { character: string; emotion: string } | undefined;
+    if (rawSections !== null && typeof rawSections === 'object') {
+      const record = rawSections as Record<string, unknown>;
+      const character = typeof record.character === 'string' ? record.character : '';
+      const emotion = typeof record.emotion === 'string' ? record.emotion : '';
+      if (character !== '' || emotion !== '') sections = { character, emotion };
+    }
+    // POST 把状态装在 data.state 下；soulTurnState 已兼容嵌套键。
+    const state = soulTurnState(data);
+    const rawEmotion = data.emotion;
+    let emotion:
+      | { traceId: string; asOf: string; label: string | null; valence: number; arousal: number }
+      | undefined;
+    if (rawEmotion !== null && typeof rawEmotion === 'object') {
+      const meta = rawEmotion as Record<string, unknown>;
+      const valence = typeof meta.valence === 'number' ? meta.valence : Number.NaN;
+      const arousal = typeof meta.arousal === 'number' ? meta.arousal : Number.NaN;
+      if (Number.isFinite(valence) && Number.isFinite(arousal)) {
+        emotion = {
+          traceId: typeof meta.traceId === 'string' ? meta.traceId : '',
+          asOf: typeof meta.asOf === 'string' ? meta.asOf : '',
+          label: typeof meta.label === 'string' ? meta.label : null,
+          valence,
+          arousal,
+        };
+      }
+    }
+    const emotionMiss = typeof data.emotionMiss === 'string' ? data.emotionMiss : undefined;
+    // text 恒空串：新版 Core 不再回 400 字尾巴（ADR-0032 E3）；字段留着只为兼容既有形状。
+    return {
+      text: '',
+      openLoops: [],
+      ...(sections === undefined ? {} : { sections }),
+      ...(state === undefined ? {} : { state }),
+      ...(emotion === undefined ? {} : { emotion }),
+      ...(emotionMiss === undefined ? {} : { emotionMiss }),
+    };
   }
 
   /**
@@ -2099,6 +2267,8 @@ export class MemoryClient {
       // A4：失败行只带原因（没有 card/volatile），Core 侧允许这种行入账。
       if (payload.failReason !== undefined) body.failReason = payload.failReason;
       if (payload.failStatus !== undefined) body.failStatus = payload.failStatus;
+      // A5（F1）：原始串要一路带到 Core，否则 stats 只有 parse 这一桶、看不出根因。
+      if (payload.failDetail !== undefined) body.failDetail = payload.failDetail;
       if (payload.usage !== undefined) {
         body.usage = {
           matchedLines: payload.usage.matchedLines,
@@ -2111,12 +2281,6 @@ export class MemoryClient {
           chars: payload.volatile.chars,
           hash: payload.volatile.hash,
           skipped: payload.volatile.skipped,
-          // A4 复核（2026-11-20 补）：类型上已经有 personaChars，但只要这一层不搬，
-          // Core 的 asVolatile 白名单就永远收不到它 → pairs.charsVerified 结构性恒 0。
-          // 缺键 = 旧调用方没报，该会话不参与 chars 对账（不是「对上了」）。
-          ...(payload.volatile.personaChars === undefined
-            ? {}
-            : { personaChars: payload.volatile.personaChars }),
         };
       }
       // 契约要求 body 只有 team/user/agent/sessionKey/turn/card|volatile：
@@ -2186,6 +2350,8 @@ export class MemoryClient {
       // 「有则带、无则省略」：未知字段 Core 不读，空串却会让审计侧以为「带了个空会话」。
       if (report.sessionId !== undefined) body.sessionId = report.sessionId;
       if (report.eventId !== undefined) body.eventId = report.eventId;
+      // P5 第三层：no_restate 要拿用户原话当对照；没有就省略（Core 侧同理不判）。
+      if (report.previousUserText !== undefined) body.previousUserText = report.previousUserText;
       // 会话标识还走规范头（x-tdai-service-id 之外唯一被全网关认识的会话键，
       // recallBlock 同款）：gate 路由当前不读它，但代理/日志侧认这个头。
       const session = sessionId ?? report.sessionId;

@@ -117,6 +117,24 @@ describe("S4 判侧提示词：六轴锚与五条规则逐字进提示词", () =
   });
 });
 
+describe("A8：agent_prev 与 agent_reply 必须分开标（生产实测 6 张假 rigor 票）", () => {
+  it("上一轮我的话标成 agent_prev，对这一条的回应标成 agent_reply", () => {
+    // 生产现场：ep.agentStance 取的是「他开口之前我说的话」（episode.ts:965），
+    // 字段名却叫 agent_stance ⇒ 判侧把上一轮的话当本轮回应，投出 6 张 rigor -1「答非所问」。
+    const prompt = buildTraitJudgePrompt([
+      episode("a", { userStance: "我今天有点难过", agentStance: "哼那我可不认", outcome: "嗯，我不问 我就在这儿待着" }),
+    ]);
+    expect(prompt).toContain("agent_prev（我上一轮说的话，不是对这条的回应）: 哼那我可不认");
+    expect(prompt).toContain("agent_reply（我对这一条的回应，行为证据看这里）: 嗯，我不问 我就在这儿待着");
+    // 不能留下裸的 agent_stance: 行，否则模型仍会按旧语义读。
+    expect(prompt).not.toContain("agent_stance:");
+  });
+  it("系统提示词交代 agent_prev 不是本轮回应", () => {
+    expect(TRAIT_JUDGE_SYSTEM_PROMPT).toContain("agent_prev 发生在他开口之前");
+    expect(TRAIT_JUDGE_SYSTEM_PROMPT).toContain("只按 agent_reply 判行为");
+  });
+});
+
 describe("S4 createTraitJudge：坏输出零票不抛", () => {
   it("任务参数固定，且用判侧提示词", async () => {
     const calls: Array<Record<string, unknown>> = [];
@@ -280,6 +298,14 @@ describe("S4 端到端（临时库）：两轮维护真的让六轴动起来并�
         expect(row.protocolVersion).toBe(TRAIT_PROTOCOL_VERSION);
         expect(row.gates).toContain(`trait_protocol:${TRAIT_PROTOCOL_VERSION}`);
         expect(row.reason).toContain("rigor");
+        // 41 矩阵 E5：drift 是「轴值从旧到新」的变更，before/after_hash 必须成对。
+        // 曾经传的是 ledgerOf(undefined, …) → before_hash 恒缺，而 drift 行在 B8 接通前一条都没有，
+        // 于是 E5 一直绿——绿是因为被检查的东西不存在。这里把成对性锁死，防止再退回去。
+        expect(row.beforeHash).toBeTruthy();
+        expect(row.afterHash).toBeTruthy();
+        expect(row.beforeHash).not.toBe(row.afterHash);
+        const beforeAxis = Number(String((row.before as { text?: string } | undefined)?.text ?? "").replace(/^.*state=/, ""));
+        expect(Number.isFinite(beforeAxis)).toBe(true);
       }
     } finally {
       try { store.close(); } catch { /* 已关闭 */ }

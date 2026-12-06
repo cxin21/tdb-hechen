@@ -9,7 +9,7 @@ import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-
 import FiveBodies, { CLOUD_COLOR as CLOUD_TINT, type AssetLegendItem, type CloudTotals } from './scene/FiveBodies';
 import CloudSideCard from './scene/CloudSideCard';
 import { Btn, Card2, Fields, Pill, Skeleton, agoText } from './theme/ui';
-import { Dialog, Row } from './kit';
+import { Dialog, Row, ScopeBar } from './kit';
 import { useStarmap } from './state/StarmapProvider';
 import { useAuthStore } from '@/stores/auth';
 import { useBackendStore } from '@/stores/backend';
@@ -19,6 +19,7 @@ import { tea } from '@/lib/tea-bridge';
 import { getErrorMessage } from '@/lib/error-message';
 import { KIND_COLOR, type MapNode } from './engine/geometry';
 import { LAYER_NAME as LAYER_ZH } from './scene/cloudPage';
+import { stageOf } from './scene/stage';
 import './theme/tokens.css';
 
 interface StationDef {
@@ -31,12 +32,12 @@ interface StationDef {
 }
 
 const STATIONS: StationDef[] = [
-  { id: 'memory', path: '/memory', label: '记忆', hint: '分层记忆 · 证据回指', angle: -90 },
-  { id: 'soul', path: '/soul', label: '人格', hint: '人格卡 · 情绪 · 人物关系', angle: -30 },
-  { id: 'wiki', path: '/wiki', label: '知识', hint: '文档库 · 编译状态', angle: 30 },
-  { id: 'code', path: '/code', label: '代码', hint: '代码图谱 · 仓库索引', angle: 90 },
-  { id: 'skills', path: '/skills', label: '技能', hint: '技能包 · 版本 · 文件', angle: 150 },
-  { id: 'team', path: '/team/members', label: '团队', hint: '成员 · 智能体 · 密钥', angle: 210 },
+  { id: 'memory', path: '/starmap/memory', label: '记忆', hint: '分层记忆 · 证据回指', angle: -90 },
+  { id: 'soul', path: '/starmap/soul', label: '人格', hint: '人格卡 · 情绪 · 人物关系', angle: -30 },
+  { id: 'wiki', path: '/starmap/wiki', label: '知识', hint: '文档库 · 编译状态', angle: 30 },
+  { id: 'code', path: '/starmap/code', label: '代码', hint: '代码图谱 · 仓库索引', angle: 90 },
+  { id: 'skills', path: '/starmap/skills', label: '技能', hint: '技能包 · 版本 · 文件', angle: 150 },
+  { id: 'team', path: '/starmap/team/members', label: '团队', hint: '成员 · 智能体 · 密钥', angle: 210 },
 ];
 
 /** 设置不是星门（不出现在左侧列表），但同样以抽屉形式打开，抬头与高亮要跟路径一致 */
@@ -86,14 +87,14 @@ function LayoutInner() {
   const activeStation = useMemo(() => {
     const hit = STATIONS.find((s) => loc.pathname.startsWith(s.path) || loc.pathname === s.path);
     if (hit) return hit.id;
-    if (loc.pathname.startsWith('/team')) return 'team';
-    if (loc.pathname.startsWith('/settings')) return 'settings';
+    if (loc.pathname.startsWith('/starmap/team')) return 'team';
+    if (loc.pathname.startsWith('/starmap/settings')) return 'settings';
     return null;
   }, [loc.pathname]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && activeStation) nav('/');
+      if (e.key === 'Escape' && activeStation) nav('/starmap');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -136,6 +137,8 @@ function LayoutInner() {
   const [teamDlg, setTeamDlg] = useState<null | 'create' | 'edit'>(null);
   const [teamBusy, setTeamBusy] = useState(false);
   const [teamForm, setTeamForm] = useState({ name: '', description: '' });
+  /* 删除团队不可撤销：先开 kit Dialog 二次确认，确认后才真发请求 */
+  const [deleteDlg, setDeleteDlg] = useState(false);
   /* 星点卡由 FiveBodies 画，但挂进右侧栏的这个槽位，保证不与图例/详情卡叠在一起 */
   const [starSlot, setStarSlot] = useState<HTMLElement | null>(null);
   const [starCard, setStarCard] = useState(false);
@@ -170,15 +173,18 @@ function LayoutInner() {
       setTeamBusy(false);
     }
   };
+  const openDeleteDlg = () => {
+    if (!sm.teamId || !fullTeam || teamBusy) return;
+    setDeleteDlg(true);
+  };
   const deleteTeam = async () => {
     if (!sm.teamId || !fullTeam || teamBusy) return;
-    const ok = window.confirm('删除团队「' + fullTeam.name + '」？成员、智能体和该团队资产会一并删除，不能撤销。');
-    if (!ok) return;
     setTeamBusy(true);
     try {
       await teamsApi.delete(sm.teamId);
       writeActiveTeamId(null);
       useBackendStore.getState().invalidate();
+      setDeleteDlg(false);
     } catch (err) {
       tea.notify.error(getErrorMessage(err));
     } finally {
@@ -197,7 +203,7 @@ function LayoutInner() {
       return next;
     }, { replace: true });
   }, [setSearch]);
-  const handleOpenPersona = useCallback(() => nav('/soul'), [nav]);
+  const handleOpenPersona = useCallback(() => nav('/starmap/soul'), [nav]);
   /* 聚焦写成 URL 参数，刷新/分享/浏览器后退都能回到同一朵云 */
   const handleFocusChange = useCallback(
     (f: { key: 'memory' | 'wiki' | 'code' | 'skills'; total: number; lit: number } | null) => {
@@ -245,12 +251,17 @@ function LayoutInner() {
      顶栏里的团队/智能体切换在云页由左栏筛选承担口径，不再叠两套 HUD。 */
   const inCloud = Boolean(sm.teamId && sm.activeAgentId && cloudKey && search.get('entered') === '1');
 
+  /* 舞台三态（设计 §2.3 / D3）：全部派生自既有 URL 与选中态，不新增 state。
+     只有 stage-star（进云态，右栏详情卡浮在已压暗画布上）允许 glass；hub/cloud 一律实底。
+     判定优先级见 scene/stage.ts：inCloud 优先于 focusKey/selected。 */
+  const stage = stageOf({ inCloud, focusKey, selected: Boolean(selected) });
+
   /* 站台抽屉只放新壳自己的站页：能力齐了就不再往同页嵌旧页（?full=1 已删除）。
      旧控制台仍以真实路由 /legacy/* 存在，作为「对照与兜底」的显式出口，不是同页 iframe。 */
 
   if (inCloud && sm.teamId && sm.activeAgentId && cloudKey) {
     return (
-      <div className="starmap-root">
+      <div className={`starmap-root ${stage}`}>
         <CloudSideCard
           cloud={cloudKey}
           teamId={sm.teamId}
@@ -258,13 +269,14 @@ function LayoutInner() {
           blockId={sm.activeBlockId}
           memoryBlocks={sm.blocks}
           onExit={() => handleFocusChange(null)}
+          glassDetail={stage === 'stage-star'}
         />
       </div>
     );
   }
 
   return (
-    <div className="starmap-root">
+    <div className={`starmap-root ${stage}`}>
       <div className="st-bg">
         {sm.teamId && sm.activeAgentId && cloudKey && search.get('entered') === '1' ? (
           <CloudSideCard
@@ -317,34 +329,29 @@ function LayoutInner() {
         </div>
 
         <div className="st-top-right">
-          <SelectBox
-            label="团队"
-            value={sm.teamId ?? ''}
-            options={sm.teams.map((t) => ({ value: t.team_id, text: t.name }))}
-            onChange={(v) => sm.setTeamId(v)}
+          {/* 团队 / 智能体 / 记忆块三个下拉收敛成 kit ScopeBar；换团队仍走 sm.setTeamId，localStorage 同步见上方 effect */}
+          <ScopeBar
+            teams={sm.teams.map((t) => ({ id: t.team_id, label: t.name }))}
+            teamId={sm.teamId ?? ''}
+            agents={sm.agents.map((a) => ({ id: a.agent_id, label: a.name }))}
+            agentId={sm.activeAgentId ?? ''}
+            blocks={sm.blocks.map((b) => ({ id: b.id, label: b.title }))}
+            blockId={sm.activeBlockId ?? ''}
+            loading={sm.teamsLoading || sm.agentsLoading || sm.blocksLoading}
+            onTeam={(v) => sm.setTeamId(v)}
+            onAgent={(v) => sm.setActiveAgentId(v || null)}
+            onBlock={(v) => sm.setActiveBlockId(v || null)}
           />
           <Btn small ghost onClick={() => openTeamDlg('create')} title="新建团队">新建</Btn>
           {canManageTeam ? (
             <>
               <Btn small ghost onClick={() => openTeamDlg('edit')} disabled={teamBusy} title="编辑当前团队">编辑</Btn>
-              <Btn small danger ghost onClick={() => void deleteTeam()} disabled={teamBusy} title="删除当前团队">删除</Btn>
+              <Btn small danger ghost onClick={openDeleteDlg} disabled={teamBusy} title="删除当前团队">删除</Btn>
             </>
           ) : null}
-          <SelectBox
-            label="智能体"
-            value={sm.activeAgentId ?? ''}
-            options={sm.agents.map((a) => ({ value: a.agent_id, text: a.name }))}
-            onChange={(v) => sm.setActiveAgentId(v || null)}
-          />
           {sm.teamId && !sm.agentsLoading && sm.agents.length === 0 ? (
             <Pill tone="warn">智能体列表未取到</Pill>
           ) : null}
-          <SelectBox
-            label="记忆块"
-            value={sm.activeBlockId ?? ''}
-            options={sm.blocks.map((b) => ({ value: b.id, text: b.title }))}
-            onChange={(v) => sm.setActiveBlockId(v || null)}
-          />
           <Btn small onClick={sm.refreshGraph} disabled={sm.graphLoading}>
             重算星图
           </Btn>
@@ -355,7 +362,7 @@ function LayoutInner() {
             type="button"
             className="stk-btn is-ghost is-sm"
             title="旧版控制台：真实路由，用于对照与兜底"
-            onClick={() => nav('/legacy' + (loc.pathname === '/' ? '' : loc.pathname))}
+            onClick={() => nav('/legacy' + loc.pathname.replace(/^\/starmap/, ''))}
           >
             旧控制台
           </button>
@@ -476,7 +483,7 @@ function LayoutInner() {
                 onClick={() => nav(s.path)}
               />
             ))}
-            <Row label="设置" meta="实例 · 检索 · 模型" onClick={() => nav('/settings')} />
+            <Row label="设置" meta="实例 · 检索 · 模型" onClick={() => nav('/starmap/settings')} />
           </div>
         </Card2>
       </aside>
@@ -557,7 +564,7 @@ function LayoutInner() {
                 ]}
               />
               <div className="st-node-actions">
-                <Btn small primary onClick={() => nav('/memory')}>
+                <Btn small primary onClick={() => nav('/starmap/memory')}>
                   在记忆里展开
                 </Btn>
                 <Btn small onClick={() => sm.setFocusId(selected.id)}>
@@ -621,9 +628,31 @@ function LayoutInner() {
         </div>
       ) : null}
 
+      {/* 删除确认：不可撤销动作，二次确认后才发请求 */}
+      {deleteDlg && fullTeam ? (
+        <Dialog
+          title="删除团队"
+          description={'删除团队「' + fullTeam.name + '」？成员、智能体和该团队资产会一并删除，不能撤销。'}
+          width={420}
+          onClose={() => { if (!teamBusy) setDeleteDlg(false); }}
+          footer={
+            <>
+              <button type="button" className="stk-btn is-ghost is-sm" disabled={teamBusy} onClick={() => setDeleteDlg(false)}>取消</button>
+              <button type="button" className="stk-btn is-danger is-sm" disabled={teamBusy} onClick={() => void deleteTeam()}>
+                {teamBusy ? '删除中…' : '确认删除'}
+              </button>
+            </>
+          }
+        >
+          <div className="stk-note stk-note--bad">
+            <span className="stk-note-text">团队下的星点、资产与成员关系都会一并消失，且没有回收站。</span>
+          </div>
+        </Dialog>
+      ) : null}
+
       {/* 站台抽屉 */}
       {activeStation ? (
-        <div className="station-veil" onClick={() => nav('/')}>
+        <div className="station-veil" onClick={() => nav('/starmap')}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
               <div className="sheet-head-title">
@@ -632,15 +661,7 @@ function LayoutInner() {
                 </span>
               </div>
               <div className="sheet-head-right">
-                <button
-                  type="button"
-                  className="stk-btn is-ghost is-sm"
-                  title="旧版控制台以真实路由存在，用于对照与兜底"
-                  onClick={() => nav('/legacy' + (loc.pathname === '/' ? '' : loc.pathname))}
-                >
-                  旧控制台
-                </button>
-                <button type="button" className="stk-btn is-ghost is-sm" onClick={() => nav('/')}>
+                <button type="button" className="stk-btn is-ghost is-sm" onClick={() => nav('/starmap')}>
                   收起
                 </button>
               </div>
@@ -655,28 +676,3 @@ function LayoutInner() {
   );
 }
 
-function SelectBox({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: Array<{ value: string; text: string }>;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <label className="st-select">
-      <span className="st-select-label">{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {options.length === 0 ? <option value="">—</option> : null}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.text}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}

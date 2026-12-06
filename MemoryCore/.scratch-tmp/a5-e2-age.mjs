@@ -1,0 +1,13 @@
+import { DatabaseSync } from "node:sqlite";
+const db=new DatabaseSync("D:/TDB/td-agemem/.scratch/soul-fulltest/r41-db2.db",{readOnly:true});
+const q=(s,...p)=>db.prepare(s).all(...p);
+const end=Date.parse("2026-11-08T23:59:59.000Z");
+const rows=q("select item_id,layer,state,valid_to,last_evidence_at from soul_persona");
+const slid=rows.filter(r=>{const t=Date.parse(String(r.last_evidence_at));return Number.isFinite(t)&&t<end-7*86400e3;});
+const act=slid.filter(r=>r.state==="active");
+console.log("slid",slid.length,"active",act.length,"activeWithValidTo",act.filter(r=>String(r.valid_to??"")!=="").length);
+const byAge=(days)=>{const s=slid.filter(r=>{const t=Date.parse(String(r.last_evidence_at));return Number.isFinite(t)&&t<end-days*86400e3;});const a=s.filter(r=>r.state==="active");return {age:days,slid:s.length,active:a.length,activeNoValidTo:a.filter(r=>String(r.valid_to??"")==="").length};};
+for(const d of [7,30,60,90]) console.log(JSON.stringify(byAge(d)));
+const old=slid.filter(r=>Date.parse(String(r.last_evidence_at))<end-30*86400e3);
+console.log("agedOver30_states", JSON.stringify(old.reduce((m,r)=>{m[r.state]=(m[r.state]??0)+1;return m;},{})));
+console.log("agedOver30_active_no_validto_sample", JSON.stringify(old.filter(r=>r.state==="active"&&String(r.valid_to??"")==="").slice(0,3).map(r=>({id:r.item_id,at:r.last_evidence_at}))));

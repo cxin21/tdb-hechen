@@ -1,0 +1,14 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T='team-2k12lgb650', U='usr-2m7b1144d9', A='agt-2m7buribzz';
+const out={};
+const all=(sql,...p)=>{try{return d.prepare(sql).all(...p)}catch(e){return [{error:String(e.message)}]}};
+const one=(sql,...p)=>{try{return d.prepare(sql).get(...p)}catch(e){return {error:String(e.message)}}};
+out.values_all=all('select item_id, state, valid_from, valid_to, length(coalesce(meta_json,\'\')) ml, substr(text,1,40) t from soul_persona where team_id=? and user_id=? and agent_id=? and layer=? order by state, valid_to desc',T,U,A,'values');
+out.values_card_pass=one('select count(*) c from soul_persona where team_id=? and user_id=? and agent_id=? and layer=? and (state=\'active\' or state=\'degraded\') and (valid_to is null or trim(valid_to)=\'\')',T,U,A,'values');
+out.orphans_after_fix=all('select item_id, layer, state, valid_to, updated_at from soul_persona where team_id=? and user_id=? and agent_id=? and state=? and valid_to is not null and trim(valid_to)<>\'\' and (meta_json is null or instr(meta_json,\'supersededBy\')=0) order by valid_to desc',T,U,A,'active');
+out.l1_norm_dup=one('select count(*) groups, sum(c-1) extra from (select lower(replace(replace(replace(replace(content,\' \',\'\'),char(10),\'\'),char(9),\'\'),\'，\',\'\')) k, count(*) c from l1_records where team_id=? and user_id=? and agent_id=? group by k having c>1)',T,U,A);
+out.l1_tables=all('select name from sqlite_master where type=? and name like ?', 'table','%pipeline%');
+out.pipeline_state=all('select session_key, l2_last_extraction_time, l2_pending_count, l2_cursor, updated_at from pipeline_states limit 5');
+out.persona_dup_hash=one('select count(*) c from (select lower(replace(replace(text,\' \',\'\'),char(10),\'\')) t, layer, count(*) n from soul_persona where team_id=? and user_id=? and agent_id=? group by t, layer having n>1)',T,U,A);
+console.log(JSON.stringify(out,null,1));

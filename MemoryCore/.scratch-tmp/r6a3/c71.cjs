@@ -1,0 +1,10 @@
+const { DatabaseSync } = require('node:sqlite');
+const d=new DatabaseSync('D:/TDB/data/vectors.db',{readOnly:true});
+const T='team-2k12lgb650',U='usr-2m7b1144d9',A='agt-2m7buribzz';
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{err:e.message}]}};
+const g=all("select message_text t,count(*) n from l0_conversations where team_id=? and user_id=? and agent_id=? group by message_text having n>1",T,U,A);
+console.log('L0_TENANT_GROUPS',g.length,'EXTRA',g.reduce((a,r)=>a+r.n-1,0));
+const tot=all("select count(*) n, count(distinct message_text) dist from l0_conversations where team_id=? and user_id=? and agent_id=?",T,U,A)[0];
+console.log('L0_TENANT_TOTAL',JSON.stringify(tot));
+const l1=all("select count(*) n from l1_records where team_id=? and user_id=? and agent_id=?",T,U,A)[0];
+console.log('L1',JSON.stringify(l1));

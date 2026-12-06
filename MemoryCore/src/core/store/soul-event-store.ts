@@ -120,6 +120,9 @@ const CHAT_COLUMNS = [
   "title",
   "user_stance",
   "agent_stance",
+  // B10（2026-11-20）：全文两列紧跟首句列，顺序与 DDL 一致。
+  "agent_stance_full",
+  "outcome_full",
   "cost",
   "valence",
   "arousal",
@@ -211,6 +214,8 @@ function materializeChat(e: SoulEventChatInsert): SoulEventChatRow {
     title: e.title ?? "",
     user_stance: e.user_stance ?? "",
     agent_stance: e.agent_stance ?? "",
+    agent_stance_full: e.agent_stance_full ?? "",
+    outcome_full: e.outcome_full ?? "",
     cost: e.cost ?? "",
     valence: e.valence ?? 0,
     arousal: e.arousal ?? 0,

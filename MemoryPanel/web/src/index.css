@@ -199,11 +199,9 @@ select:focus {
 /* ===== 引导自定义高亮层（替代 tea Guide 内置 mask） =====
    tea Guide 内置 mask 用 react-popper 定位：在内部滚动容器
    （.tea-layout__content）下存在固定偏差（约 3~5px）且不随滚动更新，
-   导致高亮框"漏边"。这里隐藏内置 mask，改用 OnboardingGuide 里
-   getBoundingClientRect 实时计算的 _guide-mask 层。 */
-.tea-overlay[style*='z-index: 9999'] {
-  display: none !important;
-}
+   导致高亮框"漏边"。内置 mask 已在源头关闭（OnboardingGuide.tsx 的
+   <Guide showMask={false}>，tea-component Guide 原生 prop），这里不再需要
+   用属性选择器从外部隐藏遮罩；自绘层为 ._guide-mask-block / ._guide-mask-ring。 */
 
 /* ===== 引导平滑动画（与 scrollIntoView smooth 滚动曲线对齐） =====
    步骤切换时气泡（popper transform）与高亮框/遮罩块（top/left/width/height）

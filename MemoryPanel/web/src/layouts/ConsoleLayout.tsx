@@ -13,11 +13,9 @@ import { GlobalHeader } from '@/layouts/GlobalHeader';
 import { TabBar } from '@/layouts/TabBar';
 import { OnboardingGuide, shouldShowOnboarding, resetOnboarding } from '@/layouts/OnboardingGuide';
 import { ITEM_ICON, usePageMeta, GROUP_ORDER_KEYS, type PageId } from '@/constants/menu';
+import { isLegacyPath, stripLegacyPrefix, toLegacyPath } from './legacyLinks';
 
 const { Body, Sider, Content } = Layout;
-
-/** 首页与已退役页（工作台 / LLM Provider / 接入指引）的落点 */
-const HOME_PATH = '/wiki';
 
 /** 路由 path → PageId（首页 '/' 由路由表重定向到 /wiki，故不在此表） */
 const PATH_TO_PAGE: Record<string, PageId> = {
@@ -37,30 +35,6 @@ const PAGE_TO_PATH: Record<PageId, string> = Object.fromEntries(
   Object.entries(PATH_TO_PAGE).map(([path, id]) => [id, path]),
 ) as Record<PageId, string>;
 
-function legacyHashToPath(): string | null {
-  const raw = window.location.hash.replace(/^#\/?/, '');
-  const leaf = raw.split('/').filter(Boolean).pop();
-  if (!leaf) return null;
-  if (leaf === 'wiki') return '/wiki';
-  if (leaf === 'code') return '/code';
-  if (leaf === 'skills' || leaf === 'skill') return '/skills';
-  if (leaf === 'chat_memory' || leaf === 'memory' || leaf === 'chat-memory') return '/memory';
-  if (leaf === 'soul') return '/soul';
-  if (leaf === 'agents' || leaf === 'team_agents') return '/team/agents';
-  if (leaf === 'team' || leaf === 'members' || leaf === 'team_members') return '/team/members';
-  if (leaf === 'api_keys' || leaf === 'apikey' || leaf === 'api-keys') return '/team/api-keys';
-  // 已退役页的旧链接（工作台 / llm-provider / 接入指引）：页面已不存在，落到首页
-  if (
-    leaf === 'workbench' ||
-    leaf === 'workbench_board' ||
-    leaf === 'guide' ||
-    leaf === 'llm_provider' ||
-    leaf === 'llm-provider'
-  ) {
-    return HOME_PATH;
-  }
-  return null;
-}
 
 export function ConsoleLayout() {
   const { t } = useTranslation();
@@ -70,19 +44,13 @@ export function ConsoleLayout() {
   const userRole: TeamRole | null = useCurrentRole();
   const PAGE_META = usePageMeta();
 
+  /* 九页在两个壳里共用同一套 PageId：/legacy/* 下先剥掉前缀再比对，
+     否则 startsWith('/soul') 对 '/legacy/soul' 恒为假，侧栏高亮与标签会全错。 */
   const activePage: PageId = useMemo(() => {
-    const match = Object.entries(PATH_TO_PAGE).find(([path]) =>
-      location.pathname.startsWith(path),
-    );
+    const path = stripLegacyPrefix(location.pathname);
+    const match = Object.entries(PATH_TO_PAGE).find(([prefix]) => path.startsWith(prefix));
     return match ? match[1] : 'wiki';
   }, [location.pathname]);
-
-  useEffect(() => {
-    const legacyPath = legacyHashToPath();
-    if (legacyPath && legacyPath !== location.pathname) {
-      navigate(legacyPath, { replace: true });
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [openPages, setOpenPages] = useState<PageId[]>(() => [activePage]);
 
@@ -115,12 +83,15 @@ export function ConsoleLayout() {
     setOnboardingVisible(true);
   }, [currentUserId]);
 
+  /* 九页路径表只有根级形态：在 /legacy 子树里必须补回前缀，
+     否则点侧栏/TabBar 会把用户甩回星图壳（D1 双向可达的反向破坏）。 */
   const navigateTo = useCallback(
     (id: PageId) => {
       const path = PAGE_TO_PATH[id];
-      if (path) navigate(path);
+      if (!path) return;
+      navigate(isLegacyPath(location.pathname) ? toLegacyPath(path) : path);
     },
-    [navigate],
+    [navigate, location.pathname],
   );
 
   const closePage = useCallback(

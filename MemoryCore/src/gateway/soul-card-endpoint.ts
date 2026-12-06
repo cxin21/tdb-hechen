@@ -12,7 +12,8 @@ import type { URL } from "node:url";
 import type { ServerResponse } from "node:http";
 import type { CoreTenant, IMemoryStore } from "../core/store/types.js";
 import type { AgentProfile } from "../core/soul/agent-profile.js";
-import { assembleSoulCard, assembleSoulTurn } from "../core/soul/card-service.js";
+import { assembleSoulCard, assembleSoulTurn, readPersistedCardMeta } from "../core/soul/card-service.js";
+import { appendCardRender, extractSignaturePhrases } from "../core/soul/card-render-ledger.js";
 import { assembleTurnState, type TurnStateAssembly } from "../core/soul/turn-state-assembler.js";
 import { normalizePersonName } from "../core/person/resolve.js";
 import { SEED_LABELS, SOUL_AXES, activationOf, normalizeDirection, seedStateFromSeeds } from "../core/soul/traits.js";
@@ -26,6 +27,12 @@ export interface SoulCardRouteDeps {
   runtimeStateEnabled?: boolean;
   /** metadata 侧读表单人格（与 worker 同一端口）；缺席时卡里只有表单缺省。 */
   getReadAgentProfile?: () => ((agentId: string) => Promise<AgentProfile | null>) | null;
+  /**
+   * 判据6 端到端证明：每渲染一张卡，就把 (version, textHash, chars) 追加进这条 JSONL 账本。
+   * 缺省 undefined = 不写（老调用方/单测逐字不变）。账本存在的意义只有一个：
+   * 让 stats 能证明「插件注入的那串字节」= 「Core 渲染过的那串字节」，而不是插件自己跟自己对齐。
+   */
+  cardRenderLogPath?: string;
   logger?: { info?: (msg: string) => void; warn?: (msg: string) => void };
 }
 
@@ -212,6 +219,76 @@ function sha256Hex(text: string): string {
 /** Below this the axes have not moved at all; anything larger is a real drift. */
 const TRAIT_DRIFT_EPSILON = 0.005;
 
+/**
+ * A3r4 第②条（2026-11-23）：把「valid_from == created_at 的分层比例」做成读侧自证。
+ *
+ * 为什么放在 meta 端点上：这是插件每次换卡前都会打的最轻一次探针，已经拿到了 store；
+ * 在这里多回一组只读聚合，等于让任何人不用连库就能复核「证据时刻到底有没有被写进 valid_from」。
+ * 口径：
+ *   - rows / eq：该层行数、其中 valid_from 与 created_at 逐字相等的行数；
+ *   - episodeHistoryRows / episodeHistoryEq：再按 meta_json.$.source = 'episode-history' 单列一档
+ *     （这是本轮修复的主战场：建行时没传证据时刻，才会两者相等）。
+ * 读不到 raw db 时返回 null（调用方据此**省略**该字段），绝不冒充 0——「没证据」和「比例是 0」是两件事。
+ */
+export interface PersonaValidFromAudit {
+  layers: Array<{
+    layer: string;
+    rows: number;
+    eq: number;
+    episodeHistoryRows: number;
+    episodeHistoryEq: number;
+  }>;
+  total: { rows: number; eq: number };
+}
+
+// A3r5（2026-11-23）：这条聚合必须按租户收窄。旧实现没有 WHERE，端点把全库
+// 434 行 / 424 相等报给每个租户，而同刻该 agent 实际是 57/57——拿这个字段判
+// 「本租户 valid_from 回填到不到位」会读到别人的数。tenant 是可选参数：传了才收窄，
+// 老调用点（没有租户信息）保持全库口径，但端点这边一定传。
+function readPersonaValidFromAudit(db: unknown, tenant?: CoreTenant): PersonaValidFromAudit | null {
+  if (db === null || typeof (db as { prepare?: unknown }).prepare !== "function") return null;
+  const scoped = tenant !== undefined;
+  try {
+    const stmt = (
+      db as { prepare(sql: string): { all(...p: unknown[]): unknown[] } }
+    ).prepare(
+      `SELECT layer,
+                COUNT(*) AS n,
+                SUM(CASE WHEN valid_from = created_at THEN 1 ELSE 0 END) AS eq,
+                SUM(CASE WHEN json_extract(meta_json, '$.source') = 'episode-history' THEN 1 ELSE 0 END) AS eh,
+                SUM(CASE WHEN json_extract(meta_json, '$.source') = 'episode-history'
+                          AND valid_from = created_at THEN 1 ELSE 0 END) AS ehEq
+           FROM soul_persona
+          ${scoped ? "WHERE team_id = ? AND user_id = ? AND agent_id = ?" : ""}
+          GROUP BY layer
+          ORDER BY layer`,
+    );
+    const rows = scoped
+      ? stmt.all(tenant.teamId ?? "", tenant.userId ?? "", tenant.agentId ?? "")
+      : stmt.all();
+    const layers = rows.map((raw) => {
+      const r = raw as Record<string, unknown>;
+      return {
+        layer: String(r.layer ?? ""),
+        rows: Number(r.n ?? 0),
+        eq: Number(r.eq ?? 0),
+        episodeHistoryRows: Number(r.eh ?? 0),
+        episodeHistoryEq: Number(r.ehEq ?? 0),
+      };
+    });
+    return {
+      layers,
+      total: {
+        rows: layers.reduce((s, x) => s + x.rows, 0),
+        eq: layers.reduce((s, x) => s + x.eq, 0),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+
 export async function handleSoulCardRoute(
   url: URL,
   method: string,
@@ -223,7 +300,11 @@ export async function handleSoulCardRoute(
   if (method !== "GET") return false;
   const isCard = pathname === "/v3/soul/card";
   const isTurn = pathname === "/v3/soul/turn";
-  if (!isCard && !isTurn) return false;
+  // A4r3：插件要能「拿版本号」而不是「拿整卡」——会话里的冻结卡只有在 Core 版本变了才该换，
+  // 而旧实现只能靠卡龄 6h 猜，生产实测长会话能落后 Core 60 多个版本。
+  // 这个端点只读最近一版快照的元信息（version/hash/chars），不渲染、不写、不推进版本。
+  const isCardMeta = pathname === "/v3/soul/card/meta";
+  if (!isCard && !isTurn && !isCardMeta) return false;
 
   const store = deps.getStore();
   if (!store) {
@@ -232,6 +313,33 @@ export async function handleSoulCardRoute(
   }
   const tenant = tenantOf(url);
   try {
+    if (isCardMeta) {
+      const meta = await readPersistedCardMeta(store, tenant);
+      // 还没落过任何快照时 meta 为 null：这不是失败，是「Core 侧还没有卡」。
+      // A4r4（2026-11-23）：这里的 version/hash/chars 是**已落库那一版快照**的元信息（tick 时刻的正文），
+      // 而 /v3/soul/card 渲染的是**当下**的正文（含随时钟衰减的心境行）。两者版本号一致不代表字节一致：
+      // 生产实测同一时刻 version 1342、快照 chars 1571 / live chars 1572。所以显式声明 source，
+      // 免得有人拿 meta.hash 去校验 live 内容、稳定误判成「内容不同步」。
+      // A3r4 第②条：顺手回一组只读聚合，让「证据时刻有没有写进 valid_from」不用连库就能复核。
+      // 读不到 raw db 时整个字段省略（不是 0）——「没证据」不许显示成「比例达标」。
+      // getRawDb 自己也可能抛（连接已关）：那是「这次读不到」，不是「卡读不出来」，
+      // 所以单独兜住，绝不让辅助聚合把 200 打成 500。
+      const audit = (() => {
+        try {
+          const rawGetter = (store as { getRawDb?: () => unknown } | null)?.getRawDb;
+          if (typeof rawGetter !== "function") return null;
+          return readPersonaValidFromAudit(rawGetter.call(store), tenant);
+        } catch {
+          return null;
+        }
+      })();
+      sendJson(res, 200, {
+        code: 0,
+        data: meta === null ? null : { ...meta, source: "snapshot" as const },
+        ...(audit === null ? {} : { personaValidFrom: audit }),
+      });
+      return true;
+    }
     if (isCard) {
       const readAgentProfile = deps.getReadAgentProfile?.() ?? undefined;
       // P2-B：显式 participants 优先；只有 session 时按该会话最近一条事件反查在场者。
@@ -256,18 +364,50 @@ export async function handleSoulCardRoute(
         persist: url.searchParams.get("audit") === "1",
         ...(persons === undefined ? {} : { persons }),
       });
+      // 判据6：textHash 原本只活在响应体里，服务端不落任何痕迹 → stats 的证明面只能拿
+      // 插件自报的两份 hash 互相对账（自证）。这里在渲染那一刻把同一串 64 hex 追加进账本，
+      // 之后任意一条插件段行/绑定行带着它，就同时钉住「Core 渲染过」+「插件取走并注入」。
+      // fail-open：账本 IO 失败不影响取卡（appendCardRender 内部吞异常）。
+      const textHash = sha256Hex(card.text);
+      if (deps.cardRenderLogPath !== undefined) {
+        appendCardRender(deps.cardRenderLogPath, {
+          ts: new Date().toISOString(),
+          version: card.version,
+          textHash,
+          chars: card.chars,
+          teamId: tenant.teamId,
+          userId: tenant.userId,
+          agentId: tenant.agentId,
+          // 判据6「回复体现」的词表随行落账：渲染时抽一次，stats 侧就不用为了取词表再取一次卡
+          // （再取一次会推进版本、破坏只读面）。
+          signatures: extractSignaturePhrases(card.text),
+        });
+      }
       sendJson(res, 200, {
         code: 0,
         data: {
           version: card.version,
           hash: card.hash,
-          textHash: sha256Hex(card.text),
+          textHash,
           text: card.text,
           chars: card.chars,
-          // P1-2：两段载荷（身份段 + 末尾锚）。text 仍是整卡，老调用方不受影响；
+          // P1-2：两段载荷（身份段 + 末尾锚）。text 仍是卡面，老调用方不受影响；
           // 新调用方按段注入时先用 identity/anchor，缺失才回退 text。
           identity: card.identity,
           anchor: card.anchor,
+          // P5：红线段单独给。它随卡变化（来自声明层 redlines_json），不能塞进插件静态契约段，
+          // 也不再占卡面字数——插件的第三段就吃这一项。
+          ...(card.redline ? { redline: card.redline } : {}),
+          // P6：self 段是第一人称的她自己（只进提示词，不印在卡面上）。插件优先吃这一项，
+          // identity/anchor/redline 保留一版兼容旧插件。
+          ...(card.self ? { self: card.self } : {}),
+          // P7（2026-11-25）：单段九节 MD —— 注入面的**唯一**人格段。self/anchor/redline
+          // 三条保留只为对账旧日志与诊断；插件只吃这一项。缺省时（旧 Core）插件回退到
+          // self，再回退到身份段/整卡，注入不会凭空消失。
+          ...(card.prompt ? { prompt: card.prompt } : {}),
+          // a4r2 环2：整卡 chars 不是注入量。这里给出真进提示词的字数与从不出现在提示词里的块，
+          // 否则「卡覆盖率 55%」只能靠人肉比对日志才能发现。
+          ...(card.coverage ? { coverage: card.coverage } : {}),
           labels: card.labels,
           warnings: card.warnings,
           sources: card.sources,
@@ -283,8 +423,17 @@ export async function handleSoulCardRoute(
       });
       return true;
     }
-    const turn = await assembleSoulTurn({ store, tenant });
+    // 2026-11-27（用户 m01230「要每轮实时」）：第四、五段（我的性格 / 我当前的情绪）不再靠
+    // 冻结的卡，改为尾巴每轮现渲染。sections 与 text 分开给：旧调用方只读 text 时逐字不变，
+    // 插件按段注入。装配自身 fail-open——出错就没有 sections，绝不打掉整条注入。
+    const turnReadAgentProfile = deps.getReadAgentProfile?.() ?? undefined;
+    const turn = await assembleSoulTurn({
+      store,
+      tenant,
+      ...(turnReadAgentProfile ? { readAgentProfile: turnReadAgentProfile } : {}),
+    });
     const data: Record<string, unknown> = { text: turn.text, openLoops: turn.openLoops, chars: turn.text.length };
+    if (turn.sections) data.sections = turn.sections;
     // §6：运行时状态与 400 字尾巴分开给——插件用独立字段注入，旧 text 逐字不变，
     // 缓存也能按 stateHash 分辨「同一句话、不同心境」。装配自身 fail-open：出错就不带 state，
     // 绝不让一次 SQLite 失败把整条注入打掉。

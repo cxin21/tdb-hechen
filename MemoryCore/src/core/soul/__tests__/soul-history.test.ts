@@ -452,6 +452,32 @@ describe("矛盾：后来的失败证伪「我补上了」", () => {
   });
 });
 
+describe("valid_from 必须与 createdAt 分开（a3）", () => {
+  const now = "2026-11-06T00:00:00.000Z";
+  const items = historyToItems(
+    factsFromEpisode(ep({ agentStance: "我没守住间距，已按原话重做并对齐" })),
+    now,
+  );
+
+  it("事件史条目的 validFrom 取那次事件的时刻，不取本次 tick 的时刻", () => {
+    expect(items.length).toBeGreaterThan(0);
+    for (const it of items) {
+      expect(it.validFrom).toBe(it.lastEvidenceAt);
+      // 关键：两者必须真的不一样，否则 valid_from 只是 createdAt 的别名。
+      expect(it.validFrom).not.toBe(it.createdAt);
+    }
+  });
+
+  it("同一批事实换个 tick 重算，validFrom 不跟着 now 漂", () => {
+    const later = historyToItems(
+      factsFromEpisode(ep({ agentStance: "我没守住间距，已按原话重做并对齐" })),
+      "2026-12-01T00:00:00.000Z",
+    );
+    expect(later.map((i) => i.validFrom)).toEqual(items.map((i) => i.validFrom));
+    expect(later.map((i) => i.createdAt)).not.toEqual(items.map((i) => i.createdAt));
+  });
+});
+
 describe("对象锚要能补到老条目上", () => {
   const next = historyToItems(
     factsFromEpisode(ep({ agentStance: "我没守住间距，已按原话重做并对齐" })),

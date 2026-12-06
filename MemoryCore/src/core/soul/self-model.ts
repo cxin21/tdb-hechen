@@ -377,13 +377,16 @@ export function selfModelCardLines(
       }
     })();
     let text: string;
+    // 2026-11-23 去报表化（标准 G1）：卡面不再写「在 X 这类活上我容易没成（N 次）」这种记账句，
+    // 改成一句行为倾向——它读起来像人对自己的一句提醒，而不像仪表盘。
+    // N 仍留在 soul_self_model 的 scope/statement 里可复算，只是不上卡。
     if (row.kind === "error_pattern") {
-      const n = evidence.length > 0 ? evidence.length : 1;
-      text = `在${row.scope}这类活上我容易没成（${n} 次）`;
+      text = `${row.scope}这类活我容易把话说满，得先跑一遍再开口`;
     } else if (row.kind === "calibration") {
-      text = row.statement;
+      // 校准认知（把握比实际高多少）属统计读数，卡面不写；它留在账本与每轮尾巴里。
+      continue;
     } else if (row.kind === "capability") {
-      text = row.statement;
+      text = `${row.scope}这类活我现在做得顺手`;
     } else {
       text = `${row.scope}：${row.statement}`;
     }

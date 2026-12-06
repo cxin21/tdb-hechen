@@ -23,6 +23,13 @@ export interface HistoryFact {
    * 缺失 = 还没核对（open）；kept = 后来按原话补上了；broken = 同一对象后来又失败，且没有更晚的修复。
    */
   fulfillment?: "open" | "kept" | "broken";
+  /**
+   * 仅 promise：这条承诺出自哪个会话（ep.sessionId）。
+   * 兑现核对先认同一个对象，对象对不上时回落到「同一会话里更晚的事件」——承诺锚是一次
+   * 抽取结果（常常是整句 userStance），后续事件抽出的是另一个短语或空串，只按 referent
+   * 字面相等过滤会让证据明明躺在同一个会话里也永远匹配不上（41 矩阵 B10 的第三层根因）。
+   */
+  sessionId?: string;
 }
 
 // 修复判据单一真源：与情绪门、承诺兑现核对共用 episode.ts 的 REPAIRED_STANCE。
@@ -188,6 +195,7 @@ export function factsFromEpisode(ep: SoulEpisode): HistoryFact[] {
         object: who,
         episodeIds: [ep.episodeId],
         at: ep.at,
+        sessionId: ep.sessionId,
       });
     }
   }
@@ -230,6 +238,7 @@ export function factsFromEpisode(ep: SoulEpisode): HistoryFact[] {
       object: person,
       episodeIds: [ep.episodeId],
       at: ep.at,
+      sessionId: ep.sessionId,
     });
   } else if (addressed && he !== "" && replyText !== "" && !REPORT.test(replyText) && (repaired || FAIL.test(replyText)) && ep.valence < 0) {
     out.push({
@@ -239,9 +248,82 @@ export function factsFromEpisode(ep: SoulEpisode): HistoryFact[] {
       object: person,
       episodeIds: [ep.episodeId],
       at: ep.at,
+      sessionId: ep.sessionId,
     });
   }
   return out;
+}
+
+/**
+ * 修复归属：把「我后来补上了」认回原来那件没做到的事。
+ *
+ * 生产线实测（41 矩阵 B5，2026-11-20，语料 S2/S7）：他纠正 → 我顶回去，是一条
+ * correction 事件（关系层记「我当场顶了回去」）；他再说「补完把链接发我」，我下一轮
+ * 「补上了。回归报告已补真机列…」被挖成 work 事件——work 没有 userStance、valence 为 0，
+ * factsFromEpisode 的两条关系分支都进不去。于是四态里只剩三态，「后来补上了」在语料
+ * 齐全、证据就在同一个会话里、只隔二十分钟的情况下也长不出来。
+ *
+ * 这里只补这一种情况：同会话内、晚于这条冲突、自身判成修复（episodeRepaired）的事件，
+ * 挂回那条冲突并改写成 repair。四条收紧条件缺一不可——
+ *   ① 不跨会话：跨会话的同会话兜底会把无关会话里的补丁算成这次兑现（goals-e2e 实拍过）；
+ *   ② 只认 REPAIRED_STANCE：一般负向回复、一般「修好了」都不算；
+ *   ③ 一条冲突只认最早的那次修复，后来的重复修复不叠加（幂等锚仍是原 episodeId）；
+ *   ④ 修复之后同会话再出现「没守住」，这次修复作废（后来的失败比先前的修复新）。
+ */
+// 修复措辞在句首时的剥离式（用于把「补上了。回归报告已补…」变成「回归报告已补…」）。
+// REPAIRED_STANCE 是「句中任意位置命中」，不能直接拿来 replace —— 那样会把
+// 「已按你说的补齐」里的「已按」也切掉，剩下读不通的半句。
+const LEADING_REPAIR = /^\s*(?:补上了|已按|已对齐|已改|改完|改口)[。．.；;，,\s]*/u;
+
+export function attachRepairs(facts: HistoryFact[], episodes: SoulEpisode[]): HistoryFact[] {
+  const repairedById = new Map<string, boolean>();
+  for (const ep of episodes) repairedById.set(ep.episodeId, episodeRepaired(ep));
+  const failedAfter = (sessionId: string, at: string): boolean =>
+    episodes.some((ep) => {
+      if (ep.sessionId !== sessionId || !(ep.at > at)) return false;
+      const text = cleanFix(ep.outcome ?? "").trim() || cleanFix(ep.agentStance ?? "").trim();
+      return /没守住/u.test(text);
+    });
+  const claimed = new Set<string>();
+  const sorted = [...facts].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const rewritten = new Map<string, HistoryFact>();
+  for (const f of sorted) {
+    if (f.kind !== "conflict" || f.layer !== "relationship") continue;
+    const sessionId = f.sessionId ?? "";
+    if (sessionId === "") continue;
+    const fix = episodes
+      .filter((ep) => ep.sessionId === sessionId && ep.at > f.at && repairedById.get(ep.episodeId) === true)
+      .filter((ep) => !claimed.has(ep.episodeId))
+      .filter((ep) => !failedAfter(sessionId, ep.at))
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))[0];
+    if (!fix) continue;
+    claimed.add(fix.episodeId);
+    // 原文是「<他对我的要求>——<我当时怎么回>」。四态要同时能读到「我当场顶了回去」和
+    // 「后来补上了」：原来直接换掉破折号后半句，冲突那一态就从注入里消失了（本测试端到端
+    // 实测只剩「后来补上了」）。所以保留后半句，在后面接一段修复。
+    const [head = f.text, tail = ""] = f.text.split("——");
+    const raw = (fix.outcomeFull ?? fix.outcome ?? "").trim() || (fix.agentStanceFull ?? fix.agentStance ?? "").trim();
+    // 修复原话常以「补上了。」开头，直接拼会读成「后来补上了：补上了」；剥掉开头那句修复措辞，
+    // 留下真正说明补了什么的部分（只有 outcomeFull/agentStanceFull 才有细节，首句口径只剩三个字）。
+    const detail = raw.replace(LEADING_REPAIR, "").replace(/^[。．.；;，,\s]+/u, "").trim();
+    // 原话整句只有修复措辞（「补上了」三个字、没有细节）时，不再把它当细节拼回去——
+    // 那会读成「后来补上了：补上了」。此时只留「后来补上了」本身。
+    const quote =
+      detail !== ""
+        ? clip(detail, 48)
+        : raw.replace(LEADING_REPAIR, "").trim() === ""
+          ? ""
+          : clip(cleanFix(raw), 48);
+    const after = tail.trim() === "" ? "" : tail.trim() + "；";
+    rewritten.set(f.text + "\u0000" + f.at, {
+      ...f,
+      kind: "repair",
+      text: head + "——" + after + "后来补上了" + (quote === "" ? "" : "：" + quote),
+      episodeIds: [...new Set([...f.episodeIds, fix.episodeId])],
+    });
+  }
+  if (rewritten.size === 0) return facts;
+  return facts.map((f) => rewritten.get(f.text + "\u0000" + f.at) ?? f);
 }
 
 /**
@@ -256,8 +338,30 @@ export function settlePromises(facts: HistoryFact[], episodes: SoulEpisode[]): H
   const promises = facts.filter((f) => f.kind === "promise");
   if (promises.length === 0) return facts;
   const rest = facts.filter((f) => f.kind !== "promise");
+  // 直接对上对象的事件优先归属：一条事件被某个承诺按对象认领后，其它承诺不能再靠
+  // 「同会话」把它算成自己的兑现证据。否则同一个会话里的两件无关的承诺会互相借证据
+  // （goals-e2e 实测：A 的 kept 被 B 的「没守住」顶掉，目标从 done 变 abandoned）。
+  const claimedByObject = new Set<string>();
+  for (const ep of episodes) {
+    const r = referent(ep);
+    if (r === "" || r === "这件事") continue;
+    if (promises.some((p) => p.object === r)) claimedByObject.add(ep.episodeId);
+  }
   const settled = promises.map((p) => {
-    const later = episodes.filter((ep) => ep.at > p.at && referent(ep) === p.object && p.object !== "这件事");
+    // 兑现证据的取法（2026-11-20，41 矩阵 B10 第三层根因）：先认同一个对象；对象对不上时
+    // 认「同一个会话里更晚的事件」。只按 referent 字面相等过滤时，承诺锚是整句 userStance
+    // （如「你昨天说要自己把漏记的三条补进账」）而后续事件抽出的是另一个短语或空串，
+    // 修复证据就在同一个会话里也永远看不见——承诺会一辈子停在 open。
+    // 收紧条件仍在原位：kept 只认 REPAIRED_STANCE，broken 只认「没守住」，不是同会话就算兑现。
+    const later = episodes.filter((ep) => {
+      if (!(ep.at > p.at)) return false;
+      // 「这件事」是抽不出可复用对象时的占位，不参与兑现核对（原来就是这条规则，保留）：
+      // 拿一个泛化词去等同任何后续事件，等于把「随便哪次修复」都算成兑现。
+      if (p.object === "这件事") return false;
+      if (referent(ep) === p.object) return true;
+      if (claimedByObject.has(ep.episodeId)) return false;
+      return typeof p.sessionId === "string" && p.sessionId !== "" && ep.sessionId === p.sessionId;
+    });
     const repairAt = later
       .filter((ep) => episodeRepaired(ep))
       .map((ep) => ep.at)
@@ -270,7 +374,11 @@ export function settlePromises(facts: HistoryFact[], episodes: SoulEpisode[]): H
         const said = cleanFix(ep.agentStance ?? "").trim();
         const aftermath = cleanFix((ep.outcome ?? "").trim() || (ep.agentStance ?? "")).trim();
         const text = aftermath !== "" ? aftermath : said;
-        return ep.object === p.object && text !== "" && /没守住/u.test(text);
+        // 上一步 `later` 已经用 referent(ep) === p.object 过滤过一轮，这里不能再比
+        // episode 行上的 object 列：那是「谁对我提的要求」（人名/空），与承诺的
+        // object（referent，人称「他」或可复用情境）不同源。比错字段的后果是
+        // 「没守住」永远匹配不上 → 承诺一辈子停在 open，broken 一条也长不出来。
+        return text !== "" && /没守住/u.test(text);
       })
       .map((ep) => ep.at)
       .sort()
@@ -408,6 +516,9 @@ export function historyToItems(facts: HistoryFact[], now: string): PersonaItem[]
     evidenceIds: f.episodeIds,
     evidenceDays: [f.at.slice(0, 10)],
     evidenceOrigins: ["episode" as const],
+    // 事件史条目的有效期起点 = 这条事实被那次事件支持的时刻，不是本次 tick 的时刻。
+    // 这里传 f.at 后 valid_from 才与 createdAt 分开，a3 的「valid_from 名不副实」才不是恒真。
+    validFrom: f.at,
     createdAt: now,
     updatedAt: now,
     lastEvidenceAt: f.at,

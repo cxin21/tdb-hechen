@@ -16,6 +16,11 @@ export interface SoulTurnStateInput {
   openLoops: ReadonlyArray<string>;
   /** 校准原始行；没有就不写「把握」，也不写死 high/medium。 */
   calibration?: ReadonlyArray<SoulCalibrationRow>;
+  /**
+   * 跨轮方向（判据 2 前半句「与前几轮相关」）：由 mood-trend.ts 从 soul_mood_events 算出。
+   * 没有就不写——空串/空行会让「几轮都这样」看起来像「这一轮没变化」。
+   */
+  trendLine?: string;
   maxChars?: number;
 }
 
@@ -34,7 +39,17 @@ export function renderSoulTurnState(input: SoulTurnStateInput): SoulTurnStateRes
   const openLoops = input.openLoops.map(oneLine).filter((text) => text !== "").slice(0, OPEN_LOOPS_MAX);
   const pending = openLoops.length > 0 ? `未完的事：${openLoops.join("；")}` : "";
   const mood = input.moodLine.trim();
-  const lines = [mood, pending].filter((line) => line !== "");
+  const trend = oneLine(input.trendLine ?? "");
+  // 顺序：此刻心境 → 这几轮的方向 → 未完的事 → 校准。方向紧跟心境：
+  // 它不是另一件事，是同一件事的时间维度（「偏沉」是几点，「连压三次」是几天）。
+  const lines: string[] = [];
+  if (mood !== "") lines.push(mood);
+  if (pending !== "") lines.push(pending);
+  if (trend !== "") {
+    const withTrend = [mood, trend, pending].filter((line) => line !== "").join("\n");
+    // 预算优先保心境与未完的事：方向句放不下就整句丢（不截半句）。
+    if (withTrend.length <= maxChars) lines.splice(mood === "" ? 0 : 1, 0, trend);
+  }
 
   const calibration = calibrationLinesFromRows(input.calibration ?? [], { maxDomains: 1 })
     .map((line) => oneLine(line.text))

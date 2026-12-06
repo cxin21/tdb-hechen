@@ -1,0 +1,15 @@
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T = { team:'team-2k12lgb650', user:'usr-2m7b1144d9', agent:'agt-2m7buribzz' };
+const q = (sql, ...a) => db.prepare(sql).all(...a);
+console.log('=== relationship 11-18 admit/invalidate distinct item counts ===');
+console.log(JSON.stringify(q("SELECT action, COUNT(*) c, COUNT(DISTINCT item_id) d FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND layer='relationship' AND action IN ('admit','invalidate') AND substr(at,1,10)='2026-11-18' GROUP BY 1", T.team,T.user,T.agent)));
+console.log('=== same item admitted AND invalidated on 11-18 (top 10) ===');
+for (const r of q("SELECT item_id, SUM(action='admit') a, SUM(action='invalidate') i FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND layer='relationship' AND substr(at,1,10)='2026-11-18' GROUP BY 1 ORDER BY a DESC LIMIT 10", T.team,T.user,T.agent)) console.log(r.item_id+' admit='+r.a+' invalidate='+r.i);
+console.log('=== top churned relationship item overall ===');
+for (const r of q("SELECT item_id, COUNT(*) c, COUNT(DISTINCT substr(at,1,10)) days FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND layer='relationship' AND action='admit' GROUP BY 1 ORDER BY c DESC LIMIT 8", T.team,T.user,T.agent)) console.log(r.item_id+' admits='+r.c+' days='+r.days);
+console.log('=== drift rows grouped by item, evidence reuse ===');
+for (const r of q("SELECT item_id, COUNT(*) c, COUNT(DISTINCT evidence_json) de FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND action='drift' GROUP BY 1 HAVING c>1 ORDER BY c DESC LIMIT 12", T.team,T.user,T.agent)) console.log(r.item_id+' drifts='+r.c+' distinctEvidence='+r.de);
+console.log('=== drift row sequence for one item ===');
+const hit = q("SELECT item_id, COUNT(*) c FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND action='drift' GROUP BY 1 ORDER BY c DESC LIMIT 1", T.team,T.user,T.agent)[0];
+if (hit) for (const r of q("SELECT at, layer, action, reason, evidence_json FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND item_id=? ORDER BY at", T.team,T.user,T.agent,hit.item_id)) console.log(r.at+' '+r.layer+' '+r.action+' | '+String(r.reason).slice(0,80)+' | '+String(r.evidence_json).slice(0,120));

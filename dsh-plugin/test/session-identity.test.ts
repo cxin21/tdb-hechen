@@ -9,6 +9,8 @@ import {
   isCandidatesFailure,
   isCandidatesTransportSkip,
   isStaleForRetry,
+  isDeclinedBinding,
+  isOpenDecline,
   isProvisionalDecline,
   isUnresolvedBinding,
   SessionIdentityStore,
@@ -28,6 +30,11 @@ describe('cardClearedSource（r26e-a1：清卡归因只在一处判）', () => {
     expect(cardClearedSource({})).toBe('unconfigured');
   });
   it('根本没有绑定 = 配置缺口（旧实现记成「用户不关联」）', () => {
+    // 旧行没有 associate：空三元组 + user-declined 就是用户的决定，不是配置缺口。
+    expect(cardClearedSource({
+      source: 'user-declined', teamId: '', agentId: '', userId: '',
+    })).toBe('declined');
+    expect(cardClearedSource({ source: 'skipped', teamId: '', agentId: '', userId: '' })).toBe('unconfigured');
     expect(cardClearedSource(undefined)).toBe('unconfigured');
   });
 });
@@ -142,6 +149,21 @@ describe('session identity store', () => {
     // I1 must survive a process restart: the freeze flag is what stops a restored
     // conversation from being re-resolved into a different agent's library.
     expect(second.get('sess-1')?.committedAt).toBe(1);
+  });
+
+  it('associate:false survives a restart (otherwise 「本次不关联」 reads as a config gap)', () => {
+    const statePath = tempStatePath();
+    const first = new SessionIdentityStore({ statePath });
+    first.set('sess-declined', {
+      teamId: '', agentId: '', userId: '', source: 'user-declined', associate: false, at: 1, committedAt: 1,
+    });
+
+    const second = new SessionIdentityStore({ statePath });
+    // 生产现场：200 行 0 个 associate —— load() 漏拷这个字段，下一次 persist
+    // 就把整份文件按没有 associate 重写，字段被自己的往返擦掉了。
+    expect(second.get('sess-declined')?.associate).toBe(false);
+    expect(cardClearedSource(second.get('sess-declined'))).toBe('declined');
+    expect(isDeclinedBinding(second.get('sess-declined')!)).toBe(true);
   });
 
   it('keeps a legacy row without committedAt unfrozen (so it still gets its one heal)', () => {
@@ -809,7 +831,11 @@ describe('unresolved 绑定：空三元组不等于「用户选了本次不关�
 
   it('绑定写入时把 agent 的显示名一起冻结（I3：之后 core 不答也能画出名字）', async () => {
     let up = true;
+    // V-3（2026-11-27）：候选读有 5 分钟缓存，所以「core 挂了」这件事要等缓存
+    // 过期才看得见。用可注入的时钟把它推过去，否则测的是缓存而不是回落。
+    let clock = 1_000_000;
     const h = harness({
+      now: () => clock,
       agents: [{ agentId: 'agt-a', name: '青禾' }],
       candidates: async () => (up
         ? { kind: 'ok', userId: 'usr-a', teams: [{ teamId: 'team-a' }], agents: [{ agentId: 'agt-a', name: '青禾' }] }
@@ -823,6 +849,7 @@ describe('unresolved 绑定：空三元组不等于「用户选了本次不关�
     // 2026-11-22 11:34: the chip painted 「TDB 记忆 · agt-3i8k22f496」for exactly
     // this case, because the label only ever existed in the candidates payload.
     up = false;
+    clock += 6 * 60 * 1000;
     const state = await h.installed.describe('sess-1');
     expect(state.status).toBe('failed');
     expect(state.bound?.agentLabel).toBe('青禾 (agt-a)');
@@ -902,6 +929,39 @@ describe('unresolved 绑定：空三元组不等于「用户选了本次不关�
     // The first turn resolved (2 attempts at most); later turns just read the row.
     expect(calls).toBe(strikes);
     expect(h.store.get('sess-1')).toMatchObject({ source: 'skipped', teamId: '' });
+  });
+
+  it('旧版本写下的开放拒绝行仍然可编辑：committed 的仍然只读', async () => {
+    const h = harness();
+    // 旧 build 的现场：空三元组 + user-declined，没有 associate，也没有
+    // committedAt。用户看到的是点不开的「未关联」——这一条就是那个洞。
+    h.store.set('sess-open', {
+      teamId: '', agentId: '', userId: '', source: 'user-declined',
+      reason: 'user chose 否，本次不关联', at: NOW,
+    });
+
+    const state = await h.installed.describe('sess-open');
+    expect(state.editable).toBe(true);
+    expect(state.declined).toBe(true);
+    // 不是「解析失败」：那会把用户自己的答案说成核心服务的故障。
+    expect(state.unresolved).toBeUndefined();
+
+    // 现在换主意：点一个 agent，首轮就按新的答案落。
+    expect(h.installed.choose('sess-open', { teamId: 'team-a', agentId: 'agt-a' })).toBe(true);
+    await h.step('sess-open');
+    expect(h.store.get('sess-open')).toMatchObject({
+      teamId: 'team-a', agentId: 'agt-a', userId: 'usr-a', source: 'chip',
+    });
+
+    // 冻结过的拒绝（新 build 写的）仍是终局：chip 点不动。
+    h.store.set('sess-shut', {
+      teamId: '', agentId: '', userId: '', source: 'user-declined', associate: false,
+      at: NOW, committedAt: NOW,
+    });
+    const shut = await h.installed.describe('sess-shut');
+    expect(shut.editable).toBeUndefined();
+    expect(shut.declined).toBeUndefined();
+    expect(h.installed.choose('sess-shut', { teamId: 'team-a', agentId: 'agt-a' })).toBe(false);
   });
 
   it('用户显式「本次不关联」之后不会被退避重试翻案', async () => {

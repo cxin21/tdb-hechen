@@ -40,6 +40,8 @@ ADD / UPDATE / INVALIDATE / NOOP。滑出窗口不再 `freeze`，改写 `validTo
 
 Panel 表单只写「属于人物设定的部分」（名称/自称/形象/说话方式/使命/种子特质/红线），落 `meta_agent_persona`；经历只**缓慢影响**这些设定（不是覆盖、不是否决）。红线双源：声明行（随表单 retire）+ 用户拍板原话（只 append）。
 
+**2026-11-24 补充（P2 第 2 条）：生活面分两层。** 「她喜欢什么／受不了什么／平常在干什么」这两层必须分开存：声明层仍是人填的 `meta_agent_persona.likes/dislikes/routine`（外生，她是被设定的）；观察层是新增的 `soul_agent_life`（内生，从她自己在 episode 里说过的话里抽）。同栏两层都有时卡面只印声明层——**人写的那句优先于看出来的那句**，因为声明是她被赋予的边界，观察只是倾向。观察层的准入只靠一条：每条 statement 必须能在她那句话里找到逐字 evidence（`agentStanceFull → agentStance → outcomeFull → outcome`），抽不到就丢，宁可这栏空着也不猜。
+
 ### D6 清库重生
 
 改造前数据一律丢弃（`soul_*` 全清、`episodeWatermark` 写清库时刻）；不做兼容读取、不做迁移。退役面：`core_pending`/提案通道、`core_values`、`anchor_growth_state`、`slot-import`、`soulMaintenance.enabled`、`role_prompt`/`rules_prompt`、插件 `volatile.soul.*`。

@@ -24,6 +24,21 @@
  * L0 by the other (self-poisoning). Same literals, same thresholds, one place.
  */
 export const INJECTION_TEXT_MARKERS = [
+  // 2026-11-26（用户 m00510）五段式新标题：记忆 / WiKi / 人物档案。
+  '## 【记忆召回】',
+  '## 【WiKi召回】',
+  '## 【人物档案召回】',
+  // 2026-11-27（用户 m01230）：第四、五段改成每轮实时，进的是**用户消息**里的
+  // volatile 块。记忆段为空时它们可能排到块首，必须也被认成自家注入，
+  // 否则会被写回 L0（把人格卡当用户发言学进去）。
+  // 2026-11-27（用户 m00802「改成第二人称吧，包括召回段的」）：节名换成
+  // 你的性格 / 你当前的情绪；旧标题保留——历史 L0 里已有旧块，回溯还得认。
+  '## 【你的性格】',
+  '## 【你当前的情绪】',
+  '## 【我的性格】',
+  '## 【我当前的情绪】',
+  // 以下四条是旧形态与别的客户端仍可能出现的头，不能删：
+  // 历史 L0 里已有这些块，任何重放/回溯都还得认得出来。
   '【agemem 记忆提示】',
   '<relevant-memories>',
   '<team-wiki>',
@@ -38,11 +53,6 @@ export const INJECTED_KIND = 'plugin:tdb-agemem-dsh';
 
 /** Every injected message id this plugin emits starts with this prefix. */
 export const AGEMEM_MESSAGE_ID_PREFIX = 'agemem-';
-
-/** Marker list as a mutable view (callers never mutate it; tests compare it). */
-export function injectionTextMarkers(): readonly string[] {
-  return INJECTION_TEXT_MARKERS;
-}
 
 // ── detection rule (mirror of MemoryCore/src/gateway/injection-guard.ts) ─────
 //

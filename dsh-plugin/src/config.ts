@@ -142,6 +142,23 @@ export interface HeadPackConfig {
    * than one. Budget is per line — a line that does not fit is dropped whole.
    */
   l2Chars: number;
+  /**
+   * Inject the v3 narrative (persona.md verbatim) as the head pack's persona
+   * segment. DEFAULT OFF since 2026-11-22.
+   *
+   * Why off: a live session carried the persona TWICE — the v13 card's identity
+   * segment at order 1 (second person, imperatives, a reader note) and this
+   * ~5.4k narrative at the very end of the prompt (# User Narrative Profile,
+   * third person, Chapter 1..4, emoji headings, a URL-encoded
+   * persona-evolution comment). Two channels for one persona means every model
+   * gets two different answers to "who am I", and prose wins by sheer recency.
+   * The card is the channel with a budget, a reader note and one binding
+   * instant; the narrative has none of those.
+   *
+   * Turning it on is a deliberate regression switch: persona.md then rides along
+   * with whatever it contains, generation scaffolding included.
+   */
+  personaLegacy: boolean;
 }
 
 export interface VolatileConfig {
@@ -178,17 +195,17 @@ export interface VolatileConfig {
   recallTimeoutMs: number;
   /** `<team-wiki>` segment derived from this turn (task-74). */
   wiki: VolatileWikiConfig;
-  /** `<knowledge_tools>` segment derived from this turn (task-97). */
-  knowledge: VolatileKnowledgeConfig;
 }
 
 /**
  * Wiki segment. Defaults mirror `dsh-plugin/src/wiki-segment.ts`
- * (`resolveWikiSegmentConfig` re-clamps whatever we pass), but the OFF
- * default is ours: `/v3/wiki/search` has never answered on the 8420 build
- * (probe: 404 on every call), so enabling it by default buys one failed
- * request per turn. Flip it on when the core route ships; the segment is
- * fail-open either way (`fail=http_404` in the debug line).
+ * (`resolveWikiSegmentConfig` re-clamps whatever we pass).
+ *
+ * 2026-11-26：缺省从 OFF 改成 ON。原来的理由（「`/v3/wiki/search` 在 8420 上从没
+ * 应答过，每次探测都 404」）已被实测否定——带 body 三元组的
+ * `POST /v3/wiki/search` 回 code 0 且 results 非空（absScore 可用）。五段式把
+ * WiKi召回 列为固定第二段，这一段开着才有内容；段本身仍然完全 fail-open
+ * （`fail=http_404` 只出现在 debug 行里）。
  */
 export interface VolatileWikiConfig {
   enabled: boolean;
@@ -200,17 +217,6 @@ export interface VolatileWikiConfig {
   minScore: number;
   /** Own ceiling for the block, in characters; further clamped by the block budget. */
   maxChars: number;
-  /** Per-call round-trip budget. */
-  timeoutMs: number;
-}
-
-/** Team knowledge resources (`/v3/knowledge/list`) listed to the model. */
-export interface VolatileKnowledgeConfig {
-  enabled: boolean;
-  /** Own ceiling for the block, in characters; 0 injects nothing. */
-  maxChars: number;
-  /** How many resources may be rendered (1..32). */
-  maxResources: number;
   /** Per-call round-trip budget. */
   timeoutMs: number;
 }
@@ -228,6 +234,17 @@ export interface WritebackConfig {
   outboxPath: string;
   maxAttempts: number;
   retryMs: number;
+  /**
+   * Per-write budget for the two writeback routes (L0 and the skill feed).
+   * Deliberately separate from `server.requestTimeoutMs`: the read budget is
+   * tuned for cold embedding model loads, while a write queued behind an
+   * embedding/extractor pass on the SAME event loop can take far longer.
+   * Measured locally: `/v3/conversation/add` is 0.4-0.8s warm, but a write
+   * that collided with a cold extractor took 19880ms once. At a 10s budget
+   * every such collision dead-lettered the whole turn (950 rows in one
+   * outbox.dead.jsonl), so writes get their own, wider clock.
+   */
+  timeoutMs: number;
   /**
    * Per-message content cap. Configurable, but the core rejects a longer block
    * with a 400 for the whole batch (schema max 8192), so the value is clamped
@@ -250,11 +267,21 @@ export interface WritebackConfig {
    * (wrong URL on another host, dead gateway, revoked key) would otherwise
    * append every turn to the JSONL forever and grow without bound. Once either
    * bound is crossed the OLDEST queued turns are dropped and a single warn
-   * reports the cumulative count. Dead letters are never trimmed by this.
+   * reports the cumulative count. Dead letters are governed by the two bounds
+   * below, never by this guard.
    */
   maxOutboxEntries: number;
   /** Byte bound for the outbox file as a whole; see maxOutboxEntries. */
   maxOutboxBytes: number;
+  /**
+   * 死信文件条数上限，超出时丢最旧的死信行（缺省 2000）。死信是回灌的唯一来
+   * 源，所以 payload 必须留着；但文件本身要有界——2026-11-27 之前它 never
+   * trimmed，实测长到 347 MB / 1663 行，每次进程启动第一次查重整份读入并逐行
+   * JSON.parse。
+   */
+  maxDeadEntries: number;
+  /** 死信文件字节上限，超出时丢最旧（缺省 8 MB）；与 maxDeadEntries 谁先到谁生效。 */
+  maxDeadBytes: number;
 }
 
 export interface ToolsConfig {
@@ -332,8 +359,6 @@ export interface SkillConfig {
   enabled: boolean;
   /** Expose the six WRITE tools to the model (off = read-only). */
   allowLlmWrite: boolean;
-  /** Character cap for the `<available_skills>` head-pack segment. */
-  headPackChars: number;
   /** Default top_k for skill_search. */
   searchTopK: number;
   /** Cap for text handed back by one tool result (skill_view is 30K+). */
@@ -418,39 +443,40 @@ export const DEFAULT_CONFIG: AgememConfig = {
     includeScenarioIndex: true,
     // 3000: the measured 14-scene index renders ~2400 chars with summaries.
     l2Chars: 3000,
+    // Off: the persona rides in the v13 card only (see HeadPackConfig.personaLegacy).
+    personaLegacy: false,
   },
   volatile: {
     enabled: true,
     // 6000 chars per turn = ~900 memory + ~700 segments, with headroom for a
     // long memory turn; entries are clipped to 360 chars before budgeting.
     maxChars: 6000,
-    // Deliberately below the core's cold-start cost: the volatile block rides in
-    // pre-step, so losing one turn's injection beats stalling the step.
-    timeoutMs: 3000,
+    // 8000ms（2026-11-27，用户 m01704 报障 / m01874 授权）：实测冷启动首轮
+    // POST /v3/recall 要 3.5s，旧的 3000 直接超时，于是新会话开头十几轮注入全被
+    // 静默丢弃（turn-drop 之前连日志都没有）。热起来之后是 0.36s，所以这个预算
+    // 只在冷启动那几轮真正被用满；它仍然是「宁可丢一轮也别卡住这一步」——只是
+    // 把阈值放在冷启动之上，而不是之下。
+    timeoutMs: 8000,
     recall: true,
     recallMaxResults: 3,
-    // Covers the measured 1250-2255ms distribution (~90th percentile); the tail
-    // and the 5s cold start fail open into atomic/search, leaving 500ms of the
-    // 3000ms volatile budget for that fallback (agent/created prewarm exists to
-    // make the cold start rare).
-    recallTimeoutMs: 2500,
+    // 2026-11-27（不降级 · 召回正确性）：2500 → 4000。
+    // 依据是当前代际的 recall journal（82 轮）而不是旧注释里的估算：total
+    // p50=1787ms、p90=3228ms，>2500ms 的占 22.7%。旧值意味着**接近四分之一的
+    // 轮次**会把一次正在成功的 /v3/recall 亲手掐断，然后走 atomic/search 兜底——
+    // 实测那条兜底 mean 2.52s（比 recall 本身还慢），而且它只有一条腿：丢掉分层
+    // 合并、人格段、场景段。也就是说旧值是「更慢 + 更差」，两头都输。
+    // 4000ms 覆盖到 p90 以上，让这一批轮次一次拿全；它仍小于 volatile.timeoutMs
+    // （8000），给兜底留出 4000ms（atomic 实测最长 3.62s，不会因为预算不够而
+    // 整块被丢）。代价只有 >4000ms 的极少数轮次（当前 2/66）多等，而那批本来
+    // 也已经降级。
+    recallTimeoutMs: 4000,
     wiki: {
-      // Off by default: see VolatileWikiConfig. Fail-open makes enabling it
-      // safe, but a route that 404s is still one request per turn.
-      enabled: false,
+      // 2026-11-26：缺省开（五段式的 WiKi召回 段）。见 VolatileWikiConfig。
+      enabled: true,
       topK: 3,
       perWikiLimit: 4,
       minScore: 0.02,
       maxChars: 800,
-      timeoutMs: 2500,
-    },
-    knowledge: {
-      // ON by default: `/v3/knowledge/list` answered 200 in 7ms on 8420
-      // (measured 2026-11-01 02:05, 1 resource). The block is budget-bound,
-      // so an empty team costs one cheap list call per turn.
-      enabled: true,
-      maxChars: 3000,
-      maxResources: 8,
       timeoutMs: 2500,
     },
   },
@@ -461,6 +487,9 @@ export const DEFAULT_CONFIG: AgememConfig = {
     outboxPath: '',
     maxAttempts: 8,
     retryMs: 30000,
+    // 25s: above the one measured 19.9s collision, still inside the 10-minute
+    // server-side L0 dedupe window so a replayed write cannot double-count.
+    timeoutMs: 25000,
     // Core hard limits (see wire-limits.ts); the outbox used to write 20000-char
     // blocks, which the core answered with a 400 on every retry until the turn
     // dead-lettered and both sides of the exchange were lost.
@@ -471,6 +500,10 @@ export const DEFAULT_CONFIG: AgememConfig = {
     // and to rewrite on every flush.
     maxOutboxEntries: 500,
     maxOutboxBytes: 20 * 1024 * 1024,
+    // Dead letters are an audit trail, not a second copy of the queue: keep
+    // enough of them to replay a long core outage, but never grow unbounded.
+    maxDeadEntries: 2000,
+    maxDeadBytes: 8 * 1024 * 1024,
   },
   tools: {
     enabled: true,
@@ -492,8 +525,6 @@ export const DEFAULT_CONFIG: AgememConfig = {
     enabled: true,
     // Destructive (create/patch/delete on shared team skills): opt-in.
     allowLlmWrite: false,
-    // 8000 chars is the core's default listing budget and renders ~90 skills.
-    headPackChars: 8000,
     searchTopK: 10,
     // skill_view measured 30318 chars for one real head; 20000 keeps a whole
     // procedure in context while leaving the rest reachable via skill_files_read.
@@ -592,8 +623,7 @@ function cloneDefaults(): AgememConfig {
     volatile: {
       ...DEFAULT_CONFIG.volatile,
       wiki: { ...DEFAULT_CONFIG.volatile.wiki },
-      knowledge: { ...DEFAULT_CONFIG.volatile.knowledge },
-    },
+      },
     writeback: { ...DEFAULT_CONFIG.writeback },
     tools: { ...DEFAULT_CONFIG.tools },
     identity: { ...DEFAULT_CONFIG.identity },
@@ -665,18 +695,14 @@ export function normalizeConfig(raw: unknown, env: Record<string, string | undef
     VOLATILE_MIN_CHARS,
     VOLATILE_MAX_CHARS,
   ));
-  // Wiki/knowledge segment ceilings: clamped so a typo cannot starve the memory
-  // block (both share `volatile.maxChars` through the remainder).
+  // Wiki segment ceilings: clamped so a typo cannot starve the memory block
+  // (both share `volatile.maxChars` through the remainder).
   const wiki = volatile.wiki;
   wiki.topK = Math.floor(pickNumber(wiki.topK, DEFAULT_CONFIG.volatile.wiki.topK, 1, 20));
   wiki.perWikiLimit = Math.floor(pickNumber(wiki.perWikiLimit, DEFAULT_CONFIG.volatile.wiki.perWikiLimit, 1, 20));
   wiki.minScore = pickNumber(wiki.minScore, DEFAULT_CONFIG.volatile.wiki.minScore, 0, 10);
   wiki.maxChars = Math.floor(pickNumber(wiki.maxChars, DEFAULT_CONFIG.volatile.wiki.maxChars, 0, 2000));
   wiki.timeoutMs = Math.max(TIME_FLOOR_MS, Math.floor(wiki.timeoutMs));
-  const knowledge = volatile.knowledge;
-  knowledge.maxChars = Math.floor(pickNumber(knowledge.maxChars, DEFAULT_CONFIG.volatile.knowledge.maxChars, 0, 3000));
-  knowledge.maxResources = Math.floor(pickNumber(knowledge.maxResources, DEFAULT_CONFIG.volatile.knowledge.maxResources, 1, 32));
-  knowledge.timeoutMs = Math.max(TIME_FLOOR_MS, Math.floor(knowledge.timeoutMs));
   // A whitespace-only token would match every turn; EMPTY is equally unusable
   // (hasTriggerToken returns false for it), so both fall back to the default
   // instead of silently disabling the section.
@@ -697,11 +723,13 @@ export function normalizeConfig(raw: unknown, env: Record<string, string | undef
   if (typeof identity.statePath !== 'string') identity.statePath = DEFAULT_CONFIG.identity.statePath;
   identity.statePath = typeof identity.statePath === 'string' ? identity.statePath.trim() : '';
   const skill = mergeSection(DEFAULT_CONFIG.skill, raw.skill, warnings, 'skill.');
-  skill.headPackChars = Math.floor(pickNumber(skill.headPackChars, DEFAULT_CONFIG.skill.headPackChars, 0, 64000));
   skill.searchTopK = Math.floor(pickNumber(skill.searchTopK, DEFAULT_CONFIG.skill.searchTopK, 1, 50));
   skill.maxResultChars = Math.floor(pickNumber(skill.maxResultChars, DEFAULT_CONFIG.skill.maxResultChars, 1000, 60000));
   skill.timeoutMs = Math.max(TIME_FLOOR_MS, Math.floor(skill.timeoutMs));
   writeback.retryMs = Math.max(TIME_FLOOR_MS, Math.floor(writeback.retryMs));
+  // Bounded like every other timeout: below 1s a write could not even reach a
+  // warm core, and 120s is already past the point where the turn is stale.
+  writeback.timeoutMs = Math.floor(pickNumber(writeback.timeoutMs, DEFAULT_CONFIG.writeback.timeoutMs, 1000, 120_000));
   // Hard caps, not just defaults: exceeding either one makes the core reject the
   // whole batch, which is exactly the failure this config exists to prevent.
   writeback.maxMessageChars = pickNumber(
@@ -727,6 +755,18 @@ export function normalizeConfig(raw: unknown, env: Record<string, string | undef
   writeback.maxOutboxBytes = Math.floor(pickNumber(
     writeback.maxOutboxBytes,
     DEFAULT_CONFIG.writeback.maxOutboxBytes,
+    1024,
+    1_000_000_000,
+  ));
+  writeback.maxDeadEntries = Math.floor(pickNumber(
+    writeback.maxDeadEntries,
+    DEFAULT_CONFIG.writeback.maxDeadEntries,
+    1,
+    100_000,
+  ));
+  writeback.maxDeadBytes = Math.floor(pickNumber(
+    writeback.maxDeadBytes,
+    DEFAULT_CONFIG.writeback.maxDeadBytes,
     1024,
     1_000_000_000,
   ));

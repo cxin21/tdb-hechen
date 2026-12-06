@@ -544,7 +544,7 @@ export default function SoulStation() {
               type="button"
               className="stk-btn"
               data-testid="back-to-overview"
-              onClick={() => nav('/')}
+              onClick={() => nav('/starmap')}
             >
               返回全景
             </button>

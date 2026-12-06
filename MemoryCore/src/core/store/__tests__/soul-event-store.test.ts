@@ -179,6 +179,9 @@ describe("写入：一次事务落全", () => {
       title: "接口定稿",
       user_stance: "要求参数化",
       agent_stance: "已参数化",
+      // B10（2026-11-20）：全文列在 chat 行上，缺省空串（这条用例没给全文）。
+      agent_stance_full: "",
+      outcome_full: "",
       cost: "一次往返",
       valence: 0.4,
       arousal: 0.2,
@@ -631,6 +634,8 @@ describe("子表 upsert：整行覆盖", () => {
       title: "新标题",
       user_stance: "",
       agent_stance: "",
+      agent_stance_full: "",
+      outcome_full: "",
       cost: "",
       valence: 0,
       arousal: 0,

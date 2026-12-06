@@ -1,0 +1,14 @@
+const fs=require('node:fs');
+const rd=(f)=>{const s=JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/'+f,'utf8'));return s.data??s;};
+const a=rd('stats-now.json'), b=rd('stats-test.json');
+console.log('default includeTest', a.plugin.includeTest, 'testRows', JSON.stringify(a.plugin.testRows));
+console.log('inctest includeTest', b.plugin.includeTest, 'testRows', JSON.stringify(b.plugin.testRows));
+const need=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const chk=[];
+for (const k of ['pairs','proof','excluded','plugin','embodiment']) chk.push(k+'='+need(a,k));
+console.log('top-level present', chk.join(' '));
+console.log('pairs keys', Object.keys(a.pairs).join(','));
+console.log('proof keys', Object.keys(a.proof).join(','));
+console.log('plugin.byReason', JSON.stringify(a.plugin.byReason));
+console.log('usage keys', Object.keys(a.usage).join(','));
+console.log('lastCard', JSON.stringify(a.lastCard));

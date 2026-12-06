@@ -200,7 +200,8 @@ describe("P6 / t20 端到端：老库 0 章 → 补事件 → 成章", () => {
 
     // 4) 卡面能读到这段自传，且「最近」块带事件 id。
     const card = await assembleSoulCard({ store, tenant: TENANT, persist: false });
-    expect(card.text).toContain(String(chapter.title));
+    // ADR-0030 D2：卡面只留三段锚，自传留在「最近」块里；读数换到块文本。
+    expect(card.blocks.find((b) => b.id === "recent")?.text ?? "").toContain(String(chapter.title));
     const recentBlock = card.blocks.find((b) => b.id === "recent");
     expect(recentBlock?.evidenceIds ?? []).toEqual(expect.arrayContaining(["ep-fix", "ep-decide"]));
 

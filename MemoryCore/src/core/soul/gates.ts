@@ -69,10 +69,38 @@ const ARTIFACT_PATTERNS: RegExp[] = [
   /\b(?:this|that|current|last)\s+(?:task|ticket|round|sprint|session|pr|issue)\b/iu,
 ];
 
+/**
+ * P4（2026-11-23）：生活具体性白名单。外部人格卡（大肥鱼 / 铃兰纪）里，
+ * 「白米饭没有之一」「追剧追到半夜」「刚看到一只猫」正是「像一个具体的人」的证据；
+ * 这些词本身不带任何任务信息，却常与「两块」「三顿」这类数量词同现，
+ * 会被下面的比例/版本/hex 判据读成任务锚。
+ */
+const LIFE_SPECIFIC_PATTERNS: RegExp[] = [
+  /(?:白米饭|米饭|追剧|看番|打游戏|上分|通关|抽卡|表情包|刚睡醒|睡醒|起床|在吃饭|刚吃完|饿了|外卖|下雨|天气|好晒|好冷|好热)/u,
+  /(?:猫|狗|小动物|窗台|路边|楼下|街上)/u,
+  /(?:好耶|笑死|绝了|离谱|真的假的|emmm|哈哈哈|嘿嘿|啊啊啊)/iu,
+];
+
+/**
+ * 只在「已命中生活具体性」时才豁免的判据：版本号 / 比例 / 百分比 / hex。
+ * 用 source 字符串比对而不是 RegExp 对象：ARTIFACT_PATTERNS 里是另一批同源对象，
+ * Set<RegExp>.has 走引用相等，永远 false —— 那样这份白名单等于没写。
+ */
+const LENIENT_WHEN_LIFE = new Set<number>([
+  3, // 7–40 位 hex
+  4, // 版本号 v1.2.3
+  5, // 比例 1/2
+  6, // 百分比 50%
+]);
+
 /** 各人格层的「一句话讲得完」上限（字符）。超出=在讲一段经历，不是一条取舍。 */
 export const PERSONA_SHAPE_MAX_CHARS: Record<SoulLayer, number> = {
   voice: 120,
-  identity: 90,
+  // P4（2026-11-23）：90 → 160。90 字只够写「我是一个把复杂东西讲清楚的人」这种自我评价，
+  // 写不下「被夸的时候我先嘴硬一句，等对方笑了才承认」这种带情境与反应的人格句——
+  // 外部人格卡（大肥鱼 / 铃兰纪）的每一条设定都在 100–160 字这一档。放宽只对 identity，
+  // values/boundary/relationship 的上限不动：它们的判据（取舍/禁令/原话）本来就短。
+  identity: 160,
   self: 120,
   values: 110,
   boundary: 120,
@@ -114,7 +142,17 @@ export function personaShape(
   if (len > max) {
     return { pass: false, detail: `${s.length} 字符（折算 ${len} 字）> 形态上限 ${max}（叙事，不是一句话取舍）` };
   }
-  for (const re of ARTIFACT_PATTERNS) {
+  // P4（2026-11-23）：生活具体性不是任务具体性。外部人格卡里「白米饭」「追剧」「刚看到一只猫」
+  // 这类词正是「像一个具体的人」的证据，而 ARTIFACT_PATTERNS 里「数字/数字」「百分比」
+  // 这类判据会顺手把它们身边的人称/数量词读成任务锚。命中生活词时只跳过**可疑度最低**的
+  // 那几条（比例/百分比/版本号/hex），文件路径、扩展名、工具词、周期词一律照拦——
+  // 生活词不能变成「带一个白米饭就能夹带路径」的后门。
+  const lifeSpecific = LIFE_SPECIFIC_PATTERNS.some((re) => re.test(s));
+  // 白名单按**下标**登记：ARTIFACT_PATTERNS 是模块级常量，引用比较也能用，
+  // 但下标写法会在表里插一条判据时立刻错位（插入后测试红），而不是静默豁免错的那一条。
+  for (let i = 0; i < ARTIFACT_PATTERNS.length; i += 1) {
+    if (lifeSpecific && LENIENT_WHEN_LIFE.has(i)) continue;
+    const re = ARTIFACT_PATTERNS[i];
     const m = re.exec(s);
     if (m) return { pass: false, matched: m[0], detail: `含任务锚「${m[0]}」，换项目/换工具即不成立` };
   }
@@ -310,6 +348,58 @@ const BOUNDARY_PATTERNS: RegExp[] = [
   /\b(?:never|must not|must never|forbidden|not allowed|red line|under no circumstances)\b/iu,
 ];
 
+/**
+ * 裸禁令：句首「不+动作」。BOUNDARY_PATTERNS 只认「绝不/严禁」这类强调词，
+ * 于是生产上三条真红线——「不编造没验证过的数据」「不替用户做承诺」「不假装知道未采集的事实」——
+ * 一条都没被认成 boundary，全被当成「有取舍的价值」或直接丢掉。
+ * 这里只认动词白名单，不认任意「不…」：否则「我不认照记忆写出来的结论」这种立场句会被抢走。
+ * 八面标准 C4（禁向清单）要的就是这一种形态：短、无代价、说清「我不做什么」。
+ */
+const BARE_PROHIBITION_VERBS =
+  "写|做|碰|动|编|造|替|假装|承诺|泄露|传|爬|刷|删|跳过|绕过|糊弄|装|瞎|乱|夸大|美化|隐瞒|剽窃|抄|猜|臆|编造|伪造|滥用|绕过";
+const BARE_PROHIBITION_PATTERNS: RegExp[] = [
+  new RegExp(`^(?:不|别|不要|不许|不能|不准|不会)(?:${BARE_PROHIBITION_VERBS})`, "u"),
+  // 「不在没跑过的情况下说「过了」」这类：不 + 在…情况下/的时候。
+  // 只认带条件状语的「不在」，裸的「不在」多为位置描述（「不在工位」），不抢。
+  /^(?:不|绝不|永不)在[^，。；]{1,20}?(?:情况下|的时候|时|的场合)/u,
+  /^(?:don't|do not|never)\s+\w+/iu,
+];
+
+/**
+ * 反应规则：条件 → 可观察的反应。
+ *
+ * 2026-11-23 反证（八面标准 B1/B4）：现准入只奖励「宁可…也不…」这类取舍命题，
+ * 11 种真正像人的形态（反应规则/口癖/物件/习惯/形象/禁向）在实验里全部被拒——
+ * 「被错怪时，我先贴根因，不先辩解。」判 dilemma_missing 归 method。
+ * 但人格最可判的部分恰恰是这一种：给定情境下会怎么做，是条件分布，不是命题。
+ * 判定要求两头都在：**先有条件**（被…时／当…时／每次／一…就／遇到），
+ * **再有可观察的动作**（先/就/会/马上 + 具体动词，或一句原话）。
+ * 只有条件没有动作 = 场景描述；只有动作没有条件 = 方法条目。两头都在才放行。
+ */
+const REACTION_CONDITION_PATTERNS: RegExp[] = [
+  /(?:被[^，。；]{1,16}?(?:的时候|时)|当[^，。；]{1,16}?(?:的时候|时)|每次|每逢|每当|一(?:被|听到|看到|遇到|说到))/u,
+  /(?:遇到|碰见|碰上|有人(?:说|问|催|夸|骂|误会|错怪))/u,
+  /(?:如果|要是|万一)[^，。；]{1,16}?[，,]?(?:我)?(?:就|会|先)/u,
+  /\b(?:when|whenever|if)\b[^.;]{1,40}?\bI\b/iu,
+];
+const REACTION_ACTION_PATTERNS: RegExp[] = [
+  /(?:先|就|会|马上|立刻|第一件事|照旧|照例|习惯)(?:[^，。；]{0,10}?)(?:把|要|说|问|贴|交|跑|停|记|拿|翻|收|放|推|写|看|笑|点头|摇头|沉默|回|答|承认|认|拒绝|不)/u,
+  /[「『“][^」』”]{2,}[」』”]/u,
+  /\b(?:I|then I)\b[^.;]{0,20}\b(?:first|then|say|ask|check|stop|run|hand|admit)\b/iu,
+];
+
+/** 反应规则：条件 + 可观察动作，两头都在。 */
+export function isReactionRule(text: string): boolean {
+  const s = stripBullet(text);
+  if (s === "") return false;
+  return firstMatch(s, REACTION_CONDITION_PATTERNS) !== undefined && firstMatch(s, REACTION_ACTION_PATTERNS) !== undefined;
+}
+
+/** 裸禁令判定（与 looksBoundary 并列，不取代它）。 */
+export function isBareProhibition(text: string): boolean {
+  return firstMatch(stripBullet(text), BARE_PROHIBITION_PATTERNS) !== undefined;
+}
+
 export function firstMatch(text: string, patterns: RegExp[]): string | undefined {
   for (const p of patterns) {
     const m = p.exec(text);
@@ -345,7 +435,8 @@ export function isTraitSentence(text: string): boolean {
 }
 
 export function looksBoundary(text: string): boolean {
-  return firstMatch(text, BOUNDARY_PATTERNS) !== undefined;
+  if (firstMatch(text, BOUNDARY_PATTERNS) !== undefined) return true;
+  return isBareProhibition(text);
 }
 
 /* —— 正向判据的确定性词面（与 episode.ts 的标记组同源，但判据只看「这一句话里有没有」）—— */
@@ -622,6 +713,14 @@ export function classifyLine(text: string, legacy = false, config?: SoulMaintena
     reports.push({ pass: true, code: "ok", detail: "含取舍/两难结构" });
     return { layer: "values", reports };
   }
+  // 反应规则（B1/B4）：条件 → 可观察反应。它没有取舍词，但它是人格里最可判的一层
+  // （PersonaGym 的 Expected Action、CharacterEval 的 Persona-Behavior 都在量这一层）。
+  if (isReactionRule(s)) {
+    const bad = shapeFor("identity");
+    if (bad) return { layer: "method", reports: [...reports, bad] };
+    reports.push({ pass: true, code: "ok", detail: "条件-反应形态（给定情境下会怎么做）" });
+    return { layer: "identity", reports };
+  }
   if (isTraitSentence(s)) {
     const bad = shapeFor("identity");
     if (bad) return { layer: "method", reports: [...reports, bad] };
@@ -703,10 +802,14 @@ export function evaluateCandidate(text: string, opts: EvaluateOptions): GateRepo
     }
   }
 
+  // identity 多一条通路：反应规则（条件 → 可观察反应）。它不是取舍命题，但它是
+  // 「给定情境下我会怎么做」——人格的可判部分，PersonaGym 的 Expected Action 量的正是这一层。
+  // values 不开口子：价值本来就该在冲突里显形。
   if (opts.layer === "values" || opts.layer === "identity") {
+    const ok = hasDilemma(s) || opts.legacy || (opts.layer === "identity" && isReactionRule(s));
     out.push(
-      hasDilemma(s) || opts.legacy
-        ? { pass: true, code: "ok", detail: "两难测试通过/存量豁免" }
+      ok
+        ? { pass: true, code: "ok", detail: hasDilemma(s) ? "两难测试通过" : opts.legacy ? "存量豁免" : "条件-反应形态" }
         : { pass: false, code: "dilemma_missing", detail: "价值必须在冲突中显形，未检出取舍结构" },
     );
   }
@@ -743,9 +846,12 @@ export function evaluateCandidate(text: string, opts: EvaluateOptions): GateRepo
    * 因为旧判据只问「像不像人格」，不问「你凭什么知道」。
    * 真人格有出处：stance（我站哪边）+ cost（我放弃了什么）+ episode（哪两次具体的事）。 */
   if (!opts.legacy && (opts.layer === "identity" || opts.layer === "values" || opts.layer === "self")) {
+    // 反应规则自带第一人称情境立场（「被错怪时，我先贴根因」），不需要再点「我宁可…也不…」。
+    const stance =
+      hasStance(s) || (opts.layer === "self" && hasSelfCommitment(s)) || (opts.layer === "identity" && isReactionRule(s));
     out.push(
-      hasStance(s) || (opts.layer === "self" && hasSelfCommitment(s))
-        ? { pass: true, code: "ok", detail: "有第一人称立场或取舍" }
+      stance
+        ? { pass: true, code: "ok", detail: isReactionRule(s) ? "条件-反应自带立场" : "有第一人称立场或取舍" }
         : { pass: false, code: "stance_missing", detail: "只有描述，没有「我站哪边」（身份/价值必须点名立场）" },
     );
   }

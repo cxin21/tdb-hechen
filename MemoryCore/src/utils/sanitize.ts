@@ -294,6 +294,35 @@ export function isContentBearingScaffoldText(text: string): boolean {
   return false;
 }
 
+/**
+ * 派给子代理的任务书（A4r3，2026-11-22 生产实锚）。
+ *
+ * 生产 L0 里最长的一批 user 行不是他打的字，是主 agent 写给子代理的 role prompt：
+ * 2026-11-22 12:07–15:52 共 12 条 1817–2554 字，头部统一「你是对抗式审查员，冷启动，只读。」；
+ * 更早还有 AgentTeams 的自动派单头（8052 字的 "AgentTeams automatic task assignment…"）。
+ * 它们 CJK 占比极高，任何「CJK 占比够高就是真人」的闸门都挡不住，于是在事件层被
+ * 当成他的裁决反复挖掘（episode 从这批任务书里挖出过「我没守住」式的假冲突）。
+ *
+ * 判据只能是**精确短语**：宁可漏掉几条真派单（它们仍会落 L0，只是不进 L1/事件），
+ * 也不能把真人说的「你是谁」「你是认真的吗」误杀。
+ */
+export const SUBAGENT_BRIEF_HEADS: readonly RegExp[] = [
+  /^你是(?:对抗式|独立|兼任)?(?:审查员|评审|评审代理|审查代理|子代理|代理)/u,
+  /^你是(?:一个|一名)[^。\n]{0,8}(?:审查|评审|代理|助手)/u,
+  /^冷启动[，,]/u,
+  /^Background subagent\b/u,
+  /^AgentTeams automatic task assignment\b/u,
+  /^You are (?:an? )?(?:adversarial|independent|review)/iu,
+  /^You are (?:a|an) [^\n]{0,20}(?:review|agent|assistant)\b/iu,
+];
+
+/** true = 这条是「派给子代理的任务书」，不是他本人说的话。 */
+export function isSubagentBrief(text: string): boolean {
+  const t = typeof text === "string" ? text.trim() : "";
+  if (t === "") return false;
+  return SUBAGENT_BRIEF_HEADS.some((re) => re.test(t));
+}
+
 export const NON_REAL_L0_CLASSIFICATIONS: readonly string[] = [
   "scaffold",
   "artifact",

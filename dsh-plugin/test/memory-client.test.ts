@@ -964,27 +964,24 @@ describe('soul injection reporting (task-13)', () => {
     expect(calls[0].headers.authorization).toBe('Bearer secret-key');
   });
 
-  // A4（2026-11-20 补）：类型里有 personaChars 不等于报得出去——这一层显式搬字段，
-  // 否则 Core 的 asVolatile 白名单收不到，pairs.charsVerified 结构性恒 0。
-  it('A4：volatile.personaChars 必须随包上报；没有时不塞空键', async () => {
+  // 2026-11-27（用户 m01596 + m02185）：人格尾巴自 m01596 起不再注入，personaChars
+  // 因此失去唯一产生者；m02185 拍板清掉残留 ⇒ 类型、透传、上报三处一起删除。
+  // 这条用例改成锁定「它不再出现」，而不是像原来那样锁定「它必须被搬过去」——
+  // 后者会逼着实现把一个永远不存在的字段继续搬给 Core。
+  it('personaChars 已随人格尾巴一起删除：body.volatile 只有三个键', async () => {
     const { fetchImpl, calls } = coreFixture();
     const client = createClient(fetchImpl);
     await client.reportSoulInjection({
       sessionKey: 'sess-pc',
       turn: 3,
-      volatile: { chars: 1200, hash: 'cafe1234', skipped: false, personaChars: 71 },
-    });
-    expect((calls[0].body as { volatile: Record<string, unknown> }).volatile).toMatchObject({
-      chars: 1200, hash: 'cafe1234', skipped: false, personaChars: 71,
-    });
-    const { fetchImpl: f2, calls: c2 } = coreFixture();
-    await createClient(f2).reportSoulInjection({
-      sessionKey: 'sess-pc2',
-      turn: 4,
       volatile: { chars: 1200, hash: 'cafe1234', skipped: false },
     });
-    // 缺键 = 旧调用方没报 → 不发该字段（发 0 会被当成「注入了 0 字」）。
-    expect(Object.prototype.hasOwnProperty.call((c2[0].body as { volatile: object }).volatile, 'personaChars')).toBe(false);
+    expect((calls[0].body as { volatile: Record<string, unknown> }).volatile).toMatchObject({
+      chars: 1200, hash: 'cafe1234', skipped: false,
+    });
+    expect(
+      Object.prototype.hasOwnProperty.call((calls[0].body as { volatile: object }).volatile, 'personaChars'),
+    ).toBe(false);
   });
 
   it('A4：usage 上送带 phase 与 sessionKey（否则 stats.usage.sessions 恒 0）', async () => {
@@ -1064,7 +1061,38 @@ describe('card textHash (task-30 A3)', () => {
   });
 });
 
-describe('#180 §6：/v3/soul/turn 的运行时状态（扁平装配体）', () => {
+/**
+ * P5：红线段独立成段 —— 插件必须能拿到 `redline.text`，否则注册的第四段永远是空的
+ * （生产实测：段读得到、reason=empty-segment，缺的就是这一行透传）。
+ */
+describe('P5：/v3/soul/card 的 redline 段透传', () => {
+  it('soulCard 与 soulCardDetailed 都带出 redline.text；旧 Core 无该字段时为 undefined', async () => {
+    const redlineText = '不承认自己是 AI、程序、语言模型，不说我无法。';
+    const { fetchImpl } = coreFixture({
+      card: {
+        version: 9,
+        hash: 'h9',
+        text: 'CARD',
+        identity: { text: 'WHO' },
+        anchor: { text: 'TAIL' },
+        redline: { text: redlineText },
+      },
+    });
+    const client = createClient(fetchImpl);
+    const card = await client.soulCard({ sessionId: 's1' });
+    expect(card?.redline?.text).toBe(redlineText);
+    // 原样透传，不 trim：段 hash 是 sha256(段文本)，裁过就对不上账。
+    const detailed = await createClient(fetchImpl).soulCardDetailed({ sessionId: 's1' });
+    expect(detailed.ok).toBe(true);
+    if (detailed.ok) expect(detailed.card.redline?.text).toBe(redlineText);
+
+    const legacy = coreFixture({ card: { version: 1, hash: 'h1', text: 'x', identity: { text: 'WHO' } } });
+    const legacyCard = await createClient(legacy.fetchImpl).soulCard({ sessionId: 's1' });
+    expect(legacyCard?.redline).toBeUndefined();
+  });
+});
+
+describe('#180 §6：/v3/soul/turn 的运行时状态（POST 契约，ADR-0032 E7）', () => {
   const assembly = {
     mood: { valence: 0.2, arousal: 0.3, derived: false, stale: false },
     relation: { facts: ['你与 张三 一起修过登录'] },
@@ -1079,11 +1107,15 @@ describe('#180 §6：/v3/soul/turn 的运行时状态（扁平装配体）', () 
     dynamicText: '现在：接线',
   };
 
-  it('Core 回的是扁平装配体（没有嵌套 state 键），插件仍要拿到 mood/relation/goals', async () => {
-    const { fetchImpl } = coreFixture({ turn: { text: '心境', openLoops: [], ...assembly } as any });
-    const turn = await createClient(fetchImpl).soulTurn({ sessionId: 's1' });
+  it('Core 把 state 装在 data.state 下，插件仍要拿到 mood/relation/goals 与 sections', async () => {
+    const { fetchImpl, calls } = coreFixture({
+      turn: { sections: { character: '性格段', emotion: '情绪段' }, state: assembly, emotionMiss: 'no-runner' } as any,
+    });
+    const turn = await createClient(fetchImpl).soulTurn({ sessionId: 's1', message: '今天有点累' });
 
-    expect(turn?.text).toBe('心境');
+    // 2026-12-07（ADR-0032 E3）：新版 Core 不再回 400 字尾巴，text 恒空串。
+    expect(turn?.text).toBe('');
+    expect(turn?.sections).toEqual({ character: '性格段', emotion: '情绪段' });
     expect(turn?.state?.state).toMatchObject({
       mood: assembly.mood,
       relation: assembly.relation,
@@ -1092,39 +1124,44 @@ describe('#180 §6：/v3/soul/turn 的运行时状态（扁平装配体）', () 
     });
     expect(turn?.state?.flags).toEqual(assembly.flags);
     expect(turn?.state?.asOf).toBe(assembly.asOf);
-    expect(turn?.state?.stateHash).toBe('h1');
     expect(turn?.state?.dynamicText).toBe('现在：接线');
+    expect(turn?.emotionMiss).toBe('no-runner');
+
+    // 原话必须进 body：Core 侧拿它自评，G3 的 quote 只认本轮原话。
+    const call = callsTo(calls, '/v3/soul/turn')[0];
+    expect(call.method).toBe('POST');
+    expect(call.body.message).toBe('今天有点累');
   });
 
-  it('卡里给了 person_key，turn 请求就带上 person —— 否则关系段在生产永远为空', async () => {
-    const seen: URL[] = [];
-    const fetchImpl = (async (input: any) => {
+  it('卡里给了 person_key，turn 请求体就带上 person —— 否则关系段在生产永远为空', async () => {
+    const bodies: any[] = [];
+    const fetchImpl = (async (input: any, init?: any) => {
       const url = new URL(String(input));
-      seen.push(url);
       if (url.pathname.endsWith('/v3/soul/card')) {
         return envelope({ version: 1, hash: 'h', text: '卡', chars: 1, dirty: false, persons: ['p_zhang'] });
       }
-      return envelope({ text: '心境', openLoops: [] });
+      bodies.push(JSON.parse(String(init?.body ?? '{}')));
+      return envelope({ sections: { character: '', emotion: '' } });
     }) as unknown as typeof fetch;
 
     const client = createClient(fetchImpl);
     await client.soulCard({ sessionId: 's1' });
     await client.soulTurn({ sessionId: 's1' });
 
-    const turnCall = seen.find((u) => u.pathname.endsWith('/v3/soul/turn'));
-    expect(turnCall?.searchParams.get('person')).toBe('p_zhang');
+    expect(bodies[0].person).toBe('p_zhang');
+    expect(bodies[0].session).toBe('s1');
   });
 
   it('卡改回「只有全局行」时旧 person 必须清掉', async () => {
-    const seen: URL[] = [];
+    const bodies: any[] = [];
     let cardPersons: string[] = ['p_zhang'];
-    const fetchImpl = (async (input: any) => {
+    const fetchImpl = (async (input: any, init?: any) => {
       const url = new URL(String(input));
-      seen.push(url);
       if (url.pathname.endsWith('/v3/soul/card')) {
         return envelope({ version: 1, hash: 'h', text: '卡', chars: 1, dirty: false, persons: cardPersons });
       }
-      return envelope({ text: '心境', openLoops: [] });
+      bodies.push(JSON.parse(String(init?.body ?? '{}')));
+      return envelope({ sections: { character: '', emotion: '' } });
     }) as unknown as typeof fetch;
 
     const client = createClient(fetchImpl);
@@ -1133,7 +1170,6 @@ describe('#180 §6：/v3/soul/turn 的运行时状态（扁平装配体）', () 
     await client.soulCard({ sessionId: 's1' });
     await client.soulTurn({ sessionId: 's1' });
 
-    const turns = seen.filter((u) => u.pathname.endsWith('/v3/soul/turn'));
-    expect(turns[turns.length - 1]!.searchParams.get('person')).toBeNull();
+    expect(bodies[bodies.length - 1].person).toBeUndefined();
   });
 });

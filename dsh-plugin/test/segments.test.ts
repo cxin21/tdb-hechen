@@ -167,17 +167,56 @@ describe('volatile segment registry', () => {
     expect(result.text).toBe('live');
     expect(result.segments.find((row) => row.name === 'dead')?.status).toBe('failed');
   });
+
+  // 2026-11-27（用户 m02185）：取数并行、装配串行。这里用「两个段都先进入 fetch
+  // 才允许任何一个完成」的栅栏证明它们真的重叠——串行实现会让第二个段在第一个
+  // 段 resolve 之前根本没被调用，Promise 永远等不到，用例超时失败。
+  it('fetches every enabled segment concurrently instead of one after another', async () => {
+    let started = 0;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow = async (text: string) => {
+      started += 1;
+      if (started === 2) release?.();
+      await gate;
+      return { text, chars: text.length };
+    };
+    registerVolatileSegment({ name: 'a', order: 10, fetch: async () => slow('AAA') });
+    registerVolatileSegment({ name: 'b', order: 20, fetch: async () => slow('BBB') });
+
+    const result = await runVolatileSegments(deps(), 100);
+
+    expect(started).toBe(2);
+    // 并行 ≠ 乱序：预算装配仍按 order，字面结果与串行实现逐字相同。
+    expect(result.text).toBe('AAA' + LF + LF + 'BBB');
+  });
 });
 
 describe('built-in segment modules', () => {
   it('self-register through the barrel (no index.ts wiring needed)', () => {
     const names = headPackSegmentSpecs().map((spec) => spec.name);
     expect(names).toContain('persona');
-    expect(names).toContain('skills');
+    expect(names).toContain('l2');
+    // The skill listing moved to the host's <available_skills> catalog (a skill
+    // provider), so no skill segment registers here any more.
+    expect(names).not.toContain('skills');
     // Order matters: the persona owns the remainder, so it must not sit last.
     const persona = headPackSegmentSpecs().find((spec) => spec.name === 'persona')!;
     expect(persona.cap).toBe('remainder');
-    expect(persona.order).toBeLessThan(headPackSegmentSpecs().find((spec) => spec.name === 'skills')!.order);
+    const fixed = headPackSegmentSpecs().filter((spec) => spec.cap !== 'remainder');
+    for (const spec of fixed) expect(persona.order).toBeLessThan(spec.order);
+  });
+
+  it('keeps the persona leg off unless explicitly opted in (one voice per prompt)', () => {
+    const persona = headPackSegmentSpecs().find((spec) => spec.name === 'persona')!;
+    // The narrative leg (persona.md through cap:'remainder') says who the user is
+    // in the third person; the v13 identity segment says how to act, in the
+    // second. Shipping both put two answers to "who am I" in one prompt and the
+    // prose one won on recency. Default off, one flag to bring it back.
+    expect(persona.enabled!(config())).toBe(false);
+    expect(persona.enabled!(config({ headPack: { personaLegacy: true } }))).toBe(true);
+    // Still off when the whole head pack is off, whatever the flag says.
+    expect(persona.enabled!(config({ headPack: { enabled: false, personaLegacy: true } }))).toBe(false);
   });
 
   it('summarizes one line for the debug log', () => {

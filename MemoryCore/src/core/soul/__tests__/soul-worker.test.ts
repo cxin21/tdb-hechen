@@ -9,7 +9,14 @@
  *  4) 心境：负向信号积分后写 soul_state（含基线），line 说明偏移而不报绝对值。
  */
 import { describe, expect, it, vi } from "vitest";
-import { advanceEvidenceClock, createSoulRewriter, runSoulMaintenance, type SoulEvidenceRecord } from "../worker.js";
+import {
+  advanceEvidenceClock,
+  createSoulRewriter,
+  runSoulMaintenance,
+  planBucketOverflow,
+  shouldAdmitIntoObjectBucket,
+  type SoulEvidenceRecord,
+} from "../worker.js";
 import { resolveSoulConfig } from "../types.js";
 import type { PersonaItem, SoulEpisode, SoulGateStatBump } from "../types.js";
 import { factsFromEpisode, historyToItems } from "../history.js";
@@ -37,11 +44,56 @@ function makeStore(
     /** 事件池：identity/values 的正向判据必须引用真实 ep-*，测试用固定池代表已挖掘事件。 */
     episodes?: SoulEpisode[];
     l0Messages?: Array<{ recordId: string; role: string; text: string; occurredAt?: string }>;
-    /** S10：清库重生水位（undefined＝从未清库）。 */
+    /** P2：soul_agent_life 的写面是否接上（缺省接上；传 false 时模拟老 store）。 */
+    withAgentLife?: boolean;
+    /** S10：清库重生水位（保留兼容，新链不再读水位）。 */
+    /** 直接给读数（优先于 signals）；用于精确控制 object/label/时刻。 */
+    readings?: Array<{ id: string; at: string; object?: string; label?: string; valence: number; arousal: number }>;
+    /** 已积分过的读数 id（不含 #after 后缀）。 */
+    integrated?: string[];
     watermark?: string;
+    /** soul_mood_state 的上一行：空 tick 的强度回填要读它（A2 Round40）。 */
+    moodRow?: {
+      label?: string;
+      valence?: number;
+      arousal?: number;
+      intensity?: number;
+      half_life_hours?: number;
+      updated_at?: string;
+    } | null;
   } = {},
 ) {
   const items = [...(opts.items ?? [])];
+  /** 已被积分过的读数 id（新链的打标面）。 */
+  /** 已被积分过的读数 id（新链的打标面）。 */
+  // integrated 传的是读数 id（不含 #after 后缀）；打标集合里存的是 episodeId。
+  const moodReadingsMarked = new Set<string>((opts.integrated ?? []).map((id) => (id.includes("#") ? id : `${id}#after`)));
+  /** 读数源：显式 readings 优先，否则把 signals 折成读数（旧用例的等价形状）。 */
+  const allReadings = (): Array<Record<string, unknown>> => {
+    const rows = opts.readings ?? (opts.signals ?? []).map((s, i) => ({
+      id: `sig-${i}`,
+      at: s.occurred_at,
+      object: s.excerpt ? "他" : "",
+      label: s.valence < 0 ? "失落" : "踏实",
+      valence: s.valence,
+      arousal: s.arousal,
+    }));
+    return rows.map((r) => ({
+      episodeId: `${r.id}#after`,
+      at: r.at,
+      object: r.object ?? "",
+      label: r.label ?? (r.valence < 0 ? "失落" : "踏实"),
+      valence: r.valence,
+      arousal: r.arousal,
+      intensity: Math.abs(r.valence),
+      agency: "self",
+      templateVersion: "llm-self-appraisal-v1",
+      appraisedAt: r.at,
+      phase: "after",
+      turnId: r.id,
+      evidenceQuote: "原话",
+    }));
+  };
   const writes: Array<{
     valence: number;
     arousal: number;
@@ -57,8 +109,12 @@ function makeStore(
   const emotionCommits: Array<Array<Record<string, unknown>>> = [];
   // P0-2：门拒计数落 soul_gate_stats（不再进账本），收集每 tick 的聚合结果。
   const gateStatCommits: SoulGateStatBump[][] = [];
+  // soul_mood_state 每次写入的 insert（空 tick 强度回填的断言对象）。
+  const moodWrites: Array<Record<string, unknown>> = [];
   /** S10：recentL0Messages 的实参（断言水位下传）。 */
   const l0Calls: Array<{ sinceDays?: number; maxMessages?: number; sinceIso?: string } | undefined> = [];
+  /** P2：本轮写进 soul_agent_life 的行（她自己的生活事实）。 */
+  const agentLifeWrites: Array<{ life_id: string; statement: string }> = [];
   const store = {
     listSoulPersona: vi.fn(async () => items.map((i) => ({ ...i }))),
     commitSoulPersona: vi.fn(async (_t: unknown, plan: { upsert: PersonaItem[]; ledger: unknown[] }) => {
@@ -83,11 +139,44 @@ function makeStore(
     }) => {
       writes.push(state);
     }),
+    readSoulMoodState: vi.fn(async () =>
+      opts.moodRow === undefined || opts.moodRow === null
+        ? null
+        : {
+            team_id: TENANT.teamId,
+            user_id: TENANT.userId,
+            agent_id: TENANT.agentId,
+            label: opts.moodRow.label ?? "平静",
+            valence: opts.moodRow.valence ?? 0,
+            arousal: opts.moodRow.arousal ?? 0.3,
+            intensity: opts.moodRow.intensity ?? 0,
+            half_life_hours: opts.moodRow.half_life_hours ?? 48,
+            decay_pending_valence: null,
+            decay_pending_arousal: null,
+            decay_pending_since: null,
+            cause_event_ids_json: "[]",
+            updated_at: opts.moodRow.updated_at ?? "2026-11-05T00:00:00.000Z",
+          }),
+    writeSoulMoodState: vi.fn(async (_t: unknown, insert: Record<string, unknown>) => {
+      moodWrites.push(insert);
+      return null;
+    }),
     commitSoulEmotions: vi.fn(async (_t: unknown, rows: Array<Record<string, unknown>>) => {
       emotionCommits.push(rows);
       return { inserted: rows.length };
     }),
     recentAffectSignals: vi.fn(async () => opts.signals ?? []),
+    // ADR-0032 E6：心境进料只认 soul_emotions 里未积分的 after 读数。测试把 signals/readings
+    // 折成读数，让既有断言（样本数、基线、原因）继续对着新链路说话。
+    listSoulEmotionsForMood: vi.fn(async (_t: unknown, o?: { limit?: number; atOrBefore?: string }) => {
+      const cutoff = o?.atOrBefore ?? "9999-12-31T00:00:00.000Z";
+      return allReadings().filter((r) => String(r.at) <= cutoff && !moodReadingsMarked.has(String(r.episodeId)));
+    }),
+    listSoulEmotions: vi.fn(async () => allReadings().slice(-1)),
+    markSoulEmotionsMoodIntegrated: vi.fn(async (_t: unknown, ids: string[]) => {
+      for (const id of ids) moodReadingsMarked.add(id);
+      return { updated: ids.length };
+    }),
     listSoulLedger: vi.fn(async () => opts.ledger ?? []),
     bumpSoulGateStats: vi.fn(async (_t: unknown, rows: SoulGateStatBump[]) => {
       gateStatCommits.push(rows);
@@ -95,6 +184,17 @@ function makeStore(
     }),
     commitSoulEpisodes: vi.fn(async () => ({ inserted: 0 })),
     listSoulEpisodes: vi.fn(async () => opts.episodes ?? []),
+    ...(opts.withAgentLife === false
+      ? {}
+      : {
+          // P2：她自己的生活账写面。收集每 tick 写进来的行，供编排断言。
+          upsertSoulAgentLife: vi.fn(async (_t: unknown, insert: { life_id: string; statement: string }) => {
+            agentLifeWrites.push(insert);
+            return insert;
+          }),
+          listSoulAgentLife: vi.fn(async () => []),
+          retireSoulAgentLife: vi.fn(async () => true),
+        }),
     soulMetaGet: vi.fn(async () => opts.watermark),
     recentL0Messages: vi.fn(async (_t: unknown, o?: { sinceDays?: number; maxMessages?: number; sinceIso?: string }) => {
       l0Calls.push(o);
@@ -107,7 +207,7 @@ function makeStore(
       }));
     }),
   } as unknown as IMemoryStore;
-  return { store, items, commits, writes, emotionCommits, l0Calls, gateStatCommits };
+  return { store, items, commits, writes, emotionCommits, l0Calls, gateStatCommits, moodWrites, agentLifeWrites, moodReadingsMarked };
 }
 
 const TEST_EPISODES: SoulEpisode[] = [
@@ -190,13 +290,15 @@ describe("runSoulMaintenance 编排", () => {
 
   // S10 补洞（2026-11-07）：清库水位必须压住「首次积分回看 30 天」。
   // 生产实测清库重启后首个 tick 把旧 L1 重放成 200 样本、05:47 的旧心境原样复活。
-  it("S10：水位之前的 L1 信号不得在首次积分里回放，心境保持空", async () => {
+  it("S10：库里没有读数时，worker 不从 L1 信号自算情绪（心境保持空）", async () => {
+    // ADR-0032 E6：情绪的唯一来源是自评读数（soul_emotions.phase=after）。
+    // 水位机制随「信号进心境」一起退场——留着信号也不会再被折成情绪。
     const { store, writes } = makeStore({
-      watermark: "2026-11-07T06:28:13.834Z",
       signals: [
         { valence: 0.9, arousal: 0.8, occurred_at: "2026-11-07T05:47:33.000Z" },
         { valence: 0.7, arousal: 0.6, occurred_at: "2026-11-07T05:00:00.000Z" },
       ],
+      readings: [],
     });
     await runSoulMaintenance({
       store,
@@ -350,8 +452,8 @@ describe("runSoulMaintenance 编排", () => {
     expect(rep.driftSkipped).toContain("向量器");
   });
 
-  it("漂移：判断轨连续 3 次低相似 → 冻结；语体轨只降不冻", async () => {
-    const mk = (layer: "values" | "voice", id: string): PersonaItem => ({
+  it("漂移：判断轨连续 3 次低相似 → 挣来的层冻结、声明层只降不冻；语体轨只降不冻", async () => {
+    const mk = (layer: "values" | "voice" | "identity", id: string): PersonaItem => ({
       itemId: id,
       layer,
       text: "我宁可慢交付，也不交付没验证过的结论",
@@ -380,7 +482,29 @@ describe("runSoulMaintenance 编排", () => {
         now: `2026-11-0${i + 1}T00:00:00.000Z`,
       });
     }
-    expect(judge.items.find((i) => i.itemId === "values:j")!.state).toBe("frozen");
+    // A1（2026-11-20 复核）：values 属声明层，判成 freeze 也只记账（drift_hold_declared），
+    // 状态走常规降级而不是冻结——否则读侧按 validTo 过滤后 values 会整层从卡上消失（生产实测 18/18）。
+    const judged = judge.items.find((i) => i.itemId === "values:j")!;
+    expect(judged.state).toBe("degraded");
+    expect(judged.weight).toBeLessThan(0.8);
+    const holds = judge.commits.flatMap((c) => c.ledger as Array<{ gates?: string[] }>);
+    expect(holds.some((e) => (e.gates ?? []).includes("drift_hold_declared"))).toBe(true);
+
+    // identity 属语体轨（trackOf=voice），本来就只降不冻；判断轨的三层全是声明层，
+    // 这里只锁「不被冻结」这一条契约，不锁是否降级——identity 的漂移准入本轮未逐层核实。
+    const identity = makeStore({ items: [mk("identity", "identity:i")] });
+    for (let i = 0; i < 3; i++) {
+      await runSoulMaintenance({
+        store: identity.store,
+        tenant: TENANT,
+        trigger: "lifecycle",
+        config: resolveSoulConfig({}),
+        recentRecords: async () => [...RECORDS, { id: `drift-${i}`, content: `第 ${i + 1} 轮复查：召回链路的空结果又核了一遍，先取证再改代码。`, valence: -0.2, arousal: 0.4 }],
+        embed,
+        now: `2026-11-0${i + 1}T00:00:00.000Z`,
+      });
+    }
+    expect(identity.items.find((i) => i.itemId === "identity:i")!.state).not.toBe("frozen");
 
     const voice = makeStore({ items: [mk("voice", "voice:v")] });
     for (let i = 0; i < 3; i++) {
@@ -473,6 +597,79 @@ describe("runSoulMaintenance 编排", () => {
     const drift = (after.meta as { lastDrift?: { anchorIds?: string[]; anchorKey?: string } } | undefined)?.lastDrift;
     expect(drift?.anchorKey).toMatch(/^[0-9a-f]{16}$/);
     expect(drift?.anchorIds).toEqual(RECORDS.map((r) => r.id));
+  });
+
+  // A1（2026-11-20）：账本只在「状态/权重真变」或声明层 hold 时落 drift 行，而 meta.lastDrift 每次
+  // 投票都写。快照 provenance 透的是 lastDrift，读的人会以为「有 lastDrift 就该有账本行」——
+  // 生产实测 88 条带 lastDrift 的行里 41 条对不上账本。用 lastDrift.migrated 把「这次投票是否真落账」
+  // 显式写出来，让快照自证，不靠读的人去账本里猜。
+  it("A1（2026-11-20）：lastDrift.migrated 标明这次投票是否落了 drift 账本行", async () => {
+    // 情形一：相似度高 → verdict=ok，不迁移状态，账本不该有 drift 行 → migrated=false。
+    const okItem: PersonaItem = {
+      itemId: "values:ok",
+      layer: "values",
+      text: "先把证据找齐再动手，不靠印象下判断",
+      state: "active",
+      weight: 0.8,
+      evidenceIds: ["r1"],
+      evidenceDays: ["2026-11-01"],
+      evidenceOrigins: ["l1"],
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      lastEvidenceAt: "2026-11-01T00:00:00.000Z",
+    };
+    const okStore = makeStore({ items: [okItem] });
+    await runSoulMaintenance({
+      store: okStore.store,
+      tenant: TENANT,
+      trigger: "lifecycle",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      embed: async () => [1, 0],
+      now: "2026-11-02T00:00:00.000Z",
+    });
+    const okAfter = okStore.items.find((i) => i.itemId === "values:ok")!;
+    const okDrift = (okAfter.meta as { lastDrift?: { verdict?: string; migrated?: boolean } } | undefined)?.lastDrift;
+    expect(okDrift?.verdict).toBe("ok");
+    expect(okDrift?.migrated).toBe(false);
+    const okLedger = okStore.commits.flatMap((c) => c.ledger as Array<{ action?: string }>);
+    expect(okLedger.some((e) => e.action === "drift")).toBe(false);
+
+    // 情形二：声明层被判 freeze（只记账不冻结）→ 有 drift_hold_declared 账本行 → migrated=true。
+    const mkLow = (): PersonaItem => ({
+      itemId: "values:low",
+      layer: "values",
+      text: "我宁可慢交付，也不交付没验证过的结论",
+      state: "active",
+      weight: 0.8,
+      evidenceIds: ["r1"],
+      evidenceDays: ["2026-11-01"],
+      evidenceOrigins: ["l1"],
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      lastEvidenceAt: "2026-11-01T00:00:00.000Z",
+    });
+    const lowStore = makeStore({ items: [mkLow()] });
+    const lowEmbed = async (text: string) => (text.includes("宁可慢交付") ? [0, 1] : [1, 0]);
+    for (let i = 0; i < 3; i++) {
+      await runSoulMaintenance({
+        store: lowStore.store,
+        tenant: TENANT,
+        trigger: "lifecycle",
+        config: resolveSoulConfig({}),
+        recentRecords: async () => [
+          ...RECORDS,
+          { id: `drift-mig-${i}`, content: `第 ${i + 1} 轮复查：召回链路的空结果又核了一遍，先取证再改代码。`, valence: -0.2, arousal: 0.4 },
+        ],
+        embed: lowEmbed,
+        now: `2026-11-0${i + 1}T00:00:00.000Z`,
+      });
+    }
+    const lowAfter = lowStore.items.find((i) => i.itemId === "values:low")!;
+    const lowDrift = (lowAfter.meta as { lastDrift?: { migrated?: boolean } } | undefined)?.lastDrift;
+    expect(lowDrift?.migrated).toBe(true);
+    const lowLedger = lowStore.commits.flatMap((c) => c.ledger as Array<{ action?: string; gates?: string[] }>);
+    expect(lowLedger.some((e) => e.action === "drift")).toBe(true);
   });
 
   // P1-1 残留（P1-2 顺带修）：validTo 非空的行既不进注入，也不该再占漂移预算。
@@ -597,6 +794,8 @@ describe("runSoulMaintenance 编排", () => {
         { valence: -0.9, arousal: 0.8, occurred_at: "2026-11-05T00:30:00.000Z" }, // 上次积分前 → 不得重复吸收
         { valence: -0.9, arousal: 0.8, occurred_at: "2026-11-05T01:45:00.000Z" }, // 新增 → 只算这一条
       ],
+      // ADR-0032 E6：重复吸收现在由 mood_integrated_at 打标挡住（旧实现靠 updatedAt 窗口）。
+      integrated: ["sig-0"],
     });
     const rep = await runSoulMaintenance({
       store,
@@ -661,7 +860,11 @@ describe("runSoulMaintenance 编排", () => {
   it("首次积分（sampleCount=0）回放整个事件窗口：历史 episode 不再被 updatedAt 挡在心境之外", async () => {
     const { store, writes } = makeStore({
       state: { valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, updatedAt: "2026-11-05T10:00:00.000Z", sampleCount: 0 },
-      episodes: TEST_EPISODES,
+      // 早了六天的读数：首次积分必须吸收（进料只看有没有打标，不看 updatedAt）。
+      readings: [
+        { id: "r-1102", at: "2026-11-02T02:00:00.000Z", object: "假绿", label: "恼火", valence: -0.5, arousal: 0.6 },
+        { id: "r-1103", at: "2026-11-03T05:00:00.000Z", object: "取证", label: "失落", valence: -0.3, arousal: 0.4 },
+      ],
     });
     const rep = await runSoulMaintenance({
       store,
@@ -678,12 +881,18 @@ describe("runSoulMaintenance 编排", () => {
     expect(writes[0].valence).toBeLessThan(0);
   });
 
-  it("情绪史随心境一起落表：一条事件一行，带来源事件 id 与模板版本", async () => {
-    const { store, emotionCommits } = makeStore({
+  it("读数随心境一起打标：积分过的读数不会再被积一次，worker 不再自己造情绪行", async () => {
+    // ADR-0032 E6：soul_emotions 的唯一写入口是自评（POST /v3/soul/turn）。
+    // worker 只做两件事：把未打标的读数积分进心境，然后按 episodeId 打标。
+    const { store, emotionCommits, moodReadingsMarked } = makeStore({
       state: { valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, updatedAt: "2026-11-05T10:00:00.000Z", sampleCount: 0 },
       episodes: TEST_EPISODES,
+      readings: [
+        { id: "r-1102", at: "2026-11-02T02:00:00.000Z", object: "假绿", label: "恼火", valence: -0.5, arousal: 0.6 },
+        { id: "r-1103", at: "2026-11-03T05:00:00.000Z", object: "取证", label: "失落", valence: -0.3, arousal: 0.4 },
+      ],
     });
-    await runSoulMaintenance({
+    const rep = await runSoulMaintenance({
       store,
       tenant: TENANT,
       trigger: "lifecycle",
@@ -692,13 +901,12 @@ describe("runSoulMaintenance 编排", () => {
       recentRecords: async () => RECORDS,
       recentL0: async () => [],
     });
-    const rows = emotionCommits[0] ?? [];
-    expect(rows.length).toBeGreaterThanOrEqual(2);
-    expect(rows.map((r) => r.episodeId)).toEqual(expect.arrayContaining(["ep-a1b2c3"]));
-    expect(rows.every((r) => typeof r.label === "string" && r.label !== "")).toBe(true);
-    expect(rows.every((r) => typeof r.templateVersion === "string" && r.templateVersion.startsWith("et-"))).toBe(true);
-    // 写的是事件原值，读侧才敢按半衰期重算（写侧衰减会让「多久消退」不可复算）。
-    expect(rows[0].intensity).toBeGreaterThan(0);
+    const marked = [...moodReadingsMarked];
+    expect(marked).toEqual(expect.arrayContaining(["r-1102#after", "r-1103#after"]));
+    // 报告里的积分条数就是本轮真正吸收的读数条数。
+    expect(rep.moodEpisodesIntegrated ?? 0).toBeGreaterThanOrEqual(2);
+    // worker 不再自己写情绪行：读数由自评产生，重复造一份就是「同一件事记两遍」。
+    expect(emotionCommits).toHaveLength(0);
   });
 
   it("原因会过期：窗口里只剩一条早就退场的事件时，不再写原因四列（心境照写）", async () => {
@@ -855,6 +1063,178 @@ describe("runSoulMaintenance 编排", () => {
     const ledger = (await store.listSoulLedger?.(TENANT, 200)) ?? [];
     expect(ledger.filter((row) => row.itemId === "self:same" && row.action === "update")).toHaveLength(0);
   });
+  // A1 Round36（2026-11-20）：复活门在 worker 层没有端到端覆盖。生产实测 self:hx-47e2ffc59513
+  // 跨 11-08 至 11-19 有 63 行账本（drift 31 / update 29 严格交替），而 before_json 里
+  // evidenceDays 全程只有一天没变——isNewEvidenceDay 本该返回 false。纯函数层
+  // （soul-history.test.ts 的三例）锁不住「worker 这条路径有没有用它」，所以这里从
+  // runSoulMaintenance 入口钉两条：①同一批老事件重挖不算新证据日，降级条目不得回 active；
+  // ②证据日真的变了要能复活，否则这道门会把正常续命一起掐死。
+  it("A1 Round36：同一批老事件重挖不算新证据日，降级事实不得被提回 active", async () => {
+    const now = "2026-11-10T00:00:00.000Z";
+    const base = {
+      participants: [] as string[],
+      cost: "",
+      affectSource: "lexicon" as const,
+      sessionId: "s-rv",
+    };
+    const EVENTS: SoulEpisode[] = [
+      {
+        ...base,
+        episodeId: "ep-rv-1",
+        at: "2026-11-02T02:00:00.000Z",
+        day: "2026-11-02",
+        kind: "correction",
+        title: "改完还是报错",
+        object: "报错",
+        userStance: "这不对，你改的东西和报错不一样",
+        agentStance: "我先查一下",
+        outcome: "",
+        valence: -0.5,
+        arousal: 0.6,
+        intensity: 0.6,
+        evidenceIds: ["l0-rv-1"],
+        quote: null,
+      },
+      {
+        ...base,
+        episodeId: "ep-rv-2",
+        at: "2026-11-03T05:00:00.000Z",
+        day: "2026-11-03",
+        kind: "correction",
+        title: "间距又错",
+        object: "间距",
+        userStance: "「间距」不对",
+        agentStance: "我错了，按自己的理解做了",
+        outcome: "已按 16px 对齐",
+        valence: -0.4,
+        arousal: 0.4,
+        intensity: 0.5,
+        evidenceIds: ["l0-rv-2"],
+        quote: null,
+      },
+    ];
+    // 第一轮：先让事件史把它们正常长出来，拿到**真实** itemId 与 evidenceDays。
+    // 直接拼 PersonaItem 会因为哈希对不上而走「新增」分支，测不到复活门。
+    const first = makeStore({ episodes: EVENTS });
+    await runSoulMaintenance({
+      store: first.store,
+      tenant: TENANT,
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      now,
+      recentRecords: async () => RECORDS,
+    });
+    const grown = first.items.filter((it) => it.meta?.source === "episode-history");
+    expect(grown.length).toBeGreaterThan(0);
+    const degradedSeed: PersonaItem[] = grown.map((it) => ({ ...it, state: "degraded" as const, weight: 0.42 }));
+
+    // 第二轮：同一批事件、同一批证据日重挖。降级条目必须原地保持 degraded。
+    const same = makeStore({ items: degradedSeed, episodes: EVENTS });
+    await runSoulMaintenance({
+      store: same.store,
+      tenant: TENANT,
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      now,
+      recentRecords: async () => RECORDS,
+    });
+    const ledger = same.commits.flatMap((c) => c.ledger as Array<Record<string, unknown>>);
+    for (const seed of degradedSeed) {
+      const after = same.items.find((i) => i.itemId === seed.itemId);
+      expect(after, seed.itemId).toBeTruthy();
+      // 旧实现每 tick 把 degraded 重挖成 active，下一次漂移/生命周期再降回去，
+      // 账本于是 drift/update 严格交替（生产 self 层 31 轮，evidenceDays 始终一天）。
+      expect(after!.state, seed.itemId).toBe("degraded");
+      const rows = ledger.filter((row) => row.itemId === seed.itemId);
+      expect(rows.filter((row) => row.action === "update"), seed.itemId).toHaveLength(0);
+      expect(rows.filter((row) => row.action === "revive"), seed.itemId).toHaveLength(0);
+    }
+
+    // 反向：证据日换成没见过的旧日期后，同一批事件就是「新证据」，门必须放行。
+    const staleSeed: PersonaItem[] = degradedSeed.map((it) => ({ ...it, evidenceDays: ["2026-10-01"] }));
+    const fresh = makeStore({ items: staleSeed, episodes: EVENTS });
+    await runSoulMaintenance({
+      store: fresh.store,
+      tenant: TENANT,
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      now,
+      recentRecords: async () => RECORDS,
+    });
+    const revived = staleSeed.filter((seed) => fresh.items.some((i) => i.itemId === seed.itemId && i.state === "active"));
+    expect(revived.length).toBeGreaterThan(0);
+    const freshLedger = fresh.commits.flatMap((c) => c.ledger as Array<Record<string, unknown>>);
+    expect(freshLedger.filter((row) => row.action === "update").length).toBeGreaterThan(0);
+  });
+  /**
+   * S2（2026-11-22，把「未验证」补成机器判据）：事件史续命不占 maxUpdatedPerCycle 名额。
+   *
+   * 背景：worker.ts:2669-2672 的实现注释声称「续命不占 LLM 名额」，而 maxUpdatedPerCycle
+   * 在 :993 只拦候选改写。注释不算证据——本轮之前矩阵里这一条一直是「未验证」。
+   * 判据：把 config.maxUpdatedPerCycle 压到 1（候选名额只够 1 条），rewriter 恒返回空
+   * （一条候选都不写），只要 degraded 条目有没见过的证据 id，续命仍然必须发生。
+   */
+  it("S2：事件史续命不吃 maxUpdatedPerCycle 名额（上限压到 1 也照续）", async () => {
+    const seed: PersonaItem = {
+      itemId: "identity:s2",
+      layer: "identity",
+      text: "我把「没跑过的不写成已验证」当成底线",
+      state: "degraded",
+      weight: 0.42,
+      evidenceIds: ["l0-s2-old"],
+      evidenceDays: ["2026-10-01"],
+      evidenceOrigins: ["l1"],
+      createdAt: "2026-10-01T00:00:00.000Z",
+      updatedAt: "2026-10-01T00:00:00.000Z",
+      lastEvidenceAt: "2026-10-01T00:00:00.000Z",
+      // 注意：这里绝不能给 validTo——带 validTo 的行会进 supersededIds（worker.ts:1286-1295），
+      // 3c 续命第一句就 continue，测到的是「已被结论合并取代」，不是续命门。
+    };
+    const ep: SoulEpisode = {
+      ...TEST_EPISODES[0]!,
+      episodeId: "ep-s2-fresh",
+      at: "2026-11-09T00:00:00.000Z",
+      day: "2026-11-09",
+      kind: "correction",
+      userStance: "没跑就说绿，这是假绿",
+      evidenceIds: ["l0-s2-new"],
+    };
+    // knownEpisodeIds 来自 listSoulEpisodes（老池里没有 ep-s2-fresh）→ 它算本轮新入库事件，
+    // tickFreshEpisodes 因此非空，续命才有事件可吃。
+    const { store, items, commits } = makeStore({ items: [seed], episodes: [] });
+    const rep = await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      now: "2026-11-09T02:00:00.000Z",
+      trigger: "manual",
+      // 候选名额压到 1；rewriter 一条都不给，所以 updated 永远是 0，cycle_cap 不可能触发。
+      config: resolveSoulConfig({ maxUpdatedPerCycle: 1 }),
+      recentRecords: async () => [],
+      rewriter: async () => [],
+      // 让 episode 层真的产出 ep-s2-fresh：L0 里放一条会被 mineEpisodes 认成 correction 的用户台词。
+      recentL0: async () => [
+        {
+          record_id: "l0-s2-new",
+          session_id: "s1",
+          role: "user",
+          message_text: "没跑就说绿，这是假绿",
+          recorded_at: ep.at,
+        },
+      ] as never,
+    });
+    const ledger = commits.flatMap((c) => c.ledger as Array<Record<string, unknown>>);
+    const rows = ledger.filter((row) => row.itemId === "identity:s2");
+    const after = items.find((i) => i.itemId === "identity:s2")!;
+    // 续命必须发生：状态回 active、证据时钟推进到新事件时间、账本记 update 且 gates 含 episode_refresh。
+    expect(after.state).toBe("active");
+    expect(after.lastEvidenceAt).toBe(ep.at);
+    const revive = rows.filter((row) => row.action === "update");
+    expect(revive.length, JSON.stringify(rows)).toBeGreaterThan(0);
+    expect(String(revive[0]?.reason ?? "")).toContain("续命");
+    // 而它真的没占候选名额：本轮 admitted 为 0，也没有一条 cycle_cap 拒绝把续命顺手挡掉。
+    expect(rep.admitted).toBe(0);
+  });
+
   it("A1 Round9：旧主张每 tick 被重提也挡不住 30/90 天老化（95 天后冻结）", async () => {
     const text = "我答应自己：没亲手跑过的步骤，不写成已验证";
     const aged: PersonaItem = {
@@ -935,32 +1315,6 @@ describe("runSoulMaintenance 编排", () => {
     expect(items.find((i) => i.itemId === "values:v")?.text).toBe(oldText);
   });
 
-  it("稀疏情绪告警是 diagnostic：level 走 info，不把每轮常态打成 warn", async () => {
-    // 生产 2026-11-07：scheduler 已按 class 降级成 info，但 worker 自己仍用 warn 打同一件事，
-    // 同一轮里两条日志级别相反——运维看到的仍是「故障」。
-    const infos: string[] = [];
-    const warns: string[] = [];
-    const logger = {
-      debug: () => undefined,
-      info: (m: string) => infos.push(m),
-      warn: (m: string) => warns.push(m),
-      error: () => undefined,
-    };
-    const { store } = makeStore({ episodes: TEST_EPISODES });
-    const rep = await runSoulMaintenance({
-      store,
-      tenant: TENANT,
-      now: "2026-11-05T10:00:00.000Z",
-      trigger: "lifecycle",
-      config: resolveSoulConfig({ minEvidence: 2 }),
-      recentRecords: async () => RECORDS,
-      logger: logger as unknown as Parameters<typeof runSoulMaintenance>[0]["logger"],
-    });
-    const sparse = rep.alerts?.find((a) => a.code === "emotion_label_sparse");
-    expect(sparse?.class).toBe("diagnostic");
-    expect(infos.some((m) => m.includes("emotion_label_sparse"))).toBe(true);
-    expect(warns.some((m) => m.includes("emotion_label_sparse"))).toBe(false);
-  });
 
   it("事件证据计入独立证据：只引 ep-* 的候选不再被 insufficient_evidence 误杀", async () => {
     // 生产实拍缺陷（2026-11-05）：生成源已换成事件层，但 minEvidence 只数 L1 证据，
@@ -1117,7 +1471,7 @@ describe("runSoulMaintenance 编排", () => {
     expect(sys).toContain("≥5 个");
     expect(sys).not.toContain("{{MIN_EVIDENCE}}");
     expect(sys).not.toContain("{{MAX_CANDIDATES}}");
-    expect(sys).toContain("占满 1 条");
+    expect(sys).toContain("额度留给易空的那两层");
   });
 
   it("情绪进入判断：偏沉且有对象时，prompt 收到本次倾向，账本留下 arbitrate 可回放", async () => {
@@ -1144,7 +1498,9 @@ describe("runSoulMaintenance 编排", () => {
         sampleCount: 4,
       },
       signals: [{ valence: -0.8, arousal: 0.7, occurred_at: "2026-11-05T02:00:00.000Z", excerpt: "门禁又红了" }],
-      episodes: TEST_EPISODES,
+      // 判断轨只认落库读数；两条同对象 episode 让复发计数过门槛。
+      readings: [{ id: "r-arb", at: "2026-11-05T02:00:00.000Z", object: "假绿", label: "恼火", valence: -0.8, arousal: 0.7 }],
+      episodes: [TEST_EPISODES[0], { ...TEST_EPISODES[0], episodeId: "ep-a1b2c3-2" }],
     });
     const rep = await runSoulMaintenance({
       store,
@@ -1156,20 +1512,20 @@ describe("runSoulMaintenance 编排", () => {
       rewriter,
     });
     expect(prompt).toContain("此刻的判断倾向");
-    expect(prompt).toContain("门禁");
+    expect(prompt).toContain("假绿");
     expect(sys).toContain("何晨");
     expect(sys).not.toContain("{{PERSON}}");
     const ledger = commits.at(-1)!.ledger as Array<Record<string, unknown>>;
     const arb = ledger.find((e) => e.action === "arbitrate");
     expect(arb).toBeTruthy();
-    expect(String(arb!.reason)).toContain("门禁");
+    expect(String(arb!.reason)).toContain("假绿");
     expect(rep.mood?.line).toContain("近期心境");
   });
 
-  // A2 Round24（r24d-a2）：判断轨的心境取窗要和主路径同口径——只收「上次积分之后、且不晚于此刻」的
-  // 信号。旧代码留着 5 分钟重叠带、也没有上界，同一条信号会被相邻两轮各喂一次，未来的信号还会被提前算进来。
-  it("A2 Round24：判断轨只喂上次积分之后的信号，未来信号不提前入账", async () => {
-    const run = async (occurredAt: string) => {
+  // A2 Round24（r24d-a2）→ ADR-0032 E6：判断轨不再自己算一遍情绪，也没有「信号取窗」这回事，
+  // 它只读库里最后一条 after 读数。这条用例钉住替代口径：没有读数就没有倾向。
+  it("A2 Round24：判断轨只认已落库的 after 读数，不再从 L1 信号自算", async () => {
+    const run = async (readings: Array<{ id: string; at: string; object?: string; label?: string; valence: number; arousal: number }>) => {
       let prompt = "";
       const rewriter = createSoulRewriter(
         {
@@ -1189,8 +1545,9 @@ describe("runSoulMaintenance 编排", () => {
           updatedAt: "2026-11-05T02:00:00.000Z",
           sampleCount: 4,
         },
-        signals: [{ valence: -0.8, arousal: 0.7, occurred_at: occurredAt, excerpt: "门禁又红了" }],
-        episodes: TEST_EPISODES,
+        signals: [{ valence: -0.8, arousal: 0.7, occurred_at: "2026-11-05T02:05:00.000Z", excerpt: "门禁又红了" }],
+        readings,
+        episodes: [TEST_EPISODES[0], { ...TEST_EPISODES[0], episodeId: "ep-a1b2c3-2" }],
       });
       await runSoulMaintenance({
         store,
@@ -1203,12 +1560,14 @@ describe("runSoulMaintenance 编排", () => {
       });
       return prompt;
     };
-    // 上次积分在 02:00，这条 01:58 的信号已经在上一轮被吸收过：不能再喂一次。
-    expect(await run("2026-11-05T01:58:00.000Z")).not.toContain("门禁又红了");
-    // 02:05 的信号晚于 now（02:10 前就入账？此处 now=02:10，故该条应计入）——用来证明窗口没有把正常信号也挡掉。
-    expect(await run("2026-11-05T02:05:00.000Z")).toContain("门禁又红了");
-    // 02:20 晚于 now：未来信号不许提前当成「此刻的心情」。
-    expect(await run("2026-11-05T02:20:00.000Z")).not.toContain("门禁又红了");
+    // 只有 L1 信号、库里没有读数 → 判断轨不再自算情绪，prompt 里没有倾向段。
+    expect(await run([])).not.toContain("此刻的判断倾向");
+    // 有读数 → 用它，且对象来自读数本身（不是从 L1 首句抽出来的短语）。
+    const withReading = await run([
+      { id: "r-1", at: "2026-11-05T02:05:00.000Z", object: "假绿", label: "恼火", valence: -0.8, arousal: 0.7 },
+    ]);
+    expect(withReading).toContain("此刻的判断倾向");
+    expect(withReading).toContain("假绿");
   });
 
   it("情绪门看最近一次事件是否修复：旧补丁不能给新欠账永久放行", async () => {
@@ -1252,7 +1611,8 @@ describe("runSoulMaintenance 编排", () => {
       updatedAt: "2026-11-05T00:00:00.000Z",
       sampleCount: 4,
     };
-    const openRun = makeStore({ state, episodes: [repairedOld, reopened] });
+    const reading = { id: "r-gate", at: "2026-11-05T03:00:00.000Z", object: "被当面指出不对", label: "不安", valence: -0.5, arousal: 0.6 };
+    const openRun = makeStore({ state, readings: [reading], episodes: [repairedOld, reopened] });
     await runSoulMaintenance({
       store: openRun.store,
       tenant: TENANT,
@@ -1274,7 +1634,7 @@ describe("runSoulMaintenance 编排", () => {
       episodeId: "ep-gate-new-repaired",
       agentStance: "我漏了，已经补上了",
     };
-    const doneRun = makeStore({ state, episodes: [{ ...repairedOld, agentStance: "我先看一下" }, latestRepaired] });
+    const doneRun = makeStore({ state, readings: [reading], episodes: [{ ...repairedOld, agentStance: "我先看一下" }, latestRepaired] });
     await runSoulMaintenance({
       store: doneRun.store,
       tenant: TENANT,
@@ -1306,7 +1666,9 @@ describe("runSoulMaintenance 编排", () => {
     const ledger = commits.at(-1)!.ledger as Array<Record<string, unknown>>;
     expect(ledger.some((e) => e.action === "reject")).toBe(false);
     // 但仍按 (day, code, layer) 聚合落 soul_gate_stats。
-    const stats = gateStatCommits.at(-1) ?? [];
+    // A2r5：漏斗最后一档（emotion:committed）现在允许 count=0 也写一条只刷新 last_at 的行，
+    // 所以「最后一次 bump」不再是含 episode_missing 的那一批 —— 断言要看整个 tick 的并集。
+    const stats = gateStatCommits.flat();
     const hit = stats.find((s) => s.code === "episode_missing" && s.layer === "identity");
     expect(hit).toBeTruthy();
     expect(hit!.count).toBeGreaterThan(0);
@@ -1446,7 +1808,8 @@ describe("runSoulMaintenance 编排", () => {
     const candidate = async () => [
       { layer: "identity" as const, text: "我宁可慢一点把账算清，也不拿漂亮的假绿过关。", evidenceIds: ["r1", "r2", "ep-x1", "ep-x2"] },
     ];
-    const open = makeStore({ state, episodes: owed("直接认领，回头再看") });
+    const readings = [{ id: "r-ow", at: "2026-11-05T01:30:00.000Z", object: "假绿", label: "不安", valence: -0.4, arousal: 0.5 }];
+    const open = makeStore({ state, readings, episodes: owed("直接认领，回头再看") });
     const repOpen = await runSoulMaintenance({
       store: open.store,
       tenant: TENANT,
@@ -1461,7 +1824,7 @@ describe("runSoulMaintenance 编排", () => {
     expect(repOpen.mood?.gate?.focus).toBe("self");
 
     // 同一句候选、同一批证据：修复已写在回复里 → 门本就不响；两轮准入结果一致。
-    const done = makeStore({ state, episodes: owed("已按原话重跑，补上了") });
+    const done = makeStore({ state, readings, episodes: owed("已按原话重跑，补上了") });
     const repDone = await runSoulMaintenance({
       store: done.store,
       tenant: TENANT,
@@ -1476,7 +1839,43 @@ describe("runSoulMaintenance 编排", () => {
     expect(repDone.rejected).toBe(repOpen.rejected);
   });
 
-  it("情绪强度过期后仍保留对象锚，只把强度置空（S5）", async () => {
+  it("情绪不做代码侧衰减：写入的是读数原值，强度按 |valence| 落库（ADR-0032）", async () => {
+    const state = {
+      valence: -0.2,
+      arousal: 0.3,
+      baselineValence: 0,
+      baselineArousal: 0.3,
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      sampleCount: 3,
+      emotionObject: "假绿",
+      emotionLabel: "恼火",
+      emotionIntensity: 0.8,
+      emotionAt: "2026-11-01T00:00:00.000Z",
+    };
+    // 四天前的读数仍在库里：它就是「上一次读到的事实」，折多少由模型带着时刻判断。
+    const { store, writes } = makeStore({ state, readings: [{ id: "r-old", at: "2026-11-01T00:00:00.000Z", object: "假绿", label: "恼火", valence: -0.8, arousal: 0.6 }], episodes: [], signals: [] });
+    await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      now: "2026-11-05T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => [],
+      rewriter: async () => [],
+    });
+    expect(writes.length).toBeGreaterThan(0);
+    const last = writes[writes.length - 1]!;
+    expect(last.emotionObject).toBe("假绿");
+    expect(last.emotionLabel).toBe("恼火");
+    expect(last.emotionAt).toBe("2026-11-01T00:00:00.000Z");
+    // 强度来自读数本身（|valence| = 0.8），时刻是读数自己的时刻（不是 now）。
+    expect(last.emotionIntensity ?? 0).toBeCloseTo(0.8, 6);
+  });
+
+  it("没有新读数时沿用上一条读数的原值：不按半衰期回填、也不置空（ADR-0032）", async () => {
+    // 上一轮写下「恼火」0.8，本轮没有任何新读数。
+    // 旧行为按半衰期把它衰减（0.566）或直接写 null；ADR-0032 之后两者都不做：
+    // 库里这条读数没有被新事实推翻，写侧就不改写它。
     const state = {
       valence: -0.2,
       arousal: 0.3,
@@ -1493,7 +1892,7 @@ describe("runSoulMaintenance 编排", () => {
     await runSoulMaintenance({
       store,
       tenant: TENANT,
-      now: "2026-11-05T10:00:00.000Z",
+      now: "2026-11-01T00:30:00.000Z",
       trigger: "manual",
       config: resolveSoulConfig({}),
       recentRecords: async () => [],
@@ -1503,8 +1902,57 @@ describe("runSoulMaintenance 编排", () => {
     const last = writes[writes.length - 1]!;
     expect(last.emotionObject).toBe("假绿");
     expect(last.emotionLabel).toBe("恼火");
+    expect(last.emotionIntensity ?? 0).toBeCloseTo(0.8, 6);
     expect(last.emotionAt).toBe("2026-11-01T00:00:00.000Z");
-    expect(last.emotionIntensity ?? null).toBeNull();
+  });
+
+  it("空 tick 不把心境强度改写成 0：按半衰期衰减后继续写在库里（A2 Round40）", async () => {
+    // 生产实测：soul_mood_state 9 行 intensity 全 0，卡面情绪行只在有新刺激的那一拍活得下来。
+    // 旧实现 ranked 为空时直接写 0 → 读侧 intensity>0.01 的门永远不过，
+    // 「当时很不安」被说成了「不安已经彻底消失了」。
+    const { store, moodWrites } = makeStore({
+      episodes: [],
+      signals: [],
+      // 上一拍落库 0.8，半衰期 36h（区间下限）；本轮空 tick 距它正好 36h。
+      moodRow: { intensity: 0.8, half_life_hours: 36, updated_at: "2026-11-03T22:00:00.000Z" },
+    });
+    await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      trigger: "lifecycle",
+      config: resolveSoulConfig({ moodHalfLifeHours: 36 }),
+      now: "2026-11-05T10:00:00.000Z",
+      recentRecords: async () => [],
+      recentL0: async () => [],
+    });
+    expect(moodWrites.length).toBeGreaterThan(0);
+    const last = moodWrites[moodWrites.length - 1]!;
+    // 0.8 * 2^(-36h/36h) = 0.4：变淡了，但仍在读侧门槛之上。
+    expect(Number(last.intensity)).toBeGreaterThan(0.35);
+    expect(Number(last.intensity)).toBeLessThan(0.45);
+    expect(Number(last.intensity)).toBeGreaterThan(0.01);
+  });
+
+  it("心境强度会一路淡到门槛以下，但不会被一拍清零（A2 Round40 反面）", async () => {
+    // 半衰期 36h、已隔 360h（10 个半衰期）→ 0.8/1024 ≈ 0.00078，低于读侧门槛。
+    // 这一例是防止「回填」被写成「永不衰减」：淡出是允许的，突然消失不允许。
+    const { store, moodWrites } = makeStore({
+      episodes: [],
+      signals: [],
+      moodRow: { intensity: 0.8, half_life_hours: 36, updated_at: "2026-10-21T10:00:00.000Z" },
+    });
+    await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      trigger: "lifecycle",
+      config: resolveSoulConfig({ moodHalfLifeHours: 36 }),
+      now: "2026-11-05T10:00:00.000Z",
+      recentRecords: async () => [],
+      recentL0: async () => [],
+    });
+    const last = moodWrites[moodWrites.length - 1]!;
+    expect(Number(last.intensity)).toBeLessThan(0.01);
+    expect(Number(last.intensity)).toBeGreaterThan(0);
   });
 
   it("点名回滚在下一轮 tick 执行，没有请求时不碰任何条目", async () => {
@@ -1670,5 +2118,435 @@ describe("runSoulMaintenance 编排", () => {
     expect(revived.validTo).toBeUndefined();
     expect(a.items.filter((i) => i.itemId === "values:revive")).toHaveLength(1);
 
+  });
+
+  // a3r2 攻击（2026-11-22）：3d 的位置。判「本轮写入的条目会不会当场被 consolidate 取代」时，
+  // 必须用 consolidate 那一刻的池——续命推进 lastEvidenceAt、生命周期提回/降级、合并换 id，
+  // 每一步都在改排序。纯函数部分先立住边界，再验 worker 层真的不写那条 admit。
+  it("3d 纯函数：桶没满恒放行，满了按 consolidate 的保留序比（不比第 cap 名差才进）", () => {
+    const row = (id: string, weight: number, lastEvidenceAt: string, object = "何晨"): PersonaItem => ({
+      itemId: id,
+      layer: "relationship",
+      text: "何晨对我的要求：「" + id + "」",
+      state: "active",
+      weight,
+      evidenceIds: ["ep-1"],
+      evidenceDays: ["2026-11-01"],
+      evidenceOrigins: ["episode"],
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      lastEvidenceAt,
+      meta: { object },
+    });
+    const full = [row("relationship:hx-a", 0.8, "2026-11-01T00:00:00.000Z"), row("relationship:hx-b", 0.7, "2026-11-01T00:00:00.000Z"), row("relationship:hx-c", 0.6, "2026-11-01T00:00:00.000Z")];
+    expect(shouldAdmitIntoObjectBucket([], row("relationship:hx-new", 0.1, "2026-11-01T00:00:00.000Z"))).toBe(true);
+    expect(shouldAdmitIntoObjectBucket(full.slice(0, 2), row("relationship:hx-new", 0.1, "2026-11-01T00:00:00.000Z"))).toBe(true);
+    // 比第 cap 名（0.6）差 → 不进；持平也算差（保留序里 tie 由 lastEvidenceAt、itemId 决定）。
+    expect(shouldAdmitIntoObjectBucket(full, row("relationship:hx-new", 0.5, "2026-11-01T00:00:00.000Z"))).toBe(false);
+    // 更优 → 进池，由 consolidate 正常取代最差那条（那是真实变更，要记账）。
+    expect(shouldAdmitIntoObjectBucket(full, row("relationship:hx-new", 0.9, "2026-11-01T00:00:00.000Z"))).toBe(true);
+    // 同权重比证据时间：更新 → 进池。
+    expect(shouldAdmitIntoObjectBucket(full, row("relationship:hx-new", 0.6, "2026-11-02T00:00:00.000Z"))).toBe(true);
+    // 权重与证据时间都持平 → 比 itemId（与 consolidate 的 tie-break 逐字同向，靠后者不进）。
+    expect(shouldAdmitIntoObjectBucket(full, row("relationship:hx-new", 0.6, "2026-11-01T00:00:00.000Z"))).toBe(false);
+    expect(shouldAdmitIntoObjectBucket(full, row("relationship:hx-aaa", 0.6, "2026-11-01T00:00:00.000Z"))).toBe(true);
+    // 别的对象不占这个桶；object 为空的层（voice 等）不参与上限。
+    expect(shouldAdmitIntoObjectBucket(full, row("relationship:hx-new", 0.1, "2026-11-01T00:00:00.000Z", "林夏"))).toBe(true);
+    expect(shouldAdmitIntoObjectBucket(full, row("relationship:hx-new", 0.1, "2026-11-01T00:00:00.000Z", ""))).toBe(true);
+  });
+
+  it("3d：本轮新长出的条目比不过同对象第 3 名 → 不进池、不写 admit、也不让 consolidate 取代（a3r2）", async () => {
+    // 自造事件而不是复用 TEST_EPISODES：那两条的 userStance 是「不接受没真跑就报绿」与
+    // 「宁可慢也要一手证据」，factsFromEpisode 先被 REPORTISH/REPORT 滤掉、再被「他说我不对」
+    // 的判据挡住，实测长不出任何关系事实（facts 为 []）。这里要的是一条确定长出来的冲突事实。
+    const conflictEp: SoulEpisode = {
+      episodeId: "ep-3d-conflict",
+      at: "2026-11-05T08:00:00.000Z",
+      day: "2026-11-05",
+      kind: "correction",
+      title: "",
+      object: "配置",
+      participants: ["何晨"],
+      userStance: "配置改错了，你怎么还这么干",
+      // 我的回复不带取证/反驳词 → 判成「我只回了话，没改」，落到 relationship 的 conflict（weight 0.6）。
+      agentStance: "我马上看一下",
+      cost: "",
+      outcome: "我马上看一下",
+      valence: -0.5,
+      arousal: 0.5,
+      intensity: 0.5,
+      evidenceIds: ["r1"],
+      sessionId: "s1",
+      quote: null,
+      affectSource: "lexicon",
+      signals: [],
+    };
+    // 生产形态：同一个人（object 恒为「对方」）已经堆了 3 条 weight 0.8 的活事实，
+    // 本轮事件史又长出一条 weight 0.6 的冲突。旧实现先 admit 再被 consolidate 当场踢出，
+    // 同一毫秒一条 admit + 一条 invalidate，库里从未真正有过这条活事实。
+    const seed = (id: string): PersonaItem => ({
+      itemId: id,
+      layer: "relationship",
+      // 三条文本必须互不相似：相似度 ≥0.55 会被 planMerge 先并成一条，桶就空了，
+      // 这条用例也就测不到上限（实测：同模板只换 id 时 b/c 都被并进 a）。
+      text: id === "relationship:a" ? "对方要求我别再自作主张改他的配置。" : id === "relationship:b" ? "对方说我交上来的报表口径对不上原文。" : "对方嫌我复盘只写结论不写取证过程。",
+      state: "active",
+      // 0.9 = 关系史里 trust 的权重上限，比本轮长出的 conflict（0.6）高，
+      // 所以本轮那条一定是「比不过第 3 名」的一方——这正是要测的形态。
+      weight: 0.9,
+      evidenceIds: ["r1", "r2", "r3"],
+      evidenceDays: ["2026-11-01"],
+      evidenceOrigins: ["l1"],
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      lastEvidenceAt: "2026-11-05T00:00:00.000Z",
+      // 锚必须与事实一致：factsFromEpisode 从 participants[0] 取人名（「何晨」不是占位名），
+      // 写「对方」会落到另一个桶里，上限就永远测不到。
+      meta: { object: "何晨" },
+    });
+    const capped = makeStore({
+      items: [seed("relationship:a"), seed("relationship:b"), seed("relationship:c")],
+      episodes: [conflictEp],
+    });
+    const rep = await runSoulMaintenance({
+      store: capped.store,
+      tenant: TENANT,
+      now: "2026-11-05T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      rewriter: async () => [],
+    });
+    expect(rep.historyCapped).toBe(1);
+    expect(rep.historyAdded ?? 0).toBe(0);
+    expect(capped.items.filter((i) => i.layer === "relationship")).toHaveLength(3);
+    const ledger = capped.commits.flatMap((c) => c.ledger as Array<{ action: string; layer: string }>);
+    expect(ledger.filter((e) => e.layer === "relationship" && e.action === "admit")).toHaveLength(0);
+    // 它压根没进过池，所以 consolidate 无事可做——旧实现这里会写一条 invalidate。
+    expect(ledger.filter((e) => e.action === "invalidate")).toHaveLength(0);
+    expect(rep.consolidated ?? 0).toBe(0);
+
+    // 反面：桶里只有 2 条时它该正常进来（上限是 3，不是「有同类就拒」）。
+    const room = makeStore({
+      items: [seed("relationship:a"), seed("relationship:b")],
+      episodes: [conflictEp],
+    });
+    const rep2 = await runSoulMaintenance({
+      store: room.store,
+      tenant: TENANT,
+      now: "2026-11-05T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      rewriter: async () => [],
+    });
+    expect(rep2.historyCapped ?? 0).toBe(0);
+    expect(rep2.historyAdded).toBe(1);
+    expect(room.items.filter((i) => i.layer === "relationship")).toHaveLength(3);
+  });
+
+  it("S11（a3r3）：本轮撤回的条目，账本里不许留下它这一 tick 的任何行（degrade 也不例外）", async () => {
+    // 回放实证（harness-vectors.db）：5 个 relationship:hx-* 在 soul_ledger 各有 48–63 行，
+    // soul_persona 里一行都没有。根因是同 tick 的两段账各写各的：事件史先 admit（进
+    // touchEntries），生命周期再按「无新证据 30 天」push 一条 degrade，最后 3d 判它比不过
+    // 同对象第 3 名 → revokeThisTick 只 splice 了入场行，degrade 行留在账本里；条目却已从
+    // map 删除、永不进 upsert。下一 tick 它不在库里，事件史又当新事实 admit 一次，循环重演。
+    // 这里把「证据是 83 天前、桶已满」两件事叠在同一 tick 里，直接验撤回后的账本。
+    const staleEp: SoulEpisode = {
+      episodeId: "ep-s11-stale",
+      at: "2026-08-14T02:24:00.000Z",
+      day: "2026-08-14",
+      kind: "correction",
+      title: "",
+      object: "配置",
+      participants: ["何晨"],
+      userStance: "配置改错了，你怎么还这么干",
+      agentStance: "我马上看一下",
+      cost: "",
+      outcome: "我马上看一下",
+      valence: -0.5,
+      arousal: 0.5,
+      intensity: 0.5,
+      evidenceIds: ["r1"],
+      sessionId: "s1",
+      quote: null,
+      affectSource: "lexicon",
+      signals: [],
+    };
+    const seed = (id: string, text: string): PersonaItem => ({
+      itemId: id,
+      layer: "relationship",
+      text,
+      state: "active",
+      weight: 0.9,
+      evidenceIds: ["r1", "r2", "r3"],
+      evidenceDays: ["2026-11-01"],
+      evidenceOrigins: ["l1"],
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+      // 存量活事实的证据时间要与 tick 同刻：否则它们也会被同一条「30 天无新证据」降级，
+      // degrade 行就分不清是谁写的（这条用例要盯的是本轮新写的那条）。
+      lastEvidenceAt: "2026-11-05T00:00:00.000Z",
+      meta: { object: "何晨" },
+    });
+    const store = makeStore({
+      items: [
+        seed("relationship:a", "对方要求我别再自作主张改他的配置。"),
+        seed("relationship:b", "对方说我交上来的报表口径对不上原文。"),
+        seed("relationship:c", "对方嫌我复盘只写结论不写取证过程。"),
+      ],
+      episodes: [staleEp],
+    });
+    const rep = await runSoulMaintenance({
+      store: store.store,
+      tenant: TENANT,
+      now: "2026-11-05T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      rewriter: async () => [],
+    });
+    expect(rep.historyCapped).toBe(1);
+    const ledger = store.commits.flatMap((c) => c.ledger as Array<{ action: string; itemId?: string; layer?: string }>);
+    // 本轮新写的那个 id 是撤回对象：它在账本里必须一行都没有。
+    const written = store.commits.flatMap((c) => (c.upsert as PersonaItem[]).map((i) => i.itemId));
+    expect(written.filter((id) => id.startsWith("relationship:hx-"))).toHaveLength(0);
+    expect(ledger.filter((e) => e.action === "degrade")).toHaveLength(0);
+    expect(ledger.filter((e) => e.action === "admit")).toHaveLength(0);
+    // 存量三条照旧活者，不许被这次撤回误伤。
+    expect(store.items.filter((i) => i.layer === "relationship")).toHaveLength(3);
+  });
+
+  it("A3r3：事件史 admit 落库时 valid_from 是证据时刻、created_at 是本次 tick（两者不许相等）", async () => {
+    // 这条守的是「写入侧真的把 validFrom 传下去了」：history.ts 的 historyToItems 早就
+    // 设了 validFrom = f.at，但 sqlite 落库曾用 COALESCE 把 valid_from 回填成 created_at，
+    // 于是生产 soul_persona 里两列 100% 相等，「事实从哪一刻开始成立」这个信息全丢了。
+    const ep: SoulEpisode = {
+      episodeId: "ep-vf-1",
+      at: "2026-11-05T08:00:00.000Z",
+      day: "2026-11-05",
+      kind: "correction",
+      title: "",
+      object: "配置",
+      participants: ["何晨"],
+      userStance: "配置改错了，你怎么还这么干",
+      agentStance: "我马上看一下",
+      cost: "",
+      outcome: "我马上看一下",
+      valence: -0.5,
+      arousal: 0.5,
+      intensity: 0.5,
+      evidenceIds: ["r1"],
+      sessionId: "s1",
+      quote: null,
+      affectSource: "lexicon",
+      signals: [],
+    };
+    const room = makeStore({ items: [], episodes: [ep] });
+    const NOW = "2026-11-05T10:00:00.000Z";
+    await runSoulMaintenance({
+      store: room.store,
+      tenant: TENANT,
+      now: NOW,
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      rewriter: async () => [],
+    });
+    const grown = room.items.filter((i) => i.layer === "relationship" && i.itemId.includes(":hx-"));
+    expect(grown.length).toBeGreaterThan(0);
+    const it0 = grown[0]!;
+    expect(it0.validFrom).toBe(ep.at);
+    expect(it0.createdAt).toBe(NOW);
+    expect(it0.validFrom).not.toBe(it0.createdAt);
+  });
+
+  it("3d-2 纯函数：桶超额时只撤本轮新写，撤到不超额就停；存量最差留给 consolidate（a3r3）", () => {
+    const row = (id: string, weight: number, evidenceAt: string, object: string, layer = "relationship"): PersonaItem => ({
+      itemId: id,
+      layer: layer as PersonaItem["layer"],
+      text: `t-${id}`,
+      state: "active",
+      weight,
+      evidenceIds: [],
+      evidenceDays: [],
+      evidenceOrigins: ["l1"],
+      createdAt: evidenceAt,
+      updatedAt: evidenceAt,
+      lastEvidenceAt: evidenceAt,
+      meta: { object },
+    });
+    // 桶里 5 条：三条存量（0.9/0.8/0.7）+ 两条本轮新写（0.95/0.6）。
+    // 保留序按 weight 降序 → 0.95(新) 0.9(存) 0.8(存) 0.7(存) 0.6(新)，cap=3。
+    const five = [
+      row("relationship:stock-a", 0.9, "2026-11-01T00:00:00.000Z", "何晨"),
+      row("relationship:stock-b", 0.8, "2026-11-01T00:00:00.000Z", "何晨"),
+      row("relationship:stock-c", 0.7, "2026-11-01T00:00:00.000Z", "何晨"),
+      row("relationship:new-hi", 0.95, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:new-lo", 0.6, "2026-11-05T00:00:00.000Z", "何晨"),
+    ];
+    const fresh = new Set(["relationship:new-hi", "relationship:new-lo"]);
+    // 只有排到 cap 之外的本轮新写被撤：0.6 那条；0.95 排第一，留下。
+    expect(planBucketOverflow(five, (id) => fresh.has(id))).toEqual(["relationship:new-lo"]);
+    // 撤完桶里 4 条仍超额，但排到 cap 之外的只剩存量 0.7 —— 存量不撤，交给 consolidate 记账。
+    const afterOne = five.filter((i) => i.itemId !== "relationship:new-lo");
+    expect(planBucketOverflow(afterOne, (id) => fresh.has(id))).toEqual([]);
+    // 三条都是本轮新写且超额 2 条：从最差的开始撤两条，撤到 cap 以内就停（不多撤）。
+    const allNew = [
+      row("relationship:n1", 0.9, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:n2", 0.8, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:n3", 0.7, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:n4", 0.6, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:n5", 0.5, "2026-11-05T00:00:00.000Z", "何晨"),
+    ];
+    expect(planBucketOverflow(allNew, () => true)).toEqual(["relationship:n5", "relationship:n4"]);
+    // 桶没超额 / object 为空 / 不同 object 互不占桶：一律不撤。
+    expect(planBucketOverflow(allNew.slice(0, 3), () => true)).toEqual([]);
+    expect(planBucketOverflow([row("relationship:x", 0.1, "2026-11-05T00:00:00.000Z", "")], () => true)).toEqual([]);
+    expect(planBucketOverflow([
+      row("relationship:o1-a", 0.9, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:o1-b", 0.8, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:o1-c", 0.7, "2026-11-05T00:00:00.000Z", "何晨"),
+      row("relationship:o2-a", 0.6, "2026-11-05T00:00:00.000Z", "林夏"),
+    ], () => true)).toEqual([]);
+    // 已失效（validTo 非空）的行不参与分桶：它不占名额，也不该被撤。
+    const retired = { ...row("relationship:old", 0.1, "2026-10-01T00:00:00.000Z", "何晨"), validTo: "2026-10-02T00:00:00.000Z" };
+    expect(planBucketOverflow([...allNew.slice(0, 3), retired], () => true)).toEqual([]);
+  });
+});
+
+/**
+ * P2（2026-11-24）：她自己的生活账进不进 tick。
+ *
+ * 这一段锁的是「通道接没接上」，不是提炼质量（那部分在 agent-life-maintenance.test.ts）：
+ *  1) 接上 agentLifeLlm 且 store 有写面 → report.agentLife 有计数、库里多一行；
+ *  2) 不接 agentLifeLlm → report.agentLife 保持 undefined（「没跑」与「跑了 0 条」必须能分开）；
+ *  3) store 缺写面 → 整条通道缺席，不调用模型；
+ *  4) 生活类事件在但模型抽不出 → 计数在、写入 0，不是 undefined。
+ */
+describe("P2：她自己的生活账进入维护 tick", () => {
+  /** 生活类事件：她在这句话里透出了口味。 */
+  const LIFE_EPISODES: SoulEpisode[] = [
+    {
+      episodeId: "ep-life-1",
+      at: "2026-11-24T09:00:00.000Z",
+      day: "2026-11-24",
+      kind: "daily",
+      title: "日常：聊到吃的",
+      object: "吃的",
+      participants: ["何晨", "assistant"],
+      userStance: "今天想吃点什么好呢",
+      agentStance: "白米饭配个热汤就很治愈了，我投这个",
+      cost: "",
+      outcome: "",
+      valence: 0.2,
+      arousal: 0.3,
+      intensity: 0.3,
+      evidenceIds: ["l0-1"],
+      affectSource: "lexicon",
+      sessionId: "s1",
+      quote: { recordId: "l0-1", text: "今天想吃点什么好呢", role: "user" },
+    },
+  ];
+
+  const LLM_RAW = JSON.stringify({
+    items: [
+      {
+        field: "likes",
+        statement: "白米饭配热汤",
+        evidence: "白米饭配个热汤就很治愈了",
+        episodeId: "ep-life-1",
+      },
+    ],
+  });
+
+  it("接上后 report.agentLife 有计数，且真的写了一行进库", async () => {
+    const { store, agentLifeWrites } = makeStore({ episodes: LIFE_EPISODES });
+    const rep = await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      now: "2026-11-24T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      agentLifeLlm: { run: async () => LLM_RAW },
+    });
+    expect(rep.agentLife).toBeDefined();
+    expect(rep.agentLife?.scanned).toBe(1);
+    expect(rep.agentLife?.written).toBe(1);
+    expect(agentLifeWrites.map((w) => w.statement)).toContain("白米饭配热汤");
+  });
+
+  it("不接 agentLifeLlm 时 report.agentLife 保持 undefined（没跑 ≠ 跑了 0 条）", async () => {
+    const { store, agentLifeWrites } = makeStore({ episodes: LIFE_EPISODES });
+    const rep = await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      now: "2026-11-24T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+    });
+    expect(rep.agentLife).toBeUndefined();
+    expect(agentLifeWrites).toHaveLength(0);
+  });
+
+  it("store 缺写面时整条通道缺席，也不去调模型", async () => {
+    let called = false;
+    const { store } = makeStore({ episodes: LIFE_EPISODES, withAgentLife: false });
+    const rep = await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      now: "2026-11-24T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      agentLifeLlm: {
+        run: async () => {
+          called = true;
+          return LLM_RAW;
+        },
+      },
+    });
+    expect(rep.agentLife).toBeUndefined();
+    expect(called).toBe(false);
+  });
+
+  it("没有生活类事件时跳过原因写进 report，且不调模型", async () => {
+    let called = false;
+    const { store, agentLifeWrites } = makeStore({ episodes: TEST_EPISODES });
+    const rep = await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      now: "2026-11-24T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      agentLifeLlm: {
+        run: async () => {
+          called = true;
+          return LLM_RAW;
+        },
+      },
+    });
+    // TEST_EPISODES 是 correction/divergence 一类工作事件，不进生活通道。
+    expect(rep.agentLife?.skipped).toBe("no_episode");
+    expect(called).toBe(false);
+    expect(agentLifeWrites).toHaveLength(0);
+  });
+
+  it("模型抽不出东西时计数仍在（0 条写入），不是 undefined", async () => {
+    const { store, agentLifeWrites } = makeStore({ episodes: LIFE_EPISODES });
+    const rep = await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      now: "2026-11-24T10:00:00.000Z",
+      trigger: "manual",
+      config: resolveSoulConfig({}),
+      recentRecords: async () => RECORDS,
+      agentLifeLlm: { run: async () => JSON.stringify({ items: [] }) },
+    });
+    expect(rep.agentLife).toMatchObject({ scanned: 1, prompted: 1, items: 0, written: 0 });
+    expect(agentLifeWrites).toHaveLength(0);
   });
 });

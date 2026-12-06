@@ -74,11 +74,13 @@ export function createApp() {
     wikiService: knowledgeModule.wikiService,
     wikiMgr: knowledgeModule.wikiMgr,
     publicBaseUrl: config.publicBaseUrl,
+    apiPrefix: config.apiPrefix,
   }));
   api.route("/code-graph", createCodeGraphRoutes({
     cgService: knowledgeModule.cgService,
     instancePool: knowledgeModule.instancePool,
     publicBaseUrl: config.publicBaseUrl,
+    apiPrefix: config.apiPrefix,
   }));
 
   // tools/list + tools/call — Agent self-discovery HTTP endpoints
@@ -141,6 +143,15 @@ async function startServer(): Promise<void> {
     log.info("Service auth: enabled (KNOWLEDGE_SERVICE_KEY) — write/admin endpoints require Bearer");
   } else {
     log.warn("Service auth: DISABLED — KNOWLEDGE_SERVICE_KEY is empty, all /v3 endpoints are open. Set it for any shared or production deployment.");
+  }
+
+  // service_url 是「调用方怎么访问到本服务」的地址，不是资源属性：默认按每个请求的
+  // Host / Forwarded 推导（见 routes 里的 requestBaseUrl），所以本地、局域网、远端
+  // 各自拿到各自能用的地址。只有部署在重写 Host 的反代后面时才需要声明。
+  if (config.publicBaseUrl) {
+    log.info(`service_url: pinned to KNOWLEDGE_PUBLIC_BASE_URL=${config.publicBaseUrl} — every caller gets this address`);
+  } else {
+    log.info("service_url: derived per request from Host / X-Forwarded-* (set KNOWLEDGE_PUBLIC_BASE_URL only behind a host-rewriting proxy)");
   }
 
   const server = serve({ fetch: app.fetch, port: config.port }, (info) => {

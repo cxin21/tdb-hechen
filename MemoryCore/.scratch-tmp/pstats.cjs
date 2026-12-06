@@ -1,0 +1,10 @@
+const fs=require('node:fs');
+const s=JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/stats-now.json','utf8'));
+const d=s.data??s;
+console.log('top keys', Object.keys(d).join(','));
+console.log('plugin', JSON.stringify(d.plugin));
+console.log('excluded', JSON.stringify(d.excluded));
+console.log('pairs', JSON.stringify(d.pairs));
+console.log('proof', JSON.stringify(d.proof));
+console.log('embodiment', JSON.stringify(d.embodiment).slice(0,600));
+console.log('usage', JSON.stringify(d.usage));

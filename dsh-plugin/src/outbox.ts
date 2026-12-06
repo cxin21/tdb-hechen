@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import type { LoggerLike } from './types.js';
@@ -17,6 +17,13 @@ import type { LoggerLike } from './types.js';
  * `outbox.dead.jsonl`（追加写，带失败原因与最后一次响应状态），主 outbox
  * 只保留待重试条目以保持文件有界；`requeueDead()` 提供人工/运维回灌。
  * 死信文件是一次 append 的日志，不参与 flush。
+ *
+ * 死信也有界（2026-11-27，用户 m02185）：此前它「never trimmed」，实测长到
+ * 347 MB / 1663 行、每行约 208 KB，进程启动第一次查重整份读入并逐行
+ * JSON.parse。现在写入后按 maxDeadEntries / maxDeadBytes 轮转，超出时丢最旧
+ * 的死信行（与主队列同口径：文件有界优先于无限留档）。**payload 仍然保留**——
+ * 剥掉正文虽然更省空间，但等于把「零删」拆掉：死信存在的唯一目的就是让一次
+ * 短暂的核心不可达不至于变成永久的数据丢失。
  */
 
 export interface OutboxEntry {
@@ -103,6 +110,13 @@ export interface OutboxDeps {
   maxEntries?: number;
   /** 队列字节上限（按每条 JSON 的实际字节算），超出时丢最旧（缺省不限）。 */
   maxBytes?: number;
+  /**
+   * 死信条数上限，超出时丢最旧的死信行（缺省 2000）。死信必须自证有效——
+   * 它是回灌的唯一来源，但也不能无限长：实测无上限时到 347 MB。
+   */
+  maxDeadEntries?: number;
+  /** 死信文件字节上限，超出时丢最旧（缺省 8 MB）。 */
+  maxDeadBytes?: number;
   now?: () => number;
   log?: LoggerLike;
 }
@@ -119,6 +133,13 @@ export function defaultOutboxPath(): string {
   return join(home, 'agemem', 'outbox.jsonl');
 }
 
+/**
+ * 死信文件缺省上限。2000 行 × 8 MB 两条谁先到谁生效：足够留下一次核心长时间
+ * 不可达里所有失败回合供回灌，又不至于让启动路径去读几百兆。
+ */
+export const DEFAULT_MAX_DEAD_ENTRIES = 2000;
+export const DEFAULT_MAX_DEAD_BYTES = 8 * 1024 * 1024;
+
 export class Outbox {
   private readonly entries = new Map<string, OutboxEntry>();
   private readonly path: string;
@@ -128,6 +149,8 @@ export class Outbox {
   private readonly maxHolds: number;
   private readonly maxEntries: number;
   private readonly maxBytes: number;
+  private readonly maxDeadEntries: number;
+  private readonly maxDeadBytes: number;
   private dropped = 0;
   /** Entries deferred (not failed) because their session has no identity yet. */
   private heldBack = 0;
@@ -150,6 +173,8 @@ export class Outbox {
       : 300_000;
     this.maxEntries = positiveLimit(deps.maxEntries);
     this.maxBytes = positiveLimit(deps.maxBytes);
+    this.maxDeadEntries = positiveLimit(deps.maxDeadEntries ?? DEFAULT_MAX_DEAD_ENTRIES);
+    this.maxDeadBytes = positiveLimit(deps.maxDeadBytes ?? DEFAULT_MAX_DEAD_BYTES);
   }
 
   get filePath(): string {
@@ -250,9 +275,10 @@ export class Outbox {
   /**
    * Keep the queue inside its bounds by dropping the OLDEST turns first: a
    * profile that cannot reach the core must not grow the JSONL forever. The
-   * newest row is always kept (one turn may legitimately exceed maxBytes), and
-   * the dead-letter file is never trimmed — that is the audit trail of turns
-   * that failed for good.
+   * newest row is always kept (one turn may legitimately exceed maxBytes).
+   * The dead-letter file has its own bounds (maxDeadEntries / maxDeadBytes),
+   * enforced in trimDead(): this guard never touches it, so dropping a queued
+   * turn can never erase the record of an already failed one.
    */
   private enforceCapacity(): number {
     if (this.maxEntries === Number.POSITIVE_INFINITY && this.maxBytes === Number.POSITIVE_INFINITY) return 0;
@@ -436,10 +462,70 @@ export class Outbox {
       mkdirSync(dirname(this.deadPath), { recursive: true });
       appendFileSync(this.deadPath, JSON.stringify(dead) + '\n', 'utf8');
       this.deadKeyCache?.add(dead.key);
+      this.trimDead();
       return true;
     } catch (error) {
       this.deps.log?.warn?.('agemem: outbox dead-letter append failed', error);
       return false;
+    }
+  }
+
+  /**
+   * 死信轮转：超过条数或字节上限时丢最旧的死信行，保留最新的。
+   *
+   * 先看文件大小（statSync，常数开销）再决定要不要读全文——正常情况死信只有
+   * 几十行，只有真的越界时才会有一次全量读。读不成/写不成都不抛：死信写不
+   * 进去比死信太长更严重，绝不能因为轮转失败把已经落盘的行弄丢。
+   */
+  private trimDead(): void {
+    try {
+      let size: number;
+      try {
+        size = statSync(this.deadPath).size;
+      } catch {
+        return;
+      }
+      if (size <= this.maxDeadBytes) {
+        // 字节没越界时仍要看条数：短行可以条数超而字节不超。
+        const lines = this.readDeadLines();
+        if (lines.length <= this.maxDeadEntries) return;
+        this.rewriteDead(lines.slice(lines.length - this.maxDeadEntries));
+        return;
+      }
+      const lines = this.readDeadLines();
+      const kept: string[] = [];
+      let bytes = 0;
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const line = lines[index]!;
+        const lineBytes = Buffer.byteLength(line, 'utf8') + 1;
+        if (kept.length > 0 && (bytes + lineBytes > this.maxDeadBytes || kept.length >= this.maxDeadEntries)) break;
+        kept.push(line);
+        bytes += lineBytes;
+      }
+      kept.reverse();
+      this.rewriteDead(kept);
+      this.deadKeyCache = undefined;
+      this.deps.log?.warn?.(
+        'agemem: outbox dead letter file over capacity — dropped the oldest dead letters',
+        { kept: kept.length, dropped: lines.length - kept.length, dead: this.deadPath },
+      );
+    } catch (error) {
+      this.deps.log?.debug?.('agemem: outbox dead-letter trim skipped', error);
+    }
+  }
+
+  /** 死信文件的非空行（原文，未解析）。 */
+  private readDeadLines(): string[] {
+    try {
+      const raw = readFileSync(this.deadPath, 'utf8');
+      const lines: string[] = [];
+      for (const line of raw.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed !== '') lines.push(trimmed);
+      }
+      return lines;
+    } catch {
+      return [];
     }
   }
 

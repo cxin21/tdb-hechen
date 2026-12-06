@@ -528,7 +528,12 @@ export interface RecallJournalInjection {
   /** 通道 A：插件实际拉取并冻结的那一版卡。 */
   card?: { version: number; hash: string; chars: number };
   /** 通道 B：本轮 volatile 块；skipped=true 表示去重跳过，chars=0。 */
-  volatile?: { chars: number; hash: string; skipped: boolean };
+  /**
+   * A4（2026-11-20 复核）：personaChars = 只有人格尾巴那一段的字数，与召回行 soul.turnChars
+   * 同定义（同一串 assembleSoulTurn、同一 400 字上限）。stats 的 pairs 对账必须比它，不能比
+   * chars（整块）。键缺省 = 旧插件不报，该会话不参与 chars 对账——不是「对上了」。
+   */
+  volatile?: { chars: number; hash: string; skipped: boolean; personaChars?: number };
   /**
    * A4（Round5）：回复侧写照。本轮助手输出里，有多少行人格原文被 4-gram 覆盖 ≥50%。
    * 词面重合探针（proxy），不证明因果；由 stats 单独聚合成 usage 块。
@@ -550,6 +555,13 @@ export interface RecallJournalInjection {
   failReason?: "http_status" | "timeout" | "empty" | "parse" | "section_install_failed";
   /** reason=http_status 时的状态码。 */
   failStatus?: number;
+  /**
+   * A5（F1）：归类前的原始失败串（bad_json / too_large / transport failure /
+   * response was not an envelope / code 500: ...）。四个 failReason 是给人看的桶，
+   * 生产上 parse 一桶独占时（47 条），只有这里能分清「Core 回的 JSON 坏了」与
+   * 「请求根本没到」。只记元数据，绝不上送正文。
+   */
+  failDetail?: string;
 }
 
 export interface RecallJournalTenant {

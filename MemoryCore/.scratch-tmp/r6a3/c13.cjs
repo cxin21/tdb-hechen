@@ -1,0 +1,12 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T='team-2k12lgb650', U='usr-2m7b1144d9', A='agt-2m7buribzz';
+const out={};
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{error:e.message}]}};
+out.l1_cols=all("select name from pragma_table_info('l1_records')").map(r=>r.name);
+out.l1_total=all("select count(*) c from l1_records where team_id=? and user_id=? and agent_id=?",T,U,A);
+out.l1_days=all("select substr(coalesce(created_time,''),1,10) d, count(*) c from l1_records where team_id=? and user_id=? and agent_id=? group by d order by d desc limit 6",T,U,A);
+out.l1_24h=all("select count(*) c from l1_records where team_id=? and user_id=? and agent_id=? and created_time > '2026-11-19T10:44:39.719Z'",T,U,A);
+out.sessions=all("select count(distinct session_key) c from l1_records where team_id=? and user_id=? and agent_id=?",T,U,A);
+out.l2gate_row=all("select key, value from sys_config where key like '%l2Gate%' or key like '%persona%' limit 20");
+console.log(JSON.stringify(out,null,1));

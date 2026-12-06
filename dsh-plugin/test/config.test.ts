@@ -174,7 +174,9 @@ describe('config', () => {
     // both the head pack and the first recall. Do not lower these.
     expect(config.server.requestTimeoutMs).toBe(10000);
     expect(config.headPack.timeoutMs).toBe(10000);
-    expect(config.volatile.timeoutMs).toBe(3000);
+    // 2026-11-27（用户 m01704 报障 / m01874 授权）：3000 → 8000。冷启动首轮
+    // POST /v3/recall 实测 3.5s，旧值把新会话开头十几轮的注入全静默丢了。
+    expect(config.volatile.timeoutMs).toBe(8000);
     expect(config.server.requestTimeoutMs).toBeGreaterThan(6400);
     expect(config.headPack.timeoutMs).toBeGreaterThan(6400);
     // The volatile block rides in pre-step: bounded well below the read budget.
@@ -194,40 +196,48 @@ describe('config', () => {
     // the 3000ms volatile budget for the atomic/search fallback.
     expect(config.volatile.recall).toBe(true);
     expect(config.volatile.recallMaxResults).toBe(3);
-    expect(config.volatile.recallTimeoutMs).toBe(2500);
+    // 2026-11-27（不降级 · 召回正确性）：2500 → 4000。旧值把 22.7% 正在成功的
+    // /v3/recall 亲手掐断（当前代际 journal p50=1787 / p90=3228），然后走
+    // atomic/search 兜底——那条更慢（mean 2.52s）且只有一条腿，分层合并/人格/
+    // 场景全丢。4000 覆盖到 p90 以上，让这批轮次一次拿全。
+    expect(config.volatile.recallTimeoutMs).toBe(4000);
+    // 掐断之后兜底还得有预算：recall 花掉 4000 后，volatile 总闸剩 4000 给
+    // atomic/search（实测最长 3.62s）。这条不变量破了，超时轮次会连兜底都拿不到。
+    expect(config.volatile.timeoutMs - config.volatile.recallTimeoutMs).toBeGreaterThanOrEqual(3600);
     expect(config.volatile.recallTimeoutMs).toBeLessThan(config.server.requestTimeoutMs);
+    // Writes get their own clock, wider than the read budget on purpose: a
+    // write queued behind a cold extractor on the same event loop was measured
+    // at 19.9s, so a 10s budget dead-lettered whole turns (950 dead rows). The
+    // ceiling must stay above that measured collision but inside the 10-minute
+    // server-side L0 dedupe window.
+    expect(config.writeback.timeoutMs).toBe(25000);
+    expect(config.writeback.timeoutMs).toBeGreaterThan(19880);
+    expect(config.writeback.timeoutMs).toBeGreaterThan(config.server.requestTimeoutMs);
+    expect(config.writeback.timeoutMs).toBeLessThan(600000);
   });
 
   it('locks the capability segments to their measured defaults (task-74/97)', () => {
     const { config } = normalizeConfig(undefined);
-    // Wiki is OFF by default: /v3/wiki/search has never answered on the 8420
-    // build, so an enabled default would buy one 404 on every turn. The other
-    // fields mirror wiki-segment.ts, which re-clamps whatever we hand it.
+    // 2026-11-26（用户 m00510 五段式）：wiki 缺省开，因为每轮块要出【WiKi召回】
+    // 段。原来关着的理由是「/v3/wiki/search 在 8420 上从没应答过」，实测已被
+    // 否定（带 body 三元组回 code 0 且有 results）。段本身仍然完全 fail-open。
+    // The other fields mirror wiki-segment.ts, which re-clamps whatever we hand it.
     expect(config.volatile.wiki).toEqual({
-      enabled: false,
+      enabled: true,
       topK: 3,
       perWikiLimit: 4,
       minScore: 0.02,
       maxChars: 800,
       timeoutMs: 2500,
     });
-    // Knowledge is ON by default: /v3/knowledge/list answered 200 in 7ms with
-    // one resource (2026-11-01 02:05), so an empty team costs one cheap call.
-    expect(config.volatile.knowledge).toEqual({
-      enabled: true,
-      maxChars: 3000,
-      maxResources: 8,
-      timeoutMs: 2500,
-    });
+    // 2026-11-26: the <knowledge_tools> segment retired with the 【工具注入】
+    // section (knowledge tools stay; their listing is gone), so only wiki still
+    // has a knob pair here.
 
     // A config typo must not be able to blow the volatile block's budget: the
     // segment ceilings are clamped to the per-turn caps the seam enforces.
-    const clamped = normalizeConfig({
-      volatile: { wiki: { maxChars: 9000 }, knowledge: { maxChars: 9000, maxResources: 99 } },
-    }).config;
+    const clamped = normalizeConfig({ volatile: { wiki: { maxChars: 9000 } } }).config;
     expect(clamped.volatile.wiki.maxChars).toBe(2000);
-    expect(clamped.volatile.knowledge.maxChars).toBe(3000);
-    expect(clamped.volatile.knowledge.maxResources).toBe(32);
   });
 
   it('caps writeback at the core wire limits and refuses to exceed them', () => {
@@ -268,7 +278,7 @@ describe('config', () => {
       server: { requestTimeoutMs: 0 },
       headPack: { timeoutMs: 0, refreshMs: 0 },
       volatile: { timeoutMs: 0, recallTimeoutMs: 0 },
-      writeback: { retryMs: 0 },
+      writeback: { retryMs: 0, timeoutMs: 0 },
     });
     expect(config.server.requestTimeoutMs).toBe(100);
     expect(config.headPack.timeoutMs).toBe(100);
@@ -276,6 +286,9 @@ describe('config', () => {
     expect(config.volatile.timeoutMs).toBe(100);
     expect(config.volatile.recallTimeoutMs).toBe(100);
     expect(config.writeback.retryMs).toBe(100);
+    // The write clock has its own floor: 1000ms, not the generic 100ms floor,
+    // because a write that cannot even reach a warm core is not a real attempt.
+    expect(config.writeback.timeoutMs).toBe(1000);
 
     // Real values above the floor still pass through untouched (4000 is not the
     // default, so this keeps testing the passthrough rather than the default).

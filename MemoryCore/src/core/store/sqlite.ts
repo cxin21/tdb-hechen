@@ -172,6 +172,13 @@ import {
   type SoulGateLogStats,
   type SoulGateRuleStat,
 } from "./soul-value-store.js";
+// P2（2026-11-24）：她自己的生活（soul_agent_life）纯 store 函数，本文件只做实例委派与降级。
+// 教训沿用 soul_values：读面失败给空，不许让卡面组装因为一条脏行整块炸掉。
+import {
+  listSoulAgentLife as listSoulAgentLifeRows,
+  retireSoulAgentLife as retireSoulAgentLifeRow,
+  upsertSoulAgentLife as upsertSoulAgentLifeRow,
+} from "./soul-agent-life-store.js";
 // P4 §4.6：自我模型（soul_self_model）与校准（soul_calibration）同样是纯 store 函数，
 // 本文件只做实例方法委派与错误降级——「什么算一次没成、误差怎么算」不许在 SQL 层再写一份。
 import {
@@ -218,6 +225,10 @@ import type {
   SoulGateLogInsert,
   SoulGateLogRow,
   SoulGateStage,
+  SoulAgentLifeField,
+  SoulAgentLifeInsert,
+  SoulAgentLifeRow,
+  SoulAgentLifeStatus,
   SoulValueInsert,
   SoulValueRow,
   SoulValueSource,
@@ -1281,6 +1292,13 @@ export class VectorStore implements IMemoryStore {
       "ALTER TABLE soul_state ADD COLUMN emotion_label TEXT",
       "ALTER TABLE soul_state ADD COLUMN emotion_intensity REAL",
       "ALTER TABLE soul_state ADD COLUMN emotion_at TEXT",
+      // 2026-11-20（A2 D1）：L1 观测列与「积分态」分家。旧实现让抽取旁路直接写
+      // valence/arousal/updated_at，于是 (a) 每轮抽取都把 worker 的积分值覆盖成
+      // 最后一条 L1 的观测值，(b) 还把它当水位推给 worker 的增量窗口（since=updatedAt），
+      // 让 history 被跳过——观测变成了「判决」。现在观测落独立三列，积分态只由 worker 写。
+      "ALTER TABLE soul_state ADD COLUMN observed_valence REAL",
+      "ALTER TABLE soul_state ADD COLUMN observed_arousal REAL",
+      "ALTER TABLE soul_state ADD COLUMN observed_at TEXT",
     ]) {
       try {
         this.db.exec(ddl);
@@ -1408,8 +1426,11 @@ export class VectorStore implements IMemoryStore {
       participants_json TEXT,
       user_stance TEXT NOT NULL DEFAULT '',
       agent_stance TEXT NOT NULL DEFAULT '',
+      -- B10（2026-11-20）：首句给人看，全文给判据看。「有。三条都补上了」首句只有「有」。
+      agent_stance_full TEXT NOT NULL DEFAULT '',
       cost TEXT NOT NULL DEFAULT '',
       outcome TEXT NOT NULL DEFAULT '',
+      outcome_full TEXT NOT NULL DEFAULT '',
       valence REAL NOT NULL DEFAULT 0,
       arousal REAL NOT NULL DEFAULT 0,
       intensity REAL NOT NULL DEFAULT 0,
@@ -1452,6 +1473,18 @@ export class VectorStore implements IMemoryStore {
     } catch {
       /* 列已存在 */
     }
+    // B10（2026-11-20）：旧库补两列全文。存量行是空串，读侧回落首句字段——
+    // 「没有全文」不等于「全文是空的」，判据不能因为缺列就把旧事件当成没修过。
+    try {
+      this.db.exec("ALTER TABLE soul_episodes ADD COLUMN agent_stance_full TEXT NOT NULL DEFAULT ''");
+    } catch {
+      /* 列已存在 */
+    }
+    try {
+      this.db.exec("ALTER TABLE soul_episodes ADD COLUMN outcome_full TEXT NOT NULL DEFAULT ''");
+    } catch {
+      /* 列已存在 */
+    }
     this.db.exec(
       "CREATE INDEX IF NOT EXISTS idx_soul_episodes_tenant_at ON soul_episodes(team_id, user_id, agent_id, at)",
     );
@@ -1490,6 +1523,16 @@ export class VectorStore implements IMemoryStore {
       "ALTER TABLE soul_emotions ADD COLUMN event_id TEXT",
       "ALTER TABLE soul_emotions ADD COLUMN goal_id TEXT",
       "ALTER TABLE soul_emotions ADD COLUMN dimensions_json TEXT",
+      // ADR-0031 D1：一条读数属于「本轮开口之前」还是「之后」。旧行补列后为 null
+      // （null = 规则链判的，没有 before/after 之分），不伪造成 after。
+      "ALTER TABLE soul_emotions ADD COLUMN phase TEXT",
+      "ALTER TABLE soul_emotions ADD COLUMN turn_id TEXT",
+      // ADR-0032 E8-G3：支撑这条读数的原话必须逐字出现在本轮消息里，否则整条丢掉。
+      // 这一列是「这条读数凭什么」的唯一凭据，读面（trace）直接展示它。
+      "ALTER TABLE soul_emotions ADD COLUMN evidence_quote TEXT",
+      // ADR-0032 E6：心境进料改成「已积分的 after 读数」——和 soul_episodes.mood_integrated_at
+      // 同一套「已消费」标记，与处理时刻/消息时刻两个时钟无关，天然幂等。
+      "ALTER TABLE soul_emotions ADD COLUMN mood_integrated_at TEXT",
     ]) {
       try {
         this.db.exec(ddl);
@@ -1579,6 +1622,8 @@ export class VectorStore implements IMemoryStore {
     }
     // P2 §10.8：status 四值（含 unverifiable）——ALTER 加列带不了这个值，存量库要重建一次 CHECK。
     this.migrateSoulPersonRelationStatusEnum();
+    // P6 §2.4：soul_agent_life.field 第 4 值 doings（最近在忙什么）——同样只能重建 CHECK。
+    this.migrateSoulAgentLifeFieldEnum();
     // P6 §4.8：同一时段只许一条 active 章节（部分唯一索引）。放在这里而不是 SOUL_EVENT_DDL 里，
     // 是因为存量库可能有 P6 之前的重复 active：建索引失败只 warn，不让一条历史脏行搞崩进程。
     try {
@@ -3332,6 +3377,66 @@ export class VectorStore implements IMemoryStore {
   }
 
   /**
+   * P6（2026-11-25）：soul_agent_life.field 需要第 4 个值 'doings'（最近在忙什么）。
+   * 前三栏 likes/dislikes/routine 说的都是「她是什么口味、什么习惯」，全是静止的属性；
+   * doings 是「我这两天在弄…」的当下，过期就该换。CHECK 装不下新值，SQLite 又不能 ALTER CHECK，
+   * 只能轻量重建（同 migrateSoulPersonRelationStatusEnum 的 12-step 简化版）：
+   *   从 sqlite_master 取当前 DDL（列顺序/默认值/其它约束原样保留）→ 只把 field 的 CHECK 扩成四值
+   *   → 建 soul_agent_life_p2 → INSERT SELECT（行内容不变）→ DROP → RENAME → 重建原索引。
+   * 幂等判据：DDL 已含 'doings' 就跳过（新库 / 已迁移库）。
+   * 失败：warn 后继续（下次 init 重试）；期间 doings 写不进去只会少一栏「正在过的日子」，
+   * 前三栏与卡面其余部分不受影响。
+   */
+  private migrateSoulAgentLifeFieldEnum(): void {
+    try {
+      const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='soul_agent_life'").get() as
+        { sql?: string } | undefined;
+      if (!row?.sql || row.sql.includes("'doings'")) return;
+      const oldCheck = "CHECK (field IN ('likes','dislikes','routine'))";
+      if (!row.sql.includes(oldCheck)) {
+        this.logger?.warn?.(
+          `${TAG} [soul-agent-life-field-migrate] 生活事实表 DDL 里找不到预期 field CHECK，跳过重建（不猜结构）。`,
+        );
+        return;
+      }
+      const newSql = row.sql
+        .replace(oldCheck, "CHECK (field IN ('likes','dislikes','routine','doings'))")
+        .replace(/^CREATE TABLE\s+soul_agent_life/i, "CREATE TABLE soul_agent_life_p2");
+      const indexSql = (
+        this.db
+          .prepare("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='soul_agent_life' AND sql IS NOT NULL")
+          .all() as Array<{ sql: string }>
+      ).map((r) => r.sql);
+      let count = 0;
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        this.db.exec(newSql);
+        this.db.exec("INSERT INTO soul_agent_life_p2 SELECT * FROM soul_agent_life");
+        count = (this.db.prepare("SELECT COUNT(*) AS n FROM soul_agent_life_p2").get() as { n: number }).n;
+        this.db.exec("DROP TABLE soul_agent_life");
+        this.db.exec("ALTER TABLE soul_agent_life_p2 RENAME TO soul_agent_life");
+        this.db.exec("COMMIT");
+      } catch (e) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          /* COMMIT 失败时引擎可能已自动回滚 */
+        }
+        throw e;
+      }
+      for (const sql of indexSql) this.db.exec(sql);
+      this.logger?.warn?.(
+        `${TAG} [soul-agent-life-field-migrate] soul_agent_life.field 枚举已扩容至 likes/dislikes/routine/doings：重建保留 ${count} 行。`,
+      );
+    } catch (err) {
+      this.logger?.warn?.(
+        `${TAG} [soul-agent-life-field-migrate] field 枚举扩容失败（幂等，下次 init 重试；期间 doings 写不进去，前三栏不受影响）: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
    * P2-T12（K1）core 两表租户化迁移（幂等，init 时自动执行）。
    *
    * - 新库：DDL 已带租户列且无单列 PK → 本方法只补建复合唯一索引（IF NOT EXISTS）。
@@ -3502,25 +3607,106 @@ export class VectorStore implements IMemoryStore {
    *  valence IS NOT NULL（全 NULL 租户返回 []=基调行静默省略）。 */
   recentAffectSignals(
     tenant?: CoreTenant,
-    opts?: { windowHours: number; maxSamples: number },
-  ): Array<{ valence: number; arousal: number | null; occurred_at: string; excerpt?: string | null }> {
+    opts?: {
+      windowHours: number;
+      maxSamples: number;
+      /** A2r5：已消费水位（created_time）。给了就改成「按水位增量」，与窗口取并集。 */
+      afterCreatedTime?: string | null;
+      /** A2r5：水位相等时的次级键（record_id），用于同刻并列不丢行。 */
+      afterRecordId?: string | null;
+    },
+  ): Array<{
+    valence: number;
+    arousal: number | null;
+    occurred_at: string;
+    /** A2r5：行主键。水位并列时的第二排序键，也是裂开同刻组判据的载体。 */
+    record_id?: string | null;
+    excerpt?: string | null;
+    /** A16：L1 自己写的**话题**（metadata_json.subject）；情绪对象首选它，缺省/脏值为 null。 */
+    subject?: string | null;
+    /** A2r4：落库时刻。心境积分的「已消费水位」按它推进，不按 occurred_at（见 worker）。 */
+    created_time?: string | null;
+  }> {
     const t = normalizeCoreTenant(tenant);
     const windowHours = Number(opts?.windowHours) > 0 ? Number(opts?.windowHours) : 72;
     const maxSamples = Number(opts?.maxSamples) > 0 ? Math.min(500, Math.floor(Number(opts?.maxSamples))) : 20;
     const sinceIso = new Date(Date.now() - windowHours * 3600e3).toISOString();
+    // A2r5（2026-11-23）：水位与取数必须在**同一把尺**上。旧实现里 SQL 用 occurred_at ≥ 窗口、
+    // worker 的内存过滤用 created_time > 水位 —— 两把尺开出三个口子：
+    //   ① 迟录饥饿：occurred_at 早于窗口、created_time 晚于水位的补录行永远选不进 SQL，
+    //      水位也永远推不过它，此后任一批 fresh 越过它就永久不可见（生产这类补录行存在，实测
+    //      created_time 比 occurred_at 滞后 4 天以上的有 6903 行）；
+    //   ② 同刻并列：fresh 用严格大于 + 取最大值推水位，同一 created_time 被部分消费时，
+    //      同刻的另一行从此跳过（l1_records 有 49 组并列）；
+    //   ③ 截断错位：ORDER BY occurred_at DESC LIMIT n 的截断点与 created_time 水位不同源。
+    // 现在：有水位时按 created_time 升序取「水位之后」的行（同刻用 record_id 做次级键），
+    // 与窗口那次取数取并集去重；没有水位（首次/旧库）退回旧的窗口语义。
+    const afterCreated = typeof opts?.afterCreatedTime === "string" ? opts.afterCreatedTime : "";
+    const afterRecordId = typeof opts?.afterRecordId === "string" ? opts.afterRecordId : "";
+    // A16（2026-11-24）：L1 自己写的**话题**（metadata_json.subject）必须一起取出来。
+    // 旧实现只给 excerpt（content 前 200 字），而 content 是从用户视角写的整句摘要——
+    // 首句切出来是「用户（老何）情绪低落」这种**关于他状态**的描述，不是「什么事让我这样」。
+    // 拿它当情绪对象，卡上要么印出「心里那点踏实还在，冲着用户（老何）情绪低落」，
+    // 要么被 A2r9 的极性对账整段挡掉（生产实测 DD1/DD2 各掉 2 分）。
+    // subject 是入库时就已经压缩成短语的字段（「周末陪伴约定」「工作催促边界」），
+    // 它仍然要过 isReusableAffectObject 同一把尺子才用（全库最高频是「反思结论」，
+    // 那类元话语必须被挡），过不了就退回老路径从正文里抽。
+    // json_valid 先兜住历史脏值：全库 json_valid=0 的行实测 0 条，但不靠这个前提。
+    const SELECT_COLS =
+      "SELECT record_id, valence, arousal, occurred_at, created_time, substr(COALESCE(content, ''), 1, 200) AS excerpt, " +
+      "json_extract(CASE WHEN json_valid(IFNULL(metadata_json, '')) THEN metadata_json END, '$.subject') AS subject FROM l1_records";
+    type Row = {
+      record_id: string | null;
+      valence: number;
+      arousal: number | null;
+      occurred_at: string;
+      created_time: string | null;
+      excerpt: string | null;
+      subject: string | null;
+    };
     try {
-      return (
+      const byWindow =
         (this.db
           .prepare(
-            "SELECT valence, arousal, occurred_at, substr(COALESCE(content, ''), 1, 60) AS excerpt FROM l1_records WHERE team_id = ? AND user_id = ? AND agent_id = ? AND valence IS NOT NULL AND occurred_at >= ? ORDER BY occurred_at DESC LIMIT ?",
+            // A2r3（2026-11-22）：截到 60 字时，对象门的输入常常是被腰斩的半句
+            // （「列表按钮状态处理不对，选中了为什么派发不…」后面的关键名词全丢）。
+            // A2r4 复核：截 60 字实测通过率 0.229、200 字 0.326、不截断 0.345——放宽有效，
+            // 但 200 字档抽出的对象也更容易是 AI 自述/任务书半句，收益与噪声同时上来，
+            // 所以这里保持 200 不再放宽，真正的过滤交给对象门的技术短语判据。
+            `${SELECT_COLS} WHERE team_id = ? AND user_id = ? AND agent_id = ? AND valence IS NOT NULL AND occurred_at >= ? ORDER BY occurred_at DESC LIMIT ?`,
           )
-          .all(t.teamId, t.userId, t.agentId, sinceIso, maxSamples) as unknown as Array<{
-          valence: number;
-          arousal: number | null;
-          occurred_at: string;
-          excerpt: string | null;
-        }>) ?? []
-      );
+          .all(t.teamId, t.userId, t.agentId, sinceIso, maxSamples) as unknown as Row[]) ?? [];
+      if (afterCreated === "") return byWindow;
+      // 防爆上限：只防「水位严重落后时一次捞出几万行」，命中就 warn 并留待下轮；
+      // 它不是样本窗，所以不会像旧实现那样把中间一段永久跳过（A2r6 口子④）。
+      const WATERMARK_HARD_CAP = 5000;
+      const afterWatermark =
+        (this.db
+          .prepare(
+            // 水位之后的行：不论 occurred_at 多旧（补录）都算，与它什么时候被写进来无关。
+            // 同 created_time 的并列组用 record_id 拆开（> 水位 或 (= 水位 且 record_id > 上次键)）。
+            `${SELECT_COLS} WHERE team_id = ? AND user_id = ? AND agent_id = ? AND valence IS NOT NULL AND (created_time > ? OR (created_time = ? AND IFNULL(record_id, '') > ?) OR (created_time IS NULL AND occurred_at >= ?)) ORDER BY created_time ASC, record_id ASC LIMIT ?`,
+          )
+          .all(
+            t.teamId,
+            t.userId,
+            t.agentId,
+            afterCreated,
+            afterCreated,
+            afterRecordId,
+            sinceIso,
+            WATERMARK_HARD_CAP,
+          ) as unknown as Row[]) ?? [];
+      if (afterWatermark.length >= WATERMARK_HARD_CAP) {
+        this.logger?.warn?.(
+          `${TAG} [recentAffectSignals] watermark backlog hit cap (${WATERMARK_HARD_CAP}) — rest is left for the next tick (not lost)`,
+        );
+      }
+      // A2r6（2026-11-23）：水位之后的那批非空，就以它为准，不再与窗口那批做并集。
+      // 并集会把「窗口内已消费的行」重新捞回来（同一条被重复积分），也让「这一轮到底消费了
+      // 多少」读不清；窗口语义只在没有水位（首次/旧库）时生效。
+      if (afterWatermark.length > 0) return afterWatermark;
+      return byWindow;
     } catch (err) {
       this.logger?.warn?.(`${TAG} [recentAffectSignals] failed: ${err instanceof Error ? err.message : String(err)}`);
       return [];
@@ -3581,6 +3767,42 @@ export class VectorStore implements IMemoryStore {
       )
       .run(t.teamId, t.userId, t.agentId, ...cols.map(([, v]) => v));
   }
+  /**
+   * 2026-11-20（A2 D1）：L1 观测单行 upsert——**只写 observed_\* 三列**，绝不碰
+   * valence/arousal/updated_at。抽取旁路（l1-extractor）走这里，积分态（valence/arousal/
+   * baseline/sampleCount/emotion_\*）只由 soul worker 的 writeSoulState 写。
+   * 为什么要分：旧实现两个写者共写同一对列，抽取一轮就把心境积分覆盖成「最后一条 L1
+   * 的观测值」，并把它当积分水位（worker 的 since=updatedAt）→ 历史信号被跳过。
+   * 观测是测量，积分是判决，两者不能同列。
+   */
+  writeSoulStateObservation(
+    tenant: CoreTenant,
+    obs: { valence: number; arousal?: number | null; at: string },
+  ): void {
+    const t = normalizeCoreTenant(tenant);
+    // 观测行可能先于积分行出现（抽取早于首次 tick）：INSERT 需要 NOT NULL 的
+    // valence/arousal/updated_at 有值。这里用观测值占位，样本数保持 NULL，
+    // 读侧据此知道「只有观测、还没有积分」。
+    const cols: Array<[string, SQLInputValue]> = [
+      ["valence", obs.valence],
+      ["arousal", obs.arousal ?? 0],
+      ["updated_at", obs.at],
+      ["observed_valence", obs.valence],
+      ["observed_arousal", obs.arousal ?? null],
+      ["observed_at", obs.at],
+    ];
+    const keys = cols.map(([col]) => col);
+    const marks = keys.map(() => "?").join(", ");
+    // 冲突时**只更新 observed_\* 三列**：积分列原样保留（这是本方法的全部意义）。
+    const sets = ["observed_valence", "observed_arousal", "observed_at"]
+      .map((col) => `${col} = excluded.${col}`)
+      .join(", ");
+    this.db
+      .prepare(
+        `INSERT INTO soul_state (team_id, user_id, agent_id, ${keys.join(", ")}) VALUES (?, ?, ?, ${marks}) ON CONFLICT(team_id, user_id, agent_id) DO UPDATE SET ${sets}`,
+      )
+      .run(t.teamId, t.userId, t.agentId, ...cols.map(([, v]) => v));
+  }
   readSoulState(tenant: CoreTenant): {
     valence: number;
     arousal: number;
@@ -3595,12 +3817,16 @@ export class VectorStore implements IMemoryStore {
     emotionLabel?: string | null;
     emotionIntensity?: number | null;
     emotionAt?: string | null;
+    /** 2026-11-20（A2 D1）：L1 观测（与积分态分列；缺省=该租户还没有观测行）。 */
+    observedValence?: number | null;
+    observedArousal?: number | null;
+    observedAt?: string | null;
     updatedAt: string;
   } | null {
     const t = normalizeCoreTenant(tenant);
     const row = this.db
       .prepare(
-        "SELECT valence, arousal, baseline_valence, baseline_arousal, dominance, baseline_dominance, sample_count, top_value, turn_seq, emotion_object, emotion_label, emotion_intensity, emotion_at, updated_at FROM soul_state WHERE team_id = ? AND user_id = ? AND agent_id = ?",
+        "SELECT valence, arousal, baseline_valence, baseline_arousal, dominance, baseline_dominance, sample_count, top_value, turn_seq, emotion_object, emotion_label, emotion_intensity, emotion_at, observed_valence, observed_arousal, observed_at, updated_at FROM soul_state WHERE team_id = ? AND user_id = ? AND agent_id = ?",
       )
       .get(t.teamId, t.userId, t.agentId) as unknown as
       | {
@@ -3617,6 +3843,9 @@ export class VectorStore implements IMemoryStore {
           emotion_label: string | null;
           emotion_intensity: number | null;
           emotion_at: string | null;
+          observed_valence: number | null;
+          observed_arousal: number | null;
+          observed_at: string | null;
           updated_at: string;
         }
       | undefined;
@@ -3635,6 +3864,9 @@ export class VectorStore implements IMemoryStore {
       emotionLabel: row.emotion_label,
       emotionIntensity: row.emotion_intensity,
       emotionAt: row.emotion_at,
+      observedValence: row.observed_valence,
+      observedArousal: row.observed_arousal,
+      observedAt: row.observed_at,
       updatedAt: row.updated_at,
     };
   }
@@ -3669,11 +3901,15 @@ export class VectorStore implements IMemoryStore {
     opts?: { strictRule?: string; strictRuleSource?: string },
   ): Promise<{ upserted: number; ledgered: number; strictRule?: boolean; skippedHuman?: number }> {
     const t = normalizeCoreTenant(tenant);
+    // 有效期双写（2026-11-20，判据3）：历史上 validFrom/validTo 只存 meta_json 的保留键，
+    // 而 soul_persona 明明有 valid_from/valid_to 两列却全表为空——「半套」就是从这里来的：
+    // 想按有效期做 SQL 过滤/审计的人只能 LIKE meta_json，索引形同不存在。
+    // 现在列与 meta 同时写（meta 保留以兼容既有读侧与回滚），读侧列优先。
     const upsert = this.db.prepare(`INSERT INTO soul_persona (
       item_id, team_id, user_id, agent_id, layer, text, state, weight, evidence_json, days_json,
       origins_json, created_at, updated_at, last_evidence_at, merged_into, aliases_json,
-      contradictions, drift_json, meta_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      contradictions, drift_json, meta_json, valid_from, valid_to
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(item_id, team_id, user_id, agent_id) DO UPDATE SET
       layer = excluded.layer, text = excluded.text, state = excluded.state,
       weight = excluded.weight, evidence_json = excluded.evidence_json,
@@ -3681,7 +3917,11 @@ export class VectorStore implements IMemoryStore {
       updated_at = excluded.updated_at, last_evidence_at = excluded.last_evidence_at,
       merged_into = excluded.merged_into, aliases_json = excluded.aliases_json,
       contradictions = excluded.contradictions, drift_json = excluded.drift_json,
-      meta_json = excluded.meta_json`);
+      meta_json = excluded.meta_json,
+      -- valid_from 一旦落下就不许被后续写入推后（史实起点不能漂）；
+      -- valid_to 必须能写回 NULL（复活/回滚时有效期要能被抹掉），所以不用 COALESCE。
+      valid_from = COALESCE(soul_persona.valid_from, excluded.valid_from),
+      valid_to = excluded.valid_to`);
     const led = this.db.prepare(`INSERT OR IGNORE INTO soul_ledger (
       entry_id, team_id, user_id, agent_id, at, trigger, layer, item_id, action,
       before_hash, after_hash, gates_json, reason, evidence_json, prompt_version, model, before_json, protocol_version
@@ -3714,6 +3954,8 @@ export class VectorStore implements IMemoryStore {
           it.contradictions ?? 0,
           it.driftHistory ? JSON.stringify(it.driftHistory) : null,
           personaMetaJson(it),
+          it.validFrom ?? null,
+          it.validTo ?? null,
         );
       }
       let ledgered = 0;
@@ -3812,11 +4054,15 @@ export class VectorStore implements IMemoryStore {
     const del = this.db.prepare(
       "DELETE FROM soul_persona WHERE item_id = ? AND team_id = ? AND user_id = ? AND agent_id = ?",
     );
+    // 有效期双写（2026-11-20，判据3）：历史上 validFrom/validTo 只存 meta_json 的保留键，
+    // 而 soul_persona 明明有 valid_from/valid_to 两列却全表为空——「半套」就是从这里来的：
+    // 想按有效期做 SQL 过滤/审计的人只能 LIKE meta_json，索引形同不存在。
+    // 现在列与 meta 同时写（meta 保留以兼容既有读侧与回滚），读侧列优先。
     const upsert = this.db.prepare(`INSERT INTO soul_persona (
       item_id, team_id, user_id, agent_id, layer, text, state, weight, evidence_json, days_json,
       origins_json, created_at, updated_at, last_evidence_at, merged_into, aliases_json,
-      contradictions, drift_json, meta_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      contradictions, drift_json, meta_json, valid_from, valid_to
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(item_id, team_id, user_id, agent_id) DO UPDATE SET
       layer = excluded.layer, text = excluded.text, state = excluded.state,
       weight = excluded.weight, evidence_json = excluded.evidence_json,
@@ -3824,7 +4070,11 @@ export class VectorStore implements IMemoryStore {
       updated_at = excluded.updated_at, last_evidence_at = excluded.last_evidence_at,
       merged_into = excluded.merged_into, aliases_json = excluded.aliases_json,
       contradictions = excluded.contradictions, drift_json = excluded.drift_json,
-      meta_json = excluded.meta_json`);
+      meta_json = excluded.meta_json,
+      -- valid_from 一旦落下就不许被后续写入推后（史实起点不能漂）；
+      -- valid_to 必须能写回 NULL（复活/回滚时有效期要能被抹掉），所以不用 COALESCE。
+      valid_from = COALESCE(soul_persona.valid_from, excluded.valid_from),
+      valid_to = excluded.valid_to`);
     const led = this.db.prepare(`INSERT OR IGNORE INTO soul_ledger (
       entry_id, team_id, user_id, agent_id, at, trigger, layer, item_id, action,
       before_hash, after_hash, gates_json, reason, evidence_json, prompt_version, model, before_json, protocol_version
@@ -3865,6 +4115,8 @@ export class VectorStore implements IMemoryStore {
             // 保留键（validTo/supersededBy/supersededReason/validFrom）在行内不在 meta 里：
             // 直接 JSON.stringify(before.meta) 会把它们丢掉，回滚后已取代的行会以 active 复活。
             personaMetaJson(before),
+            before.validFrom ?? null,
+            before.validTo ?? null,
           );
           restored += 1;
         } else {
@@ -4074,14 +4326,14 @@ export class VectorStore implements IMemoryStore {
     if (!episodes || episodes.length === 0) return { inserted: 0 };
     const stmt = this.db.prepare(`INSERT OR IGNORE INTO soul_episodes (
       episode_id, team_id, user_id, agent_id, at, day, kind, title, object, participants_json,
-      user_stance, agent_stance, cost, outcome, valence, arousal, intensity, affect_source,
-      evidence_json, session_id, quote_json, signals_json, layers_json, persons_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      user_stance, agent_stance, agent_stance_full, cost, outcome, outcome_full, valence, arousal, intensity,
+      affect_source, evidence_json, session_id, quote_json, signals_json, layers_json, persons_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     // 事件是 L0 的派生缓存：同一条 record 重新挖出来时，立场/原话/强度都应按当前判据刷新。
     // 旧版本用「不覆盖原话」保历史，结果早期挖掘把助手自己的话写进 user_stance 后永远洗不掉，
     // 自我史就会把「我怀疑接口有问题」当成「他当面否定我」。只刷新本轮重新挖到的行（不在本轮窗口的行不动）。
     const refresh = this.db.prepare(
-      "UPDATE soul_episodes SET kind = ?, title = ?, participants_json = ?, user_stance = ?, agent_stance = ?, cost = ?, outcome = ?, valence = ?, arousal = ?, intensity = ?, affect_source = ?, evidence_json = ?, quote_json = ?, signals_json = ?, layers_json = ?, persons_json = ?, archived_at = NULL WHERE episode_id = ? AND team_id = ? AND user_id = ? AND agent_id = ?",
+      "UPDATE soul_episodes SET kind = ?, title = ?, participants_json = ?, user_stance = ?, agent_stance = ?, agent_stance_full = ?, cost = ?, outcome = ?, outcome_full = ?, valence = ?, arousal = ?, intensity = ?, affect_source = ?, evidence_json = ?, quote_json = ?, signals_json = ?, layers_json = ?, persons_json = ?, archived_at = NULL WHERE episode_id = ? AND team_id = ? AND user_id = ? AND agent_id = ?",
     );
     // 对象另走一条：只在新对象是稳定原因、旧对象不是时更新，避免把短噪声写回去。
     const refine = this.db.prepare(
@@ -4104,8 +4356,10 @@ export class VectorStore implements IMemoryStore {
           JSON.stringify(e.participants ?? []),
           e.userStance ?? "",
           e.agentStance ?? "",
+          e.agentStanceFull ?? "",
           e.cost ?? "",
           e.outcome ?? "",
+          e.outcomeFull ?? "",
           e.valence ?? 0,
           e.arousal ?? 0,
           e.intensity ?? 0,
@@ -4127,8 +4381,10 @@ export class VectorStore implements IMemoryStore {
             JSON.stringify(e.participants ?? []),
             e.userStance ?? "",
             e.agentStance ?? "",
+            e.agentStanceFull ?? "",
             e.cost ?? "",
             e.outcome ?? "",
+            e.outcomeFull ?? "",
             e.valence ?? 0,
             e.arousal ?? 0,
             e.intensity ?? 0,
@@ -4365,7 +4621,8 @@ export class VectorStore implements IMemoryStore {
           `SELECT e.event_id AS event_id, e.at AS at, e.day AS day, e.object AS object, e.outcome AS outcome,
                   e.session_id AS session_id, e.persons_json AS persons_json, e.archived_at AS archived_at,
                   c.kind AS chat_kind, c.title AS chat_title, c.user_stance AS user_stance,
-                  c.agent_stance AS agent_stance, c.cost AS cost, c.valence AS valence,
+                  c.agent_stance AS agent_stance, c.agent_stance_full AS agent_stance_full,
+                  c.outcome_full AS outcome_full, c.cost AS cost, c.valence AS valence,
                   c.arousal AS arousal, c.intensity AS intensity, c.affect_source AS affect_source,
                   c.quote_json AS quote_json, c.signals_json AS signals_json, c.layers_json AS layers_json,
                   c.mood_integrated_at AS mood_integrated_at, p.participants_json AS participants_json
@@ -4400,8 +4657,10 @@ export class VectorStore implements IMemoryStore {
           participants_json: row.participants_json,
           user_stance: row.user_stance,
           agent_stance: row.agent_stance,
+          agent_stance_full: row.agent_stance_full,
           cost: row.cost,
           outcome: row.outcome,
+          outcome_full: row.outcome_full,
           valence: row.valence,
           arousal: row.arousal,
           intensity: row.intensity,
@@ -4765,8 +5024,9 @@ export class VectorStore implements IMemoryStore {
     const stmt = this.db.prepare(`INSERT OR IGNORE INTO soul_emotions (
       episode_id, team_id, user_id, agent_id, at, object, label, valence, arousal,
       dominance, intensity, appraisal_json, template_version, appraised_at,
-      agency, confidence, object_person, event_id, goal_id, dimensions_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      agency, confidence, object_person, event_id, goal_id, dimensions_json,
+      phase, turn_id, evidence_quote
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     let inserted = 0;
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -4795,6 +5055,10 @@ export class VectorStore implements IMemoryStore {
           typeof r.eventId === "string" && r.eventId !== "" ? r.eventId : null,
           typeof r.goalId === "string" && r.goalId !== "" ? r.goalId : null,
           r.dimensions === undefined ? null : JSON.stringify(r.dimensions),
+          // ADR-0031：phase 只认两个值；turnId/evidenceQuote 缺省 null（旧写路径没有它们）。
+          r.phase === "before" || r.phase === "after" ? r.phase : null,
+          typeof r.turnId === "string" && r.turnId !== "" ? r.turnId : null,
+          typeof r.evidenceQuote === "string" && r.evidenceQuote !== "" ? r.evidenceQuote : null,
         );
         // 只数真正新写入的行：同一事件同版本重跑是幂等的，不能虚增「记了多少条情绪」。
         inserted += Number(info.changes ?? 0) > 0 ? 1 : 0;
@@ -4813,7 +5077,7 @@ export class VectorStore implements IMemoryStore {
 
   listSoulEmotions(
     tenant?: CoreTenant,
-    opts?: { limit?: number; object?: string; since?: string },
+    opts?: { limit?: number; object?: string; since?: string; phase?: "before" | "after" },
   ): SoulEmotionRecord[] {
     const t = normalizeCoreTenant(tenant);
     const limit = Math.max(1, Math.min(5000, Math.floor(opts?.limit ?? 500)));
@@ -4828,6 +5092,10 @@ export class VectorStore implements IMemoryStore {
         where.push("at >= ?");
         args.push(opts.since);
       }
+      if (opts?.phase) {
+        where.push("phase = ?");
+        args.push(opts.phase);
+      }
       args.push(limit);
       const rows = this.db
         // 同一事件换判据重判会多一行（按 template_version 留档）。读侧先看最新一次判定，
@@ -4840,6 +5108,71 @@ export class VectorStore implements IMemoryStore {
     } catch (err) {
       this.logger?.warn?.(`${TAG} [soul_emotions] list failed: ${err instanceof Error ? err.message : String(err)}`);
       return [];
+    }
+  }
+
+  /*
+   * 心境进料：还没被积分过的 after 读数（按事件时间升序，先发生的先积）。
+   * 只认 phase='after'：before 是「读之前」的猜测，不是这一轮的结论。
+   */
+  listSoulEmotionsForMood(
+    tenant?: CoreTenant,
+    opts?: { limit?: number; atOrBefore?: string },
+  ): SoulEmotionRecord[] {
+    const t = normalizeCoreTenant(tenant);
+    const limit = Math.max(1, Math.min(2000, Math.floor(opts?.limit ?? 200)));
+    try {
+      const where = [
+        "team_id = ?",
+        "user_id = ?",
+        "agent_id = ?",
+        "phase = 'after'",
+        "mood_integrated_at IS NULL",
+      ];
+      const args: Array<string | number> = [t.teamId, t.userId, t.agentId];
+      if (opts?.atOrBefore) {
+        where.push("at <= ?");
+        args.push(opts.atOrBefore);
+      }
+      args.push(limit);
+      const rows = this.db
+        .prepare(`SELECT * FROM soul_emotions WHERE ${where.join(" AND ")} ORDER BY at ASC, episode_id ASC LIMIT ?`)
+        .all(...(args as SQLInputValue[])) as unknown as Array<Record<string, unknown>>;
+      return (rows ?? []).map(mapSoulEmotionRow);
+    } catch (err) {
+      this.logger?.warn?.(`${TAG} [soul_emotions] forMood failed: ${err instanceof Error ? err.message : String(err)}`);
+      return [];
+    }
+  }
+
+  /** 打「已积分」标记；只标还没标过的行，返回本次真正标记的条数。 */
+  markSoulEmotionsMoodIntegrated(
+    tenant: CoreTenant | undefined,
+    episodeIds: string[],
+    at: string,
+  ): number {
+    const t = normalizeCoreTenant(tenant);
+    const ids = (episodeIds ?? []).filter((id) => typeof id === "string" && id !== "");
+    if (ids.length === 0) return 0;
+    const stmt = this.db.prepare(
+      "UPDATE soul_emotions SET mood_integrated_at = ? WHERE episode_id = ? AND team_id = ? AND user_id = ? AND agent_id = ? AND mood_integrated_at IS NULL",
+    );
+    let marked = 0;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const id of ids) {
+        const info = stmt.run(at, id, t.teamId, t.userId, t.agentId);
+        marked += Number(info.changes ?? 0) > 0 ? 1 : 0;
+      }
+      this.db.exec("COMMIT");
+      return marked;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        /* 已在回滚态 */
+      }
+      throw err;
     }
   }
 
@@ -5011,6 +5344,39 @@ export class VectorStore implements IMemoryStore {
       this.logger?.warn?.(
         `${TAG} [soul_event_evidence] private quotes failed: ${err instanceof Error ? err.message : String(err)}`,
       );
+      return [];
+    }
+  }
+
+  /* —— P2 她自己的生活（soul_agent_life）——
+   * 提炼在 core/soul/agent-life-maintenance.ts；这里只存事实。
+   * 写失败降级成 null（这轮没长出来），读失败给空——生活事实没长出来不许让整轮 tick 失败。 */
+  upsertSoulAgentLife(tenant: CoreTenant | undefined, insert: SoulAgentLifeInsert): SoulAgentLifeRow | null {
+    try {
+      return upsertSoulAgentLifeRow(this.db, tenant, insert);
+    } catch (err) {
+      this.logger?.warn?.(`${TAG} [soul_agent_life] write failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  retireSoulAgentLife(tenant: CoreTenant | undefined, lifeId: string, at?: string): boolean {
+    try {
+      return retireSoulAgentLifeRow(this.db, tenant, lifeId, at);
+    } catch (err) {
+      this.logger?.warn?.(`${TAG} [soul_agent_life] retire failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  listSoulAgentLife(
+    tenant: CoreTenant | undefined,
+    opts?: { status?: SoulAgentLifeStatus; field?: SoulAgentLifeField; limit?: number },
+  ): SoulAgentLifeRow[] {
+    try {
+      return listSoulAgentLifeRows(this.db, tenant, opts);
+    } catch (err) {
+      this.logger?.warn?.(`${TAG} [soul_agent_life] list failed: ${err instanceof Error ? err.message : String(err)}`);
       return [];
     }
   }
@@ -6289,7 +6655,9 @@ export class VectorStore implements IMemoryStore {
         typeof r.day === "string" &&
         r.day.length >= 10 &&
         Number.isFinite(r.count) &&
-        r.count > 0,
+        // A2r5：允许 0（只刷新 last_at，不增计数）。漏斗的「这一档跑过、只是没有新行」必须
+        // 与「这一档没跑」可区分，否则读面会误判成缺陷。
+        r.count >= 0,
     );
     if (list.length === 0) return { bumped: 0 };
     const stmt = this.db.prepare(
@@ -6298,11 +6666,26 @@ export class VectorStore implements IMemoryStore {
        ON CONFLICT(team_id, user_id, agent_id, day, code, layer)
        DO UPDATE SET count = count + excluded.count, last_at = excluded.last_at`,
     );
+    // A2r5（2026-11-23）：count=0 的 bump 只刷新已有行的 last_at，**不插新行**。
+    // 理由：0 的语义是「这一档跑过、只是没有新行」，它不是一次计数；若也 INSERT，
+    // 读面会凭空多出 (day,code,layer) 行（门拒/标签这类断言按行数比对，直接被打红），
+    // 而那一行永远停在 0，谁也删不掉。没有历史行就不写：没有历史行说明这一档从没产出过。
+    const touchOnly = this.db.prepare(
+      `UPDATE soul_gate_stats SET last_at = ?
+        WHERE team_id = ? AND user_id = ? AND agent_id = ? AND day = ? AND code = ? AND layer = ?`,
+    );
     let bumped = 0;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       for (const r of list) {
-        stmt.run(t.teamId, t.userId, t.agentId, r.day.slice(0, 10), r.code, r.layer, Math.floor(r.count), r.at);
+        const day = r.day.slice(0, 10);
+        const count = Math.floor(r.count);
+        if (count <= 0) {
+          const info = touchOnly.run(r.at, t.teamId, t.userId, t.agentId, day, r.code, r.layer);
+          if (Number((info as { changes?: number }).changes ?? 0) > 0) bumped += 1;
+          continue;
+        }
+        stmt.run(t.teamId, t.userId, t.agentId, day, r.code, r.layer, count, r.at);
         bumped += 1;
       }
       this.db.exec("COMMIT");
@@ -9167,7 +9550,7 @@ export class VectorStore implements IMemoryStore {
    *  只读、零写库；先取最近 N 条再反转，避免窗口大时全表排序。 */
   recentL0Messages(
     tenant?: CoreTenant,
-    opts?: { sinceDays?: number; maxMessages?: number; sinceIso?: string },
+    opts?: { sinceDays?: number; maxMessages?: number; sinceIso?: string; nowIso?: string },
   ): Array<{
     record_id: string;
     session_id: string;
@@ -9178,6 +9561,11 @@ export class VectorStore implements IMemoryStore {
     /** 真实说话人/agent 身份（显式列出，不用 SELECT *）。老行缺失时字段不设。 */
     user_id?: string;
     agent_id?: string;
+    /**
+     * A4r3：入站分类随行带出。缺了它，事件挖掘只能靠长度/词面猜「这是不是他说的话」，
+     * 于是派给子代理的长任务书会被当成他的裁决反复挖掘。
+     */
+    classification?: string;
   }> {
     if (this.degraded) return [];
     const t = normalizeCoreTenant(tenant);
@@ -9185,14 +9573,20 @@ export class VectorStore implements IMemoryStore {
     const max = Math.max(1, Math.min(20000, Math.floor(opts?.maxMessages ?? 4000)));
     // S10（2026-11-07）：清库重生水位——水位之后的 L0 才参与派生，避免首个 tick 把旧对话
     // 重抽成事件、当天复活旧人格（spec §8）。sinceIso 早于常规窗口时以窗口为准。
-    const windowSince = new Date(Date.now() - days * 86_400_000).toISOString();
+    // 窗口锚点必须跟调用侧的 now 走：用 Date.now() 时，「注入时钟」跑历史语料（回放、
+    // 单测、灰度双跑）会因真实日期往前滑而把整窗消息判成过期，读到 0 行。
+    // 缺省仍用真实时钟（生产路径不传 nowIso）。
+    const anchorMs = typeof opts?.nowIso === "string" ? Date.parse(opts.nowIso) : NaN;
+    const windowSince = new Date(
+      (Number.isFinite(anchorMs) ? anchorMs : Date.now()) - days * 86_400_000,
+    ).toISOString();
     const asked = typeof opts?.sinceIso === "string" ? Date.parse(opts.sinceIso) : NaN;
     const since =
       Number.isFinite(asked) && asked > Date.parse(windowSince) ? new Date(asked).toISOString() : windowSince;
     try {
       const rows = this.db
         .prepare(
-          `SELECT record_id, session_id, role, message_text, recorded_at, timestamp, user_id, agent_id
+          `SELECT record_id, session_id, role, message_text, recorded_at, timestamp, user_id, agent_id, classification
              FROM l0_conversations
             WHERE team_id = ? AND user_id = ? AND agent_id = ?
               AND message_text != '' AND recorded_at >= ?
@@ -9208,6 +9602,7 @@ export class VectorStore implements IMemoryStore {
         timestamp: number | null;
         user_id: string | null;
         agent_id: string | null;
+        classification: string | null;
       }>;
       return (rows ?? [])
         .map((r) => ({
@@ -9221,6 +9616,10 @@ export class VectorStore implements IMemoryStore {
           // 给一个 "" 会让两条路径都以为自己拿到了身份。
           ...(String(r.user_id ?? "") !== "" ? { user_id: String(r.user_id) } : {}),
           ...(String(r.agent_id ?? "") !== "" ? { agent_id: String(r.agent_id) } : {}),
+          // 空串不设字段：与 user_id 同口径，缺省意味着「老行没分类」，交内容闸门兜底。
+          ...(String(r.classification ?? "") !== "" && String(r.classification) !== "unclassified"
+            ? { classification: String(r.classification) }
+            : {}),
         }))
         .reverse();
     } catch (err) {
@@ -11579,9 +11978,15 @@ function mapSoulPersonaRow(row: Record<string, unknown>): PersonaItem {
   if (reserved.supersededBy) top.supersededBy = reserved.supersededBy;
   if (reserved.supersededReason) top.supersededReason = reserved.supersededReason;
   if (reserved.expiredAt) top.expiredAt = reserved.expiredAt;
+  // 有效期两处并存时列优先（2026-11-20）：列是 SQL 可查的那一份，meta 保留键是历史/回滚面。
+  const colValidFrom = typeof row.valid_from === "string" && row.valid_from !== "" ? row.valid_from : "";
+  const colValidTo = typeof row.valid_to === "string" && row.valid_to !== "" ? row.valid_to : "";
+  if (colValidFrom !== "") top.validFrom = colValidFrom;
+  else if (reserved.validFrom) top.validFrom = reserved.validFrom;
   // 存量回填（P1-1）：老行没有 validFrom，按 createdAt 补齐；只在读回时补，不改库。
-  if (reserved.validFrom) top.validFrom = reserved.validFrom;
   else if (item.createdAt !== "") top.validFrom = item.createdAt;
+  if (colValidTo !== "") top.validTo = colValidTo;
+  else if (reserved.validTo) top.validTo = reserved.validTo;
   if (meta && Object.keys(meta).length > 0) item.meta = meta;
   return item;
 }
@@ -11629,6 +12034,12 @@ function mapSoulEpisodeRow(row: Record<string, unknown>): SoulEpisode {
     affectSource: affective === "none" ? "none" : "lexicon",
     signals: jsonArray<string>(row.signals_json),
   };
+  // B10（2026-11-20）：全文是可选事实。空串/缺列一律不设字段——「旧事件没有全文」不能
+  // 伪装成「全文是空串」，否则 episodeRepaired 回落首句的路径会被一个空串顶掉。
+  const agentStanceFull = String(row.agent_stance_full ?? "");
+  if (agentStanceFull !== "") rec.agentStanceFull = agentStanceFull;
+  const outcomeFull = String(row.outcome_full ?? "");
+  if (outcomeFull !== "") rec.outcomeFull = outcomeFull;
   if (typeof row.archived_at === "string" && row.archived_at.length > 0) rec.archivedAt = row.archived_at;
   // P2-E：人员名单是可选事实。NULL/空数组一律不设字段——「解析不出人」不该伪装成
   // 「有名单但空」，否则按人过滤会把两者当成同一件事。
@@ -11737,6 +12148,8 @@ function soulEventWriteFromEpisode(e: SoulEpisode): SoulEventWrite {
     title: e.title ?? "",
     user_stance: e.userStance ?? "",
     agent_stance: e.agentStance ?? "",
+    agent_stance_full: e.agentStanceFull ?? "",
+    outcome_full: e.outcomeFull ?? "",
     cost: e.cost ?? "",
     valence: e.valence ?? 0,
     arousal: e.arousal ?? 0,
@@ -11869,6 +12282,14 @@ function mapSoulEmotionRow(row: Record<string, unknown>): SoulEmotionRecord {
   rec.objectPerson = person === "" ? null : person;
   const appraisal = jsonObject(row.appraisal_json);
   if (appraisal !== undefined) rec.appraisal = appraisal;
+  // ADR-0031：旧行的 phase/turn_id/evidence_quote 都是 null，读侧按 null 跳过，
+  // 不能把旧规则链的行当成本轮的 before/after。
+  const phase = typeof row.phase === "string" ? row.phase.trim() : "";
+  rec.phase = phase === "before" || phase === "after" ? phase : null;
+  const turnId = typeof row.turn_id === "string" ? row.turn_id.trim() : "";
+  rec.turnId = turnId === "" ? null : turnId;
+  const quote = typeof row.evidence_quote === "string" ? row.evidence_quote.trim() : "";
+  rec.evidenceQuote = quote === "" ? null : quote;
   return rec;
 }
 

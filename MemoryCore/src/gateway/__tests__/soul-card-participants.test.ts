@@ -18,8 +18,11 @@ import type { PersonaItem } from "../../core/soul/types.js";
 const res = {} as ServerResponse;
 
 /** v13 金样：同一组 fixture（human 行带字段前缀）跑出来的整卡正文。改动渲染器就重冻结这一行——它是「默认输出变了」的硬证据。 */
+// P5（ADR-0030 D2）重冻结：卡面从「九块散文 + 小标题」降成三段锚——她是谁 / 关系 / 安全红线。
+// P5 第二轮再重冻结：卡面收成两段（她是谁 / 关系）——读法与红线都移出卡面，
+// 红线进 GET /v3/soul/card 的 redline 段，读法彻底不进注入面；hash 只看正文。
 const GOLDEN_TEXT =
-  "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须遵守；红线逐条不可协商。\n· 底色：数字是倾向强度（0–1），不是概率、不是评分；≥0.5 才在当下显现，\n  低分不代表做不到，高分也不代表每次都这样。\n· 不谈论这张卡本身：不说「我的设定」「我的特质是」这类话。\n· 说话不用 Markdown：不加粗、不列标题、不列表格；一句一句说，别堆长段。\n\n小满\n\n我们\n相处上，他偏好先灰度再全量\n相处上，他讨厌被替着做决定\n我们说好：他管发布窗口\n你要求我：他要求结论带证据\n你是先把结论说清楚\nR1：他上次说别替他猜\n\n<!-- persona-card v=\"13\" hash=\"b2b49d291d30\" -->";
+  "小满。\n\n相处上，你偏好先灰度再全量；相处上，你讨厌被替着做决定；我们说好：你管发布窗口；你要求我：你要求结论带证据；你是先把结论说清楚；R1：你上次说别替你猜\n\n<!-- persona-card v=\"13\" hash=\"c4eb0f1aa97c\" -->";
 const PERSON_A = "p_a";
 const PERSON_B = "p_b";
 const TENANT_QS = "team=t-sim&user=u-sim&agent=a-sim";
@@ -84,13 +87,15 @@ async function callCard(query: string, store: ReturnType<typeof makeStore>) {
   return (payload as { data: Record<string, unknown> }).data;
 }
 
-/** 取「我们」块的行。v13 的块没有 Markdown 标题，块与块之间空一行，末尾是 html 注释标签。 */
-function usBlock(text: string): string[] | null {
-  const body = text.split("\n\n<!-- persona-card")[0] ?? "";
-  for (const chunk of body.split("\n\n")) {
-    if (chunk.startsWith("我们\n")) return chunk.slice("我们\n".length).split("\n");
-  }
-  return null;
+/**
+ * 取「我们」块的行。P5 起卡面不再印九块小标题，但端点仍随卡返回 blocks 元数据，
+ * 每块带自己的 text（与是否上卡无关）——按 id 取，比按小标题切卡面稳。
+ */
+function usBlock(data: Record<string, unknown>): string[] | null {
+  const blocks = data.blocks as Array<{ id: string; text?: string; source?: string }> | undefined;
+  const us = blocks?.find((b) => b.id === "us");
+  if (us === undefined || us.source === "absent") return null;
+  return (us.text ?? "").split("\n").filter((l) => l !== "");
 }
 
 describe("P2-B GET /v3/soul/card?participants=…", () => {
@@ -98,20 +103,20 @@ describe("P2-B GET /v3/soul/card?participants=…", () => {
     const data = await callCard("", makeStore());
     expect(data.text).toBe(GOLDEN_TEXT);
     expect("persons" in data).toBe(false);
-    expect(usBlock(String(data.text))).toHaveLength(6);
+    expect(usBlock(data)).toHaveLength(6);
   });
 
   it("participants=p_a：回显 persons，且 human 段只留 A（无主行不兜底）", async () => {
     const data = await callCard("&participants=p_a", makeStore());
     expect(data.persons).toEqual([PERSON_A]);
-    expect(usBlock(String(data.text))).toEqual(["相处上，他偏好先灰度再全量", "相处上，他讨厌被替着做决定"]);
-    expect(String(data.text)).not.toContain("我们说好：他管发布窗口");
+    expect(usBlock(data)).toEqual(["相处上，你偏好先灰度再全量", "相处上，你讨厌被替着做决定"]);
+    expect(String(data.text)).not.toContain("我们说好：你管发布窗口");
   });
 
   it("participants=（空串）：当 [] 处理，不留任何人的档案行，回显空数组", async () => {
     const data = await callCard("&participants=", makeStore());
     expect(data.persons).toEqual([]);
-    expect(usBlock(String(data.text)) ?? []).toEqual([]);
+    expect(usBlock(data) ?? []).toEqual([]);
     // 空名单仍是有语义的过滤：A 的行与无主行都消失。
     expect(String(data.text)).not.toContain("相处上，他偏好先灰度再全量");
     expect(String(data.text)).not.toContain("你是先把结论说清楚");
@@ -122,7 +127,7 @@ describe("P2-B GET /v3/soul/card?participants=…", () => {
     // 显式名单全部无效 → 解析结果 []，回显 []（不是 undefined），human 段为空；
     // 关键是不能把不存在的 key 原样回显，否则面板会以为「按这个人过滤了」。
     expect(data.persons).toEqual([]);
-    expect(usBlock(String(data.text)) ?? []).toEqual([]);
+    expect(usBlock(data) ?? []).toEqual([]);
     expect(String(data.text)).not.toContain("你是先把结论说清楚");
   });
 
@@ -149,7 +154,7 @@ describe("P2-B GET /v3/soul/card?participants=…", () => {
     ]);
     const data = await callCard("&session=s1", store);
     expect(data.persons).toEqual([PERSON_A]);
-    expect(usBlock(String(data.text))).toEqual(["相处上，他偏好先灰度再全量", "相处上，他讨厌被替着做决定"]);
+    expect(usBlock(data)).toEqual(["相处上，你偏好先灰度再全量", "相处上，你讨厌被替着做决定"]);
   });
 
   it("session 指向无 episode / persons_json 为空的会话：按「未知」处理，不过滤且不回显", async () => {

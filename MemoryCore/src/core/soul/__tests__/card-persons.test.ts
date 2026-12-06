@@ -74,8 +74,10 @@ describe("P2-A per-person 卡（assembleSoulCard 的 persons）", () => {
     const card = await assemble();
     expect(card.schema).toBe("13");
     expect(card.text).toContain("偏好在灰度之后全量");
-    expect(card.text).toContain("发布窗口归他管");
-    expect(card.text).toContain("你上次说别替他猜");
+    expect(card.text).toContain("发布窗口归你管");
+    // A2r2（2026-11-23）：「R1：他上次说别替他猜」整句都指同一个人（正在跟我说话的你），
+    // 关系行走 secondPersonForYou 后两处「他」一起归一；引号内的逐字转述不受影响。
+    expect(card.text).toContain("你上次说别替你猜");
     expect(card.text).toContain('v="13"');
     expect(card.hash).toBe((await assemble()).hash);
   });

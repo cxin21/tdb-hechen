@@ -125,3 +125,40 @@ UI 的「在新对话中分支」由 `dsh-api-session-controller/src/commands.ts
 实测（3081）：父 `session-3a367348` 落 `source:'chip'` 审墨 `agt-fa0u5mi7x4`、`committedAt 1795327843323`；点分支后子 `session-8d8f9676` 在 store 里是 `source:'inherited'` + `reason:'branch of session-3a367348-…'` + **同一个 `committedAt`**，全程无网络请求，首轮后 chip 只读。落盘实证：父 log `seq 31` 即该记录；子 `inheritedEventCount=60`，前缀里带着它。
 
 **残余边界（已与用户确认接受，不是 bug）**：若分支边界落在父会话第一条记录之前（实测 `session-5c65f1bf` 的 `boundary=27`，而父记录在 `seq 31`），seed 里没有任何身份可读，子会话退回按新会话解析；前缀比对同样无解（`seq 0..27` 与父、与中间子会话逐条哈希 27/27 全同）。有 preset 时结果一致，只在「无 preset + 沿用早期分支父身份」时多问一次。根治需上游补一行 `parentSession: source.header.id`。
+## 10. 首轮提示词里没有人格卡（2026-11-22，session-e5565a2d 实测 + assemble 期补绑）
+
+### 10.1 现象与根因：assemble 早于 pre-step 209ms
+
+用户在「询问助手身份」这条会话里问「你是谁」，回答是「我是 DeepSeek Harness 里的编码智能体…底层模型 deepseek-v4.1-flash…」，**一句人格都没有**。解压 `session.v4.jsonl.zstd` 后实测：该会话唯一一条 `system/message`（seq 8，435785 字符）里 `[读法]`、`User Narrative Profile`、`长期记忆 · 场景索引`、`scene_blocks` 全部 `indexOf = -1`，只有 `币值判定规则` 在 435016 —— **identity 段、anchor 段、head pack 三段全空，只有口径段装着**。
+
+注入日志（`D:/TDB/data/logs/persona-injection.jsonl`）把时序钉死了：
+
+| 时间 | 事件 | 读数 |
+| --- | --- | --- |
+| 09:43:50.818 | `bind-probe` reason=`picked` | chars=0 |
+| **09:45:49.431 / .447** | `section-read` identity / anchor | chars=0 reason=`no-card` boundCount=0 |
+| **09:45:49.640** | `card-bound` agt-h6dp2dvr4a | version=472 chars=848 |
+
+宿主侧顺序是硬编码的：`dsh-agent-loop/lib/index.js:907` 先 `systemPrompt.assemble(...)`，:909 才 `dispatch.waterfall('agent/pre-step', …)`；而段 text 在 assemble 里同步求值成字符串（`dsh-system-prompt/lib/index.js:384-393`），step 里只是 `renderPrompt` 拼接。**卡绑上时提示词已经定稿，晚 209ms 就永远进不去。**
+
+### 10.2 修法一：在 assemble waterfall 里先补绑，再补写
+
+`src/index.ts` §1b 注册 `ctx.on('system-prompt/assemble', listener, { global: true })`：
+
+1. **`next()` 之前**先 `sessionIdentity.ensureBound(agent)` 并等 `pendingBinds`，让 section getter 自己就能取到卡 —— 这是真正消掉竞态的那一半。只对「本会话还没有卡」且「本会话第一次 assemble」执行（`assembleBindTried`），避免每 step 重复查候选。整体有 `IDENTITY_RESOLUTION_BUDGET_MS`（4000ms）上限；超时只是放弃等待，绑定继续，落在 `next()` 期间就由补写接住。
+2. **`next()` 之后**补写 getter 留下的空段：只补 `text` 为空的 identity / anchor / head-pack，**绝不覆盖非空段**（一份提示词里两个「我是谁」比一个都没有更糟），并且只对 `context.agent` 这一个会话生效（子会话不会在飞行中拿到父卡）。返回新 assembly，不回写入参。
+3. 补写留痕：`section-read` + `via:'assemble-hook'`（该取值 2026-11-08 前存在过，本轮回归），另用 `reason:'head-pack-repaired'` 区分记忆段。
+4. `{ global: true }` 不是装饰：cordis `dispatch()` 是 `hook.global || !filter || filter.call(...)`（`cordis/lib/index.js:263`），根作用域监听器不加 global 会被 agent 作用域的 filter 挡掉。
+
+### 10.3 修法二：冷启动的 head pack 等一次
+
+head pack 在挂载时就 `void headPack.refresh()`（那时还没有任何 agent），getter 是同步的，所以「首次 assemble 时包还在路上」同样是首轮永久缺失 —— e5565a2d 的 L2 索引就是这么丢的。hook 里加 `waitForColdPack()`：**每个进程只付一次**，`headPack.peek()` 非空则直接返回，否则 `settleWithin(headPack.refresh(), ASSEMBLE_COLD_PACK_WAIT_MS=1500)`。之后包已缓存，这里是 no-op。
+
+### 10.4 门禁
+
+`npx tsc -p tsconfig.json --noEmit` → 0；`node --check client/client.js` → 0；`npx vitest run` → **51 files / 921 tests passed**（新增 6 条：assemble 前补绑 / 209ms 竞态补写 / 不覆盖 getter 非空 / 无卡不伪造 / head pack 补写 / head pack 关闭不补）。部署 desktop profile stamp `20261122-184030`，`verify-installed.mjs` 10 项 PASS。
+
+### 10.5 残余边界（诚实）
+
+- `ensureBound` 在 hook 里跑，会与 pre-step 的那次并行；两者都走 `inFlight` 去重与 `staged` 消费，但有极小窗口内可能各查一次候选。结果是幂等的（后写覆盖同值），只多一次 `/v3/meta/config/user/get`。
+- 该 hook 只在 `ctx.on` 支持 `global` 的宿主上有效；不支持时整块 catch 掉并打 debug，行为退回改前（首轮无卡，pre-step 之后才有）。

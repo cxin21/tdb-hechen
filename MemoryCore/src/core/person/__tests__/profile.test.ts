@@ -23,6 +23,7 @@ import {
   profileItemId,
   profileSupersedingItemId,
   relationIdOf,
+  relationObjectIsNonPerson,
   stripProfileLabel,
   validatePersonProfileOutput,
   type ProfileMemoryInput,
@@ -327,6 +328,50 @@ describe("§9-6 关系边：自环丢、未知 obj 只留名字、反向边合�
   });
 });
 
+describe("缺陷 a：谓词说的是宠物/植物 ⇒ 宾语不是人", () => {
+  const memories = [mem("r1", "我小时候也养过一只 好像叫团子")];
+  const known = [{ key: BOSS, displayName: "老板" }];
+
+  it("「曾养的猫 + 团子」不建人、不上关系层，丢因是 obj_not_person", () => {
+    const res = validatePersonProfileOutput({
+      personKey: ME,
+      memories,
+      knownPersons: known,
+      fields: [],
+      relations: [
+        {
+          pred: "曾养的猫",
+          objName: "团子",
+          recordId: "r1",
+          quote: "我小时候也养过一只 好像叫团子",
+          op: "add",
+        },
+      ],
+    });
+    expect(res.relations).toHaveLength(0);
+    expect(countDropReasons(res.dropped)).toMatchObject({ obj_not_person: 1 });
+  });
+
+  it("判据看谓词与逆词，不看宾语名字像不像人名——同一句话换个谓词就收", () => {
+    const res = validatePersonProfileOutput({
+      personKey: ME,
+      memories,
+      knownPersons: known,
+      fields: [],
+      relations: [
+        { pred: "朋友", objName: "团子", recordId: "r1", quote: "我小时候也养过一只 好像叫团子", op: "add" },
+      ],
+    });
+    expect(res.relations).toHaveLength(1);
+    expect(res.relations[0]).toMatchObject({ pred: "朋友", objName: "团子" });
+  });
+
+  it("逆词命中同样算物（「团子是主人」就是同一条猫边）", () => {
+    expect(relationObjectIsNonPerson("主人", "猫")).toBe(true);
+    expect(relationObjectIsNonPerson("上级", "下属")).toBe(false);
+  });
+});
+
 describe("写库形状与 TTL（§5.1 / §7 / A3）", () => {
   it("itemId 稳定且带 human:pp- 前缀：同人同字段两次算出来一样", () => {
     const a = profileItemId(ME, "role");
@@ -476,6 +521,18 @@ describe("§9-7 主语判据：本人说过 ≠ 这是他的档案（生产实�
     expect(PROFILE_SYSTEM_PROMPT).toContain("主语判据");
     expect(PROFILE_SYSTEM_PROMPT).toContain("主语是系统，不是他");
     expect(PROFILE_SYSTEM_PROMPT).toContain("账号标识，不是称呼");
+  });
+
+  // A3 复投缺陷：关系只增不闭（生产 soul_person_relation 5 行，valid_to 全 NULL、status='ended' 0 行）。
+  // 关闭路径（buildRelationWrites 的 close / sqlite.ts 的 UPDATE ... status='ended'）一直都在，
+  // 缺的是「模型从没被告知可以关」——规则只写了字段冲突，且只提 targetRowId。
+  it("提示词要求关系终止时给旧边 op=outdated + targetRelId", () => {
+    expect(PROFILE_SYSTEM_PROMPT).toContain("关系边同理");
+    expect(PROFILE_SYSTEM_PROMPT).toContain("targetRelId");
+    expect(PROFILE_SYSTEM_PROMPT).toContain("旧边不再成立");
+    // schemaDoc 里的关系终止条款（提示词正文尾部逐字可见）
+    expect(PROFILE_SYSTEM_PROMPT).toContain("关系终止");
+    expect(PROFILE_SYSTEM_PROMPT).toContain("不要静默让旧边继续活着");
   });
 });
 

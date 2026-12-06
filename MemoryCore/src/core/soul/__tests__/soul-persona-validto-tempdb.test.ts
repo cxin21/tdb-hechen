@@ -61,6 +61,15 @@ describe("validTo 持久化：freeze → commit → list 读回不丢（判据 4
       // 保留键不混进层 meta（注入侧只该看到 scope 这类层专属字段）
       expect(afterFreeze[0]!.meta).toEqual({ scope: "global" });
 
+      // 列层面（判据3「不留半套」）：有效期必须落进 soul_persona.valid_from/valid_to。
+      // 只写 meta_json 的旧实现会让「按列筛过期行」的 SQL 永远返回空——列存在却没人写，就是半套。
+      const colAfterFreeze = store
+        .getRawDb()
+        .prepare("SELECT valid_from, valid_to FROM soul_persona WHERE item_id = ? AND team_id = ?")
+        .get("persona:t-validto", T.teamId) as { valid_from?: string | null; valid_to?: string | null };
+      expect(colAfterFreeze.valid_to).toBe(FROZEN_AT);
+      expect(colAfterFreeze.valid_from).toBe(CREATED);
+
       // 3) 复活：validTo 必须真的消失，而不是留在 meta 里被读侧捡回来
       const revived = planRevive(afterFreeze[0]!, REVIVED_AT, ["ep-2"]);
       await store.commitSoulPersona(T, { upsert: [revived], ledger: [] });
@@ -68,6 +77,12 @@ describe("validTo 持久化：freeze → commit → list 读回不丢（判据 4
       expect(afterRevive[0]!.state).toBe("active");
       expect(afterRevive[0]!.validTo).toBeUndefined();
       expect(afterRevive[0]!.evidenceIds).toContain("ep-2");
+      // 复活必须把列上的失效期抹成 NULL：列与 meta 任一残留，都会让「按列筛」与「按 meta 筛」给出两个答案。
+      const colAfterRevive = store
+        .getRawDb()
+        .prepare("SELECT valid_to FROM soul_persona WHERE item_id = ? AND team_id = ?")
+        .get("persona:t-validto", T.teamId) as { valid_to?: string | null };
+      expect(colAfterRevive.valid_to).toBeNull();
     } finally {
       try {
         store.close();

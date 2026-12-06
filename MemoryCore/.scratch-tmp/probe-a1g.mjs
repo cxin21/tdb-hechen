@@ -1,0 +1,10 @@
+const { DatabaseSync } = await import("node:sqlite");
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true });
+const q = (s, ...a) => db.prepare(s).all(...a);
+const DECL = ["identity","values","boundary","voice","narrative"];
+console.log("=== 声明层 valid_to 非空行数（按层/状态）");
+for (const r of q("SELECT layer, state, COUNT(*) n FROM soul_persona WHERE layer IN ('identity','values','boundary','voice','narrative') AND valid_to IS NOT NULL AND valid_to <> '' GROUP BY layer, state")) console.log(JSON.stringify(r));
+console.log("=== 声明层全层计数");
+for (const r of q("SELECT layer, state, COUNT(*) n FROM soul_persona WHERE layer IN ('identity','values','boundary','voice','narrative') GROUP BY layer, state ORDER BY layer")) console.log(JSON.stringify(r));
+console.log("=== human/self 层 valid_to 非空");
+for (const r of q("SELECT layer, state, COUNT(*) n FROM soul_persona WHERE valid_to IS NOT NULL AND valid_to <> '' GROUP BY layer, state ORDER BY layer")) console.log(JSON.stringify(r));

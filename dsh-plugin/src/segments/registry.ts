@@ -13,7 +13,7 @@ import type { SkillClient } from '../skill-client.js';
  * file. Here each capability lives in its own module and self-registers:
  *
  *   src/segments/persona.ts   → registerHeadPackSegment(...)
- *   src/segments/skills.ts    → registerHeadPackSegment(...)
+ *   src/segments/wiki.ts      → registerVolatileSegment(...)
  *   src/tools/skills.ts       → registerToolModule(...)
  *
  * `src/index.ts` only runs the registry. Adding a capability therefore means:
@@ -23,7 +23,7 @@ import type { SkillClient } from '../skill-client.js';
  *   - a segment declares a fixed `cap`, or `'remainder'` (it gets whatever the
  *     fixed caps left over — persona is the only remainder today);
  *   - a segment may declare `truncate: 'tag-safe'` so a cut never leaves an
- *     unclosed `<available_skills>` behind (the model then sees a broken tag);
+ *     unclosed tag behind (the model then sees a broken tag);
  *   - the assembled text is clamped to the total budget, dropping from the tail
  *     (later segments are the ones that lose), never mid-prefix.
  */
@@ -58,6 +58,20 @@ export interface SegmentDeps {
    * so it stays undefined there.
    */
   query?: string;
+  /**
+   * 身份解析器（2026-11-27 用户 m01874「单一身份注入」）——与
+   * ToolModuleDeps.identity、记忆客户端 identityFor 是**同一个实现**
+   * （index.ts 的 identityOf）。参数是会话 id；不传由实现自己决定用哪个会话。
+   *
+   * 段必须用它，**不得**再读 config.server.teamId：那正是 wiki 段此前只搜挂载
+   * 租户、会话已绑 team-2k12lgb650 却拿空串的原因。
+   */
+  identity?: (sessionId?: string) => {
+    teamId?: string;
+    userId?: string;
+    agentId?: string;
+    serviceId?: string;
+  } | undefined;
 }
 
 export type HeadPackSegmentProvider = (deps: SegmentDeps) => Promise<SegmentResult | null>;
@@ -97,6 +111,17 @@ export interface SegmentStatus {
   chars: number;
   truncated: boolean;
   status: 'ok' | 'empty' | 'failed' | 'skipped';
+}
+
+/**
+ * 并行取数阶段的中间产物：只有 fetch 的原始结果，还没有被预算裁过。
+ * 裁切必须留在装配阶段做——那是唯一知道「前面已经用掉多少字」的地方，
+ * 并行阶段算它等于给每段一个不被后续段影响的空账。
+ */
+interface FetchedSegment {
+  raw: string;
+  truncated: boolean;
+  failed: boolean;
 }
 
 interface Registered<T> {
@@ -305,31 +330,45 @@ export async function runVolatileSegments(
   if (total === 0) return { text: '', segments: [] };
   const enabled = specs.filter((spec) => (spec.enabled === undefined ? true : spec.enabled(deps.config)));
   if (enabled.length === 0) return { text: '', segments: [] };
+  // Fetch in parallel, assemble in order (2026-11-27, 用户 m02185). 慢的部分是每段
+  // 自己的 HTTP 往返（wiki 搜索、person 搜索 + 逐人读档案、knowledge 列表），串行
+  // 等于把整块延迟做成各后端之和。预算分配必须保持串行：下面的装配按注册序走
+  // `enabled` 并递减 `used`，所以后面的段照旧输给前面的段。顺序、单段 cap、从尾部
+  // 丢弃这三件语义一个字没动——重叠的只是等待。
+  const fetched = await Promise.all(
+    enabled.map(async (spec): Promise<FetchedSegment | undefined> => {
+      try {
+        const result = await spec.fetch(deps);
+        const raw = typeof result?.text === 'string' ? result.text : '';
+        return { raw, truncated: result?.truncated === true, failed: result?.failed === true };
+      } catch (error) {
+        deps.log?.debug?.(`agemem: volatile segment ${spec.name} failed`, error);
+        return undefined;
+      }
+    }),
+  );
+
   const parts: string[] = [];
   const segments: SegmentStatus[] = [];
   let used = 0;
-  for (const spec of enabled) {
-    let text = '';
-    let truncated = false;
-    let failed = false;
-    try {
-      const result = await spec.fetch(deps);
-      failed = result?.failed === true;
-      const raw = typeof result?.text === 'string' ? result.text : '';
-      if (raw.trim() !== '') {
-        const remaining = Math.max(0, total - used - (parts.length === 0 ? 0 : 2));
-        const ownCap = typeof spec.cap === 'number' && Number.isFinite(spec.cap) ? Math.max(0, spec.cap) : Number.POSITIVE_INFINITY;
-        const clamped = clampSegment(raw, Math.min(remaining, ownCap), false);
-        text = clamped.text;
-        truncated = clamped.truncated || result?.truncated === true;
-      }
-    } catch (error) {
-      deps.log?.debug?.(`agemem: volatile segment ${spec.name} failed`, error);
+  for (let index = 0; index < enabled.length; index += 1) {
+    const spec = enabled[index] as VolatileSegmentSpec;
+    const outcome = fetched[index];
+    if (outcome === undefined) {
       segments.push({ name: spec.name, chars: 0, truncated: false, status: 'failed' });
       continue;
     }
+    let text = '';
+    let truncated = outcome.truncated;
+    if (outcome.raw.trim() !== '') {
+      const remaining = Math.max(0, total - used - (parts.length === 0 ? 0 : 2));
+      const ownCap = typeof spec.cap === 'number' && Number.isFinite(spec.cap) ? Math.max(0, spec.cap) : Number.POSITIVE_INFINITY;
+      const clamped = clampSegment(outcome.raw, Math.min(remaining, ownCap), false);
+      text = clamped.text;
+      truncated = clamped.truncated || outcome.truncated;
+    }
     if (text === '') {
-      segments.push({ name: spec.name, chars: 0, truncated, status: failed ? 'failed' : 'empty' });
+      segments.push({ name: spec.name, chars: 0, truncated, status: outcome.failed ? 'failed' : 'empty' });
       continue;
     }
     used += (parts.length === 0 ? 0 : 2) + text.length;

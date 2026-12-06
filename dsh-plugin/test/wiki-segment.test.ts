@@ -3,7 +3,6 @@ import {
   DEFAULT_WIKI_SEGMENT_CONFIG,
   WIKI_ENTRY_MAX_CHARS,
   WIKI_QUERY_MAX_CHARS,
-  WIKI_SEGMENT_CLOSE,
   WIKI_SEGMENT_OPEN,
   describeWikiDiagnostic,
   fetchWikiSegment,
@@ -118,8 +117,7 @@ describe('renderWikiBlock', () => {
       topK: 3,
     });
     expect(block.startsWith(WIKI_SEGMENT_OPEN)).toBe(true);
-    expect(block.endsWith(WIKI_SEGMENT_CLOSE)).toBe(true);
-    expect(block).toContain('- [wiki:Coding-WiKi/guides/结算.md] 结算规则 — 第一行 第二行');
+    expect(block).toContain('- [Coding-WiKi]：结算规则 — 第一行 第二行（guides/结算.md）');
     expect(codePointLength(block)).toBeLessThanOrEqual(800);
   });
 
@@ -131,14 +129,13 @@ describe('renderWikiBlock', () => {
     ];
     const block = renderWikiBlock({ results, maxChars: 400, topK: 3 });
     expect(block.startsWith(WIKI_SEGMENT_OPEN)).toBe(true);
-    expect(block.endsWith(WIKI_SEGMENT_CLOSE)).toBe(true);
     expect(codePointLength(block)).toBeLessThanOrEqual(400);
     // 260 leaves room for one entry line only -> the rest is dropped whole, not cut.
     const tiny = renderWikiBlock({ results, maxChars: 260, topK: 3 });
     expect(tiny).toBe('');
-    // Whole lines only: every injected entry line is complete (has its closing bracket).
+    // Whole lines only: every injected entry line is complete (has its trailing bracket colon).
     for (const line of block.split('\n').filter((l) => l.startsWith('- '))) {
-      expect(line).toMatch(/^- \[wiki:[^\]]+\] /);
+      expect(line).toMatch(/^- \[[^\]]+\]：/);
     }
   });
 
@@ -156,7 +153,7 @@ describe('renderWikiBlock', () => {
     );
     expect(codePointLength(line)).toBeLessThanOrEqual(WIKI_ENTRY_MAX_CHARS);
     expect(line.endsWith('…')).toBe(true);
-    expect(line.startsWith('- [wiki:Coding-WiKi/docs/a.md] 长标题😀 — ')).toBe(true);
+    expect(line.startsWith('- [Coding-WiKi]：长标题😀 — ')).toBe(true);
   });
 });
 
@@ -241,7 +238,7 @@ describe('fetchWikiSegment', () => {
     expect(result.diagnostic.ok).toBe(true);
     expect(result.diagnostic.entries).toBe(1);
     expect(result.diagnostic.chars).toBe(codePointLength(result.text));
-    expect(result.text).toContain('[wiki:Coding-WiKi/a.md]');
+    expect(result.text).toContain('- [Coding-WiKi]：');
   });
 
   it('keeps a score:0 / absScore:1.2665 hit (no score-based drop anywhere)', async () => {
@@ -252,7 +249,7 @@ describe('fetchWikiSegment', () => {
       ]),
     );
     const result = await fetchWikiSegment({ call, identity: IDENTITY, query: '结算' });
-    expect(result.text).toContain('[wiki:Coding-WiKi/zero.md] zero-score');
+    expect(result.text).toContain('zero-score');
     expect(result.text.indexOf('zero.md')).toBeLessThan(result.text.indexOf('high.md'));
   });
 
@@ -290,7 +287,7 @@ describe('fetchWikiSegment', () => {
     const result = await fetchWikiSegment({ call, identity: IDENTITY, query: '结算' });
     expect(result.diagnostic.ok).toBe(true);
     expect(result.diagnostic.failed).toEqual(['Coding-WiKi']);
-    expect(result.text).toContain('Standards-WiKi/std.md');
+    expect(result.text).toContain('- [Standards-WiKi]：');
   });
 
   it('treats HTTP 200 + code!==0 as a failure (dual-track envelope)', async () => {

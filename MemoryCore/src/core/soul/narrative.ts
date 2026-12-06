@@ -85,6 +85,14 @@ const KIND_WEIGHT: Record<string, number> = {
   praise: 0.65,
   pressure: 0.6,
   affect: 0.55,
+  // P1（2026-11-23）生活语域：偏好与心情是「她是什么人」的证据，比派活值得记；
+  // 日常（今天吃了什么）排最低——那是一次性场景，不是她。
+  mood_shift: 0.62,
+  preference: 0.62,
+  tease: 0.5,
+  daily: 0.35,
+  // S13（2026-11-24）：约定是「我们之间」的持久事实，比日常值得记，与偏好同级。
+  agreement: 0.62,
   work: 0.4,
 };
 

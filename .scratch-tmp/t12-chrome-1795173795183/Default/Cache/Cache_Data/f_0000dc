@@ -1,0 +1,425 @@
+import { createHotContext as __vite__createHotContext } from "/@vite/client";import.meta.hot = __vite__createHotContext("/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx");import __vite__cjsImport0_react_jsxDevRuntime from "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=775f3ad6"; const Fragment = __vite__cjsImport0_react_jsxDevRuntime["Fragment"]; const jsxDEV = __vite__cjsImport0_react_jsxDevRuntime["jsxDEV"];
+import * as RefreshRuntime from "/@react-refresh";
+const inWebWorker = typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope;
+let prevRefreshReg;
+let prevRefreshSig;
+if (import.meta.hot && !inWebWorker) {
+  if (!window.$RefreshReg$) {
+    throw new Error(
+      "@vitejs/plugin-react can't detect preamble. Something is wrong."
+    );
+  }
+  prevRefreshReg = window.$RefreshReg$;
+  prevRefreshSig = window.$RefreshSig$;
+  window.$RefreshReg$ = RefreshRuntime.getRefreshReg("D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx");
+  window.$RefreshSig$ = RefreshRuntime.createSignatureFunctionForTransform;
+}
+var _s = $RefreshSig$();
+import __vite__cjsImport3_react from "/node_modules/.vite/deps/react.js?v=775f3ad6"; const useState = __vite__cjsImport3_react["useState"]; const useMemo = __vite__cjsImport3_react["useMemo"]; const useRef = __vite__cjsImport3_react["useRef"]; const useEffect = __vite__cjsImport3_react["useEffect"];
+import { useTranslation } from "/node_modules/.vite/deps/react-i18next.js?v=775f3ad6";
+import { Alert, Button, Form, Input, Modal, Segment, Select, Text, Upload } from "/node_modules/.vite/deps/tea-component.js?v=775f3ad6";
+import { FilePasteIcon, UploadIcon } from "/node_modules/.vite/deps/tea-icons-react.js?v=775f3ad6";
+const MAX_MESSAGES = 100;
+function buildSampleJson(t) {
+  return `[
+  { "role": "user", "content": "${t("importBlock.sample.user")}" },
+  { "role": "assistant", "content": "${t("importBlock.sample.assistant")}" }
+]`;
+}
+export function ImportBlockDialog({
+  onClose,
+  onImported,
+  agents,
+  defaultAgentId
+}) {
+  _s();
+  const { t } = useTranslation();
+  const [scopeAgentId, setScopeAgentId] = useState(
+    defaultAgentId || agents[0]?.agent_id || ""
+  );
+  const [importMode, setImportMode] = useState("paste");
+  const [sessionPayload, setSessionPayload] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    []
+  );
+  const parsed = useMemo(() => {
+    const trimmed = sessionPayload.trim();
+    if (!trimmed) return { ok: false, error: t("importBlock.parse.empty") };
+    let p;
+    try {
+      p = JSON.parse(trimmed);
+    } catch {
+      return { ok: false, error: t("importBlock.parse.failed") };
+    }
+    if (!Array.isArray(p)) return { ok: false, error: t("importBlock.parse.notArray") };
+    if (p.length === 0) return { ok: false, error: t("importBlock.parse.emptyArray") };
+    if (p.length > MAX_MESSAGES)
+      return {
+        ok: false,
+        error: t("importBlock.parse.tooMany", { max: MAX_MESSAGES, count: p.length })
+      };
+    const messages = [];
+    for (let i = 0; i < p.length; i++) {
+      const m = p[i];
+      if (!m || typeof m !== "object")
+        return { ok: false, error: t("importBlock.parse.notObject", { index: i + 1 }) };
+      const role = m.role;
+      if (role !== "user" && role !== "assistant")
+        return { ok: false, error: t("importBlock.parse.invalidRole", { index: i + 1, role }) };
+      const content = m.content;
+      if (typeof content !== "string" || content.length === 0)
+        return { ok: false, error: t("importBlock.parse.invalidContent", { index: i + 1 }) };
+      messages.push({ role, content });
+    }
+    return { ok: true, messages };
+  }, [sessionPayload, t]);
+  const canSubmit = !!scopeAgentId && parsed.ok && !submitting;
+  function handleFilePicked(file) {
+    setFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => setSessionPayload(reader.result);
+    reader.onerror = () => setSessionPayload("");
+    reader.readAsText(file);
+    return false;
+  }
+  async function submit() {
+    if (!parsed.ok || !scopeAgentId || submitting) return;
+    setSubmitting(true);
+    try {
+      await onImported({
+        agent_id: scopeAgentId,
+        messages: parsed.messages
+      });
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
+    }
+  }
+  return /* @__PURE__ */ jsxDEV(
+    Modal,
+    {
+      visible: true,
+      caption: t("importBlock.caption"),
+      size: "l",
+      onClose,
+      disableEscape: submitting,
+      children: [
+        /* @__PURE__ */ jsxDEV(Modal.Body, { children: [
+          /* @__PURE__ */ jsxDEV(Alert, { type: "info", children: t("importBlock.hint") }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 135,
+            columnNumber: 9
+          }, this),
+          /* @__PURE__ */ jsxDEV(Form, { layout: "vertical", style: { width: "100%" }, children: /* @__PURE__ */ jsxDEV(Form.Item, { label: t("importBlock.agent"), extra: t("importBlock.agent.extra"), children: agents.length === 0 ? /* @__PURE__ */ jsxDEV(Alert, { type: "warning", children: t("importBlock.agent.noAgent") }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 139,
+            columnNumber: 13
+          }, this) : /* @__PURE__ */ jsxDEV(
+            Select,
+            {
+              size: "full",
+              value: scopeAgentId,
+              onChange: setScopeAgentId,
+              options: agents.map((a) => ({
+                value: a.agent_id,
+                text: `${a.name}（${a.agent_id}）`
+              }))
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 141,
+              columnNumber: 13
+            },
+            this
+          ) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 137,
+            columnNumber: 11
+          }, this) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 136,
+            columnNumber: 9
+          }, this),
+          /* @__PURE__ */ jsxDEV(Alert, { type: "info", style: { marginTop: 12 }, children: /* @__PURE__ */ jsxDEV("div", { className: "space-y-1", children: [
+            /* @__PURE__ */ jsxDEV("div", { children: t("importBlock.format.title", { format: "[{role, content}]" }) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 156,
+              columnNumber: 13
+            }, this),
+            /* @__PURE__ */ jsxDEV("ul", { className: "list-disc pl-5 text-[11px] space-y-0.5", children: [
+              /* @__PURE__ */ jsxDEV("li", { children: [
+                /* @__PURE__ */ jsxDEV("code", { className: "text-[11px]", children: "role" }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                  lineNumber: 159,
+                  columnNumber: 17
+                }, this),
+                " ",
+                t("importBlock.format.role"),
+                /* @__PURE__ */ jsxDEV("code", { className: "text-[11px]", children: '"user"' }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                  lineNumber: 160,
+                  columnNumber: 17
+                }, this),
+                " /",
+                " ",
+                /* @__PURE__ */ jsxDEV("code", { className: "text-[11px]", children: '"assistant"' }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                  lineNumber: 161,
+                  columnNumber: 17
+                }, this)
+              ] }, void 0, true, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                lineNumber: 158,
+                columnNumber: 15
+              }, this),
+              /* @__PURE__ */ jsxDEV("li", { children: [
+                /* @__PURE__ */ jsxDEV("code", { className: "text-[11px]", children: "content" }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                  lineNumber: 164,
+                  columnNumber: 17
+                }, this),
+                "：",
+                t("importBlock.format.content")
+              ] }, void 0, true, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                lineNumber: 163,
+                columnNumber: 15
+              }, this),
+              /* @__PURE__ */ jsxDEV("li", { children: [
+                t("importBlock.format.max"),
+                " ",
+                /* @__PURE__ */ jsxDEV("strong", { children: MAX_MESSAGES }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                  lineNumber: 167,
+                  columnNumber: 47
+                }, this),
+                " ",
+                t("importBlock.format.messages")
+              ] }, void 0, true, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                lineNumber: 166,
+                columnNumber: 15
+              }, this)
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 157,
+              columnNumber: 13
+            }, this)
+          ] }, void 0, true, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 155,
+            columnNumber: 11
+          }, this) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 154,
+            columnNumber: 9
+          }, this),
+          /* @__PURE__ */ jsxDEV("div", { style: { marginTop: 12 }, children: /* @__PURE__ */ jsxDEV(
+            Segment,
+            {
+              value: importMode,
+              onChange: (v) => setImportMode(v),
+              options: [
+                {
+                  value: "paste",
+                  text: /* @__PURE__ */ jsxDEV(Fragment, { children: [
+                    /* @__PURE__ */ jsxDEV(FilePasteIcon, { size: 12 }, void 0, false, {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                      lineNumber: 183,
+                      columnNumber: 21
+                    }, this),
+                    " ",
+                    t("importBlock.mode.paste")
+                  ] }, void 0, true, {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                    lineNumber: 182,
+                    columnNumber: 15
+                  }, this)
+                },
+                {
+                  value: "file",
+                  text: /* @__PURE__ */ jsxDEV(Fragment, { children: [
+                    /* @__PURE__ */ jsxDEV(UploadIcon, { size: 12 }, void 0, false, {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                      lineNumber: 191,
+                      columnNumber: 21
+                    }, this),
+                    " ",
+                    t("importBlock.mode.file")
+                  ] }, void 0, true, {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                    lineNumber: 190,
+                    columnNumber: 15
+                  }, this)
+                }
+              ]
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 175,
+              columnNumber: 11
+            },
+            this
+          ) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 174,
+            columnNumber: 9
+          }, this),
+          /* @__PURE__ */ jsxDEV(Form, { layout: "vertical", style: { width: "100%", marginTop: 12 }, children: importMode === "paste" ? /* @__PURE__ */ jsxDEV(Form.Item, { label: t("importBlock.paste.label"), children: /* @__PURE__ */ jsxDEV(
+            Input.TextArea,
+            {
+              size: "full",
+              value: sessionPayload,
+              onChange: (v) => setSessionPayload(v),
+              rows: 8,
+              placeholder: buildSampleJson(t),
+              className: "font-mono text-[12px]",
+              style: { maxHeight: 240, overflowY: "auto" }
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 202,
+              columnNumber: 15
+            },
+            this
+          ) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 201,
+            columnNumber: 11
+          }, this) : /* @__PURE__ */ jsxDEV(Form.Item, { label: t("importBlock.file.label"), children: [
+            /* @__PURE__ */ jsxDEV(Upload, { accept: ".json,.txt,.md", beforeUpload: handleFilePicked, children: /* @__PURE__ */ jsxDEV(Button, { children: t("importBlock.file.select") }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 215,
+              columnNumber: 17
+            }, this) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 214,
+              columnNumber: 15
+            }, this),
+            fileName && /* @__PURE__ */ jsxDEV(Text, { theme: "text", parent: "div", style: { marginTop: 6 }, children: [
+              t("importBlock.file.selected"),
+              /* @__PURE__ */ jsxDEV(Text, { parent: "code", children: fileName }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+                lineNumber: 220,
+                columnNumber: 19
+              }, this)
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 218,
+              columnNumber: 13
+            }, this),
+            sessionPayload && /* @__PURE__ */ jsxDEV(Form.Item, { label: t("importBlock.file.preview"), style: { marginTop: 8 }, children: /* @__PURE__ */ jsxDEV("pre", { className: "w-full max-h-48 overflow-y-auto rounded-lg border bg-muted/50 px-2 py-1.5 text-[10px] font-mono text-foreground/70 whitespace-pre-wrap", children: [
+              sessionPayload.slice(0, 2e3),
+              sessionPayload.length > 2e3 ? t("importBlock.file.truncated") : ""
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 225,
+              columnNumber: 19
+            }, this) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 224,
+              columnNumber: 13
+            }, this)
+          ] }, void 0, true, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 213,
+            columnNumber: 11
+          }, this) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 199,
+            columnNumber: 9
+          }, this),
+          sessionPayload.trim() && parsed.ok && /* @__PURE__ */ jsxDEV(Alert, { type: "success", style: { marginTop: 12 }, children: t("importBlock.parse.success", {
+            count: parsed.messages.length,
+            user: parsed.messages.filter((m) => m.role === "user").length,
+            assistant: parsed.messages.filter((m) => m.role === "assistant").length
+          }) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 236,
+            columnNumber: 9
+          }, this),
+          sessionPayload.trim() && !parsed.ok && /* @__PURE__ */ jsxDEV(Alert, { type: "error", style: { marginTop: 12 }, children: parsed.error }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 245,
+            columnNumber: 9
+          }, this)
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+          lineNumber: 134,
+          columnNumber: 7
+        }, this),
+        /* @__PURE__ */ jsxDEV(Modal.Footer, { children: [
+          /* @__PURE__ */ jsxDEV(
+            Button,
+            {
+              type: "primary",
+              disabled: !canSubmit,
+              loading: submitting,
+              onClick: submit,
+              title: !scopeAgentId ? t("importBlock.noAgentHint") : !parsed.ok ? parsed.error : "",
+              children: submitting ? t("importBlock.submitting") : t("importBlock.submit")
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+              lineNumber: 251,
+              columnNumber: 9
+            },
+            this
+          ),
+          /* @__PURE__ */ jsxDEV(Button, { onClick: onClose, disabled: submitting, children: t("importBlock.cancel") }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+            lineNumber: 260,
+            columnNumber: 9
+          }, this)
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+          lineNumber: 250,
+          columnNumber: 7
+        }, this)
+      ]
+    },
+    void 0,
+    true,
+    {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx",
+      lineNumber: 127,
+      columnNumber: 5
+    },
+    this
+  );
+}
+_s(ImportBlockDialog, "ZUy2vfYMv2uQ0M3BbgVTT7pAec8=", false, function() {
+  return [useTranslation];
+});
+_c = ImportBlockDialog;
+var _c;
+$RefreshReg$(_c, "ImportBlockDialog");
+if (import.meta.hot && !inWebWorker) {
+  window.$RefreshReg$ = prevRefreshReg;
+  window.$RefreshSig$ = prevRefreshSig;
+}
+if (import.meta.hot && !inWebWorker) {
+  RefreshRuntime.__hmr_import(import.meta.url).then((currentExports) => {
+    RefreshRuntime.registerExportsForReactRefresh("D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx", currentExports);
+    import.meta.hot.accept((nextExports) => {
+      if (!nextExports) return;
+      const invalidateMessage = RefreshRuntime.validateRefreshBoundaryAndEnqueueUpdate("D:/TDB/td-agemem/MemoryPanel/web/src/pages/ChatMemoryPage/components/ImportBlockDialog.tsx", currentExports, nextExports);
+      if (invalidateMessage) import.meta.hot.invalidate(invalidateMessage);
+    });
+  });
+}
+
+//# sourceMappingURL=data:application/json;base64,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QTtBQUFBLGlCQU1BO0FBQUEsVUFFRGxCLGVBQWVVLEtBQUssS0FBSyxDQUFDRixPQUFPRyxNQUNoQyx1QkFBQyxTQUFNLE1BQUssU0FBUSxPQUFPLEVBQUVpQyxXQUFXLEdBQUcsR0FDeENwQyxpQkFBT0ksU0FEVjtBQUFBO0FBQUE7QUFBQTtBQUFBLGlCQUVBO0FBQUEsYUFqSEo7QUFBQTtBQUFBO0FBQUE7QUFBQSxlQW1IQTtBQUFBLFFBQ0EsdUJBQUMsTUFBTSxRQUFOLEVBQ0M7QUFBQTtBQUFBLFlBQUM7QUFBQTtBQUFBLGNBQ0MsTUFBSztBQUFBLGNBQ0wsVUFBVSxDQUFDZ0I7QUFBQUEsY0FDWCxTQUFTeEI7QUFBQUEsY0FDVCxTQUFTa0M7QUFBQUEsY0FDVCxPQUFPLENBQUMzQyxlQUFlUCxFQUFFLHlCQUF5QixJQUFJLENBQUNvQixPQUFPRyxLQUFLSCxPQUFPSSxRQUFRO0FBQUEsY0FFakZSLHVCQUFhaEIsRUFBRSx3QkFBd0IsSUFBSUEsRUFBRSxvQkFBb0I7QUFBQTtBQUFBLFlBUHBFO0FBQUE7QUFBQTtBQUFBO0FBQUE7QUFBQTtBQUFBO0FBQUE7QUFBQSxVQVFBO0FBQUEsVUFDQSx1QkFBQyxVQUFPLFNBQVNFLFNBQVMsVUFBVWMsWUFDakNoQixZQUFFLG9CQUFvQixLQUR6QjtBQUFBO0FBQUE7QUFBQTtBQUFBLGlCQUVBO0FBQUEsYUFaRjtBQUFBO0FBQUE7QUFBQTtBQUFBLGVBYUE7QUFBQTtBQUFBO0FBQUEsSUF4SUY7QUFBQTtBQUFBO0FBQUE7QUFBQTtBQUFBO0FBQUE7QUFBQTtBQUFBLEVBeUlBO0FBRUo7QUFBQ00sR0EvTmVMLG1CQUFpQjtBQUFBLFVBV2pCZixjQUFjO0FBQUE7QUFBQSxLQVhkZTtBQUFpQixJQUFBZ0U7QUFBQSxhQUFBQSxJQUFBIiwibmFtZXMiOlsidXNlU3RhdGUiLCJ1c2VNZW1vIiwidXNlUmVmIiwidXNlRWZmZWN0IiwidXNlVHJhbnNsYXRpb24iLCJBbGVydCIsIkJ1dHRvbiIsIkZvcm0iLCJJbnB1dCIsIk1vZGFsIiwiU2VnbWVudCIsIlNlbGVjdCIsIlRleHQiLCJVcGxvYWQiLCJGaWxlUGFzdGVJY29uIiwiVXBsb2FkSWNvbiIsIk1BWF9NRVNTQUdFUyIsImJ1aWxkU2FtcGxlSnNvbiIsInQiLCJJbXBvcnRCbG9ja0RpYWxvZyIsIm9uQ2xvc2UiLCJvbkltcG9ydGVkIiwiYWdlbnRzIiwiZGVmYXVsdEFnZW50SWQiLCJfcyIsInNjb3BlQWdlbnRJZCIsInNldFNjb3BlQWdlbnRJZCIsImFnZW50X2lkIiwiaW1wb3J0TW9kZSIsInNldEltcG9ydE1vZGUiLCJzZXNzaW9uUGF5bG9hZCIsInNldFNlc3Npb25QYXlsb2FkIiwiZmlsZU5hbWUiLCJzZXRGaWxlTmFtZSIsInN1Ym1pdHRpbmciLCJzZXRTdWJtaXR0aW5nIiwibW91bnRlZFJlZiIsImN1cnJlbnQiLCJwYXJzZWQiLCJ0cmltbWVkIiwidHJpbSIsIm9rIiwiZXJyb3IiLCJwIiwiSlNPTiIsInBhcnNlIiwiQXJyYXkiLCJpc0FycmF5IiwibGVuZ3RoIiwibWF4IiwiY291bnQiLCJtZXNzYWdlcyIsImkiLCJtIiwiaW5kZXgiLCJyb2xlIiwiY29udGVudCIsInB1c2giLCJjYW5TdWJtaXQiLCJoYW5kbGVGaWxlUGlja2VkIiwiZmlsZSIsIm5hbWUiLCJyZWFkZXIiLCJGaWxlUmVhZGVyIiwib25sb2FkIiwicmVzdWx0Iiwib25lcnJvciIsInJlYWRBc1RleHQiLCJzdWJtaXQiLCJ3aWR0aCIsIm1hcCIsImEiLCJ2YWx1ZSIsInRleHQiLCJtYXJnaW5Ub3AiLCJmb3JtYXQiLCJ2IiwibWF4SGVpZ2h0Iiwib3ZlcmZsb3dZIiwic2xpY2UiLCJ1c2VyIiwiZmlsdGVyIiwiYXNzaXN0YW50IiwiX2MiXSwiaWdub3JlTGlzdCI6W10sInNvdXJjZXMiOlsiSW1wb3J0QmxvY2tEaWFsb2cudHN4Il0sInNvdXJjZXNDb250ZW50IjpbImltcG9ydCB7IHVzZVN0YXRlLCB1c2VNZW1vLCB1c2VSZWYsIHVzZUVmZmVjdCB9IGZyb20gJ3JlYWN0JztcbmltcG9ydCB7IHVzZVRyYW5zbGF0aW9uIH0gZnJvbSAncmVhY3QtaTE4bmV4dCc7XG5pbXBvcnQgeyBBbGVydCwgQnV0dG9uLCBGb3JtLCBJbnB1dCwgTW9kYWwsIFNlZ21lbnQsIFNlbGVjdCwgVGV4dCwgVXBsb2FkIH0gZnJvbSAndGVhLWNvbXBvbmVudCc7XG5pbXBvcnQgeyBGaWxlUGFzdGVJY29uLCBVcGxvYWRJY29uIH0gZnJvbSAndGVhLWljb25zLXJlYWN0JztcbmltcG9ydCB7IHR5cGUgQWdlbnRPcHRpb24gfSBmcm9tICcuLi9jb25zdGFudHMvdHlwZXMnO1xuXG4vKiog5LiOIGRvY3MvYXBpL2NoYXQtbWVtb3J5Lm1kIMKnNC4xMCBpbXBvcnQg5o6l5Y+j5a+56b2QICovXG5pbnRlcmZhY2UgSW1wb3J0TWVzc2FnZSB7XG4gIHJvbGU6ICd1c2VyJyB8ICdhc3Npc3RhbnQnO1xuICBjb250ZW50OiBzdHJpbmc7XG59XG5cbmNvbnN0IE1BWF9NRVNTQUdFUyA9IDEwMDtcblxuZnVuY3Rpb24gYnVpbGRTYW1wbGVKc29uKHQ6IChrOiBzdHJpbmcpID0+IHN0cmluZyk6IHN0cmluZyB7XG4gIHJldHVybiBgW1xuICB7IFwicm9sZVwiOiBcInVzZXJcIiwgXCJjb250ZW50XCI6IFwiJHt0KCdpbXBvcnRCbG9jay5zYW1wbGUudXNlcicpfVwiIH0sXG4gIHsgXCJyb2xlXCI6IFwiYXNzaXN0YW50XCIsIFwiY29udGVudFwiOiBcIiR7dCgnaW1wb3J0QmxvY2suc2FtcGxlLmFzc2lzdGFudCcpfVwiIH1cbl1gO1xufVxuXG50eXBlIFBhcnNlUmVzdWx0ID0geyBvazogdHJ1ZTsgbWVzc2FnZXM6IEltcG9ydE1lc3NhZ2VbXSB9IHwgeyBvazogZmFsc2U7IGVycm9yOiBzdHJpbmcgfTtcblxuZXhwb3J0IGZ1bmN0aW9uIEltcG9ydEJsb2NrRGlhbG9nKHtcbiAgb25DbG9zZSxcbiAgb25JbXBvcnRlZCxcbiAgYWdlbnRzLFxuICBkZWZhdWx0QWdlbnRJZCxcbn06IHtcbiAgb25DbG9zZTogKCkgPT4gdm9pZDtcbiAgb25JbXBvcnRlZDogKHBhcmFtczogeyBhZ2VudF9pZDogc3RyaW5nOyBtZXNzYWdlczogSW1wb3J0TWVzc2FnZVtdIH0pID0+IHZvaWQgfCBQcm9taXNlPHZvaWQ+O1xuICBhZ2VudHM6IEFnZW50T3B0aW9uW107XG4gIGRlZmF1bHRBZ2VudElkOiBzdHJpbmc7XG59KSB7XG4gIGNvbnN0IHsgdCB9ID0gdXNlVHJhbnNsYXRpb24oKTtcbiAgY29uc3QgW3Njb3BlQWdlbnRJZCwgc2V0U2NvcGVBZ2VudElkXSA9IHVzZVN0YXRlPHN0cmluZz4oXG4gICAgZGVmYXVsdEFnZW50SWQgfHwgYWdlbnRzWzBdPy5hZ2VudF9pZCB8fCAnJyxcbiAgKTtcbiAgY29uc3QgW2ltcG9ydE1vZGUsIHNldEltcG9ydE1vZGVdID0gdXNlU3RhdGU8J3Bhc3RlJyB8ICdmaWxlJz4oJ3Bhc3RlJyk7XG4gIGNvbnN0IFtzZXNzaW9uUGF5bG9hZCwgc2V0U2Vzc2lvblBheWxvYWRdID0gdXNlU3RhdGUoJycpO1xuICBjb25zdCBbZmlsZU5hbWUsIHNldEZpbGVOYW1lXSA9IHVzZVN0YXRlKCcnKTtcbiAgY29uc3QgW3N1Ym1pdHRpbmcsIHNldFN1Ym1pdHRpbmddID0gdXNlU3RhdGUoZmFsc2UpO1xuICBjb25zdCBtb3VudGVkUmVmID0gdXNlUmVmKHRydWUpO1xuICB1c2VFZmZlY3QoXG4gICAgKCkgPT4gKCkgPT4ge1xuICAgICAgbW91bnRlZFJlZi5jdXJyZW50ID0gZmFsc2U7XG4gICAgfSxcbiAgICBbXSxcbiAgKTtcblxuICBjb25zdCBwYXJzZWQgPSB1c2VNZW1vKCgpOiBQYXJzZVJlc3VsdCA9PiB7XG4gICAgY29uc3QgdHJpbW1lZCA9IHNlc3Npb25QYXlsb2FkLnRyaW0oKTtcbiAgICBpZiAoIXRyaW1tZWQpIHJldHVybiB7IG9rOiBmYWxzZSwgZXJyb3I6IHQoJ2ltcG9ydEJsb2NrLnBhcnNlLmVtcHR5JykgfTtcbiAgICBsZXQgcDogdW5rbm93bjtcbiAgICB0cnkge1xuICAgICAgcCA9IEpTT04ucGFyc2UodHJpbW1lZCk7XG4gICAgfSBjYXRjaCB7XG4gICAgICByZXR1cm4geyBvazogZmFsc2UsIGVycm9yOiB0KCdpbXBvcnRCbG9jay5wYXJzZS5mYWlsZWQnKSB9O1xuICAgIH1cbiAgICBpZiAoIUFycmF5LmlzQXJyYXkocCkpIHJldHVybiB7IG9rOiBmYWxzZSwgZXJyb3I6IHQoJ2ltcG9ydEJsb2NrLnBhcnNlLm5vdEFycmF5JykgfTtcbiAgICBpZiAocC5sZW5ndGggPT09IDApIHJldHVybiB7IG9rOiBmYWxzZSwgZXJyb3I6IHQoJ2ltcG9ydEJsb2NrLnBhcnNlLmVtcHR5QXJyYXknKSB9O1xuICAgIGlmIChwLmxlbmd0aCA+IE1BWF9NRVNTQUdFUylcbiAgICAgIHJldHVybiB7XG4gICAgICAgIG9rOiBmYWxzZSxcbiAgICAgICAgZXJyb3I6IHQoJ2ltcG9ydEJsb2NrLnBhcnNlLnRvb01hbnknLCB7IG1heDogTUFYX01FU1NBR0VTLCBjb3VudDogcC5sZW5ndGggfSksXG4gICAgICB9O1xuICAgIGNvbnN0IG1lc3NhZ2VzOiBJbXBvcnRNZXNzYWdlW10gPSBbXTtcbiAgICBmb3IgKGxldCBpID0gMDsgaSA8IHAubGVuZ3RoOyBpKyspIHtcbiAgICAgIGNvbnN0IG0gPSBwW2ldIGFzIGFueTtcbiAgICAgIGlmICghbSB8fCB0eXBlb2YgbSAhPT0gJ29iamVjdCcpXG4gICAgICAgIHJldHVybiB7IG9rOiBmYWxzZSwgZXJyb3I6IHQoJ2ltcG9ydEJsb2NrLnBhcnNlLm5vdE9iamVjdCcsIHsgaW5kZXg6IGkgKyAxIH0pIH07XG4gICAgICBjb25zdCByb2xlID0gbS5yb2xlO1xuICAgICAgaWYgKHJvbGUgIT09ICd1c2VyJyAmJiByb2xlICE9PSAnYXNzaXN0YW50JylcbiAgICAgICAgcmV0dXJuIHsgb2s6IGZhbHNlLCBlcnJvcjogdCgnaW1wb3J0QmxvY2sucGFyc2UuaW52YWxpZFJvbGUnLCB7IGluZGV4OiBpICsgMSwgcm9sZSB9KSB9O1xuICAgICAgY29uc3QgY29udGVudCA9IG0uY29udGVudDtcbiAgICAgIGlmICh0eXBlb2YgY29udGVudCAhPT0gJ3N0cmluZycgfHwgY29udGVudC5sZW5ndGggPT09IDApXG4gICAgICAgIHJldHVybiB7IG9rOiBmYWxzZSwgZXJyb3I6IHQoJ2ltcG9ydEJsb2NrLnBhcnNlLmludmFsaWRDb250ZW50JywgeyBpbmRleDogaSArIDEgfSkgfTtcbiAgICAgIG1lc3NhZ2VzLnB1c2goeyByb2xlLCBjb250ZW50IH0pO1xuICAgIH1cbiAgICByZXR1cm4geyBvazogdHJ1ZSwgbWVzc2FnZXMgfTtcbiAgfSwgW3Nlc3Npb25QYXlsb2FkLCB0XSk7XG5cbiAgY29uc3QgY2FuU3VibWl0ID0gISFzY29wZUFnZW50SWQgJiYgcGFyc2VkLm9rICYmICFzdWJtaXR0aW5nO1xuXG4gIGZ1bmN0aW9uIGhhbmRsZUZpbGVQaWNrZWQoZmlsZTogRmlsZSk6IGJvb2xlYW4ge1xuICAgIHNldEZpbGVOYW1lKGZpbGUubmFtZSk7XG4gICAgY29uc3QgcmVhZGVyID0gbmV3IEZpbGVSZWFkZXIoKTtcbiAgICByZWFkZXIub25sb2FkID0gKCkgPT4gc2V0U2Vzc2lvblBheWxvYWQocmVhZGVyLnJlc3VsdCBhcyBzdHJpbmcpO1xuICAgIHJlYWRlci5vbmVycm9yID0gKCkgPT4gc2V0U2Vzc2lvblBheWxvYWQoJycpO1xuICAgIHJlYWRlci5yZWFkQXNUZXh0KGZpbGUpO1xuICAgIHJldHVybiBmYWxzZTtcbiAgfVxuXG4gIGFzeW5jIGZ1bmN0aW9uIHN1Ym1pdCgpIHtcbiAgICBpZiAoIXBhcnNlZC5vayB8fCAhc2NvcGVBZ2VudElkIHx8IHN1Ym1pdHRpbmcpIHJldHVybjtcbiAgICBzZXRTdWJtaXR0aW5nKHRydWUpO1xuICAgIHRyeSB7XG4gICAgICBhd2FpdCBvbkltcG9ydGVkKHtcbiAgICAgICAgYWdlbnRfaWQ6IHNjb3BlQWdlbnRJZCxcbiAgICAgICAgbWVzc2FnZXM6IChwYXJzZWQgYXMgeyBvazogdHJ1ZTsgbWVzc2FnZXM6IEltcG9ydE1lc3NhZ2VbXSB9KS5tZXNzYWdlcyxcbiAgICAgIH0pO1xuICAgIH0gZmluYWxseSB7XG4gICAgICBpZiAobW91bnRlZFJlZi5jdXJyZW50KSBzZXRTdWJtaXR0aW5nKGZhbHNlKTtcbiAgICB9XG4gIH1cblxuICByZXR1cm4gKFxuICAgIDxNb2RhbFxuICAgICAgdmlzaWJsZVxuICAgICAgY2FwdGlvbj17dCgnaW1wb3J0QmxvY2suY2FwdGlvbicpfVxuICAgICAgc2l6ZT1cImxcIlxuICAgICAgb25DbG9zZT17b25DbG9zZX1cbiAgICAgIGRpc2FibGVFc2NhcGU9e3N1Ym1pdHRpbmd9XG4gICAgPlxuICAgICAgPE1vZGFsLkJvZHk+XG4gICAgICAgIDxBbGVydCB0eXBlPVwiaW5mb1wiPnt0KCdpbXBvcnRCbG9jay5oaW50Jyl9PC9BbGVydD5cbiAgICAgICAgPEZvcm0gbGF5b3V0PVwidmVydGljYWxcIiBzdHlsZT17eyB3aWR0aDogJzEwMCUnIH19PlxuICAgICAgICAgIDxGb3JtLkl0ZW0gbGFiZWw9e3QoJ2ltcG9ydEJsb2NrLmFnZW50Jyl9IGV4dHJhPXt0KCdpbXBvcnRCbG9jay5hZ2VudC5leHRyYScpfT5cbiAgICAgICAgICAgIHthZ2VudHMubGVuZ3RoID09PSAwID8gKFxuICAgICAgICAgICAgICA8QWxlcnQgdHlwZT1cIndhcm5pbmdcIj57dCgnaW1wb3J0QmxvY2suYWdlbnQubm9BZ2VudCcpfTwvQWxlcnQ+XG4gICAgICAgICAgICApIDogKFxuICAgICAgICAgICAgICA8U2VsZWN0XG4gICAgICAgICAgICAgICAgc2l6ZT1cImZ1bGxcIlxuICAgICAgICAgICAgICAgIHZhbHVlPXtzY29wZUFnZW50SWR9XG4gICAgICAgICAgICAgICAgb25DaGFuZ2U9e3NldFNjb3BlQWdlbnRJZH1cbiAgICAgICAgICAgICAgICBvcHRpb25zPXthZ2VudHMubWFwKChhKSA9PiAoe1xuICAgICAgICAgICAgICAgICAgdmFsdWU6IGEuYWdlbnRfaWQsXG4gICAgICAgICAgICAgICAgICB0ZXh0OiBgJHthLm5hbWV977yIJHthLmFnZW50X2lkfe+8iWAsXG4gICAgICAgICAgICAgICAgfSkpfVxuICAgICAgICAgICAgICAvPlxuICAgICAgICAgICAgKX1cbiAgICAgICAgICA8L0Zvcm0uSXRlbT5cbiAgICAgICAgPC9Gb3JtPlxuXG4gICAgICAgIDxBbGVydCB0eXBlPVwiaW5mb1wiIHN0eWxlPXt7IG1hcmdpblRvcDogMTIgfX0+XG4gICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJzcGFjZS15LTFcIj5cbiAgICAgICAgICAgIDxkaXY+e3QoJ2ltcG9ydEJsb2NrLmZvcm1hdC50aXRsZScsIHsgZm9ybWF0OiAnW3tyb2xlLCBjb250ZW50fV0nIH0pfTwvZGl2PlxuICAgICAgICAgICAgPHVsIGNsYXNzTmFtZT1cImxpc3QtZGlzYyBwbC01IHRleHQtWzExcHhdIHNwYWNlLXktMC41XCI+XG4gICAgICAgICAgICAgIDxsaT5cbiAgICAgICAgICAgICAgICA8Y29kZSBjbGFzc05hbWU9XCJ0ZXh0LVsxMXB4XVwiPnJvbGU8L2NvZGU+IHt0KCdpbXBvcnRCbG9jay5mb3JtYXQucm9sZScpfVxuICAgICAgICAgICAgICAgIDxjb2RlIGNsYXNzTmFtZT1cInRleHQtWzExcHhdXCI+XCJ1c2VyXCI8L2NvZGU+IC97JyAnfVxuICAgICAgICAgICAgICAgIDxjb2RlIGNsYXNzTmFtZT1cInRleHQtWzExcHhdXCI+XCJhc3Npc3RhbnRcIjwvY29kZT5cbiAgICAgICAgICAgICAgPC9saT5cbiAgICAgICAgICAgICAgPGxpPlxuICAgICAgICAgICAgICAgIDxjb2RlIGNsYXNzTmFtZT1cInRleHQtWzExcHhdXCI+Y29udGVudDwvY29kZT7vvJp7dCgnaW1wb3J0QmxvY2suZm9ybWF0LmNvbnRlbnQnKX1cbiAgICAgICAgICAgICAgPC9saT5cbiAgICAgICAgICAgICAgPGxpPlxuICAgICAgICAgICAgICAgIHt0KCdpbXBvcnRCbG9jay5mb3JtYXQubWF4Jyl9IDxzdHJvbmc+e01BWF9NRVNTQUdFU308L3N0cm9uZz57JyAnfVxuICAgICAgICAgICAgICAgIHt0KCdpbXBvcnRCbG9jay5mb3JtYXQubWVzc2FnZXMnKX1cbiAgICAgICAgICAgICAgPC9saT5cbiAgICAgICAgICAgIDwvdWw+XG4gICAgICAgICAgPC9kaXY+XG4gICAgICAgIDwvQWxlcnQ+XG5cbiAgICAgICAgPGRpdiBzdHlsZT17eyBtYXJnaW5Ub3A6IDEyIH19PlxuICAgICAgICAgIDxTZWdtZW50XG4gICAgICAgICAgICB2YWx1ZT17aW1wb3J0TW9kZX1cbiAgICAgICAgICAgIG9uQ2hhbmdlPXsodikgPT4gc2V0SW1wb3J0TW9kZSh2IGFzICdwYXN0ZScgfCAnZmlsZScpfVxuICAgICAgICAgICAgb3B0aW9ucz17W1xuICAgICAgICAgICAgICB7XG4gICAgICAgICAgICAgICAgdmFsdWU6ICdwYXN0ZScsXG4gICAgICAgICAgICAgICAgdGV4dDogKFxuICAgICAgICAgICAgICAgICAgPD5cbiAgICAgICAgICAgICAgICAgICAgPEZpbGVQYXN0ZUljb24gc2l6ZT17MTJ9IC8+IHt0KCdpbXBvcnRCbG9jay5tb2RlLnBhc3RlJyl9XG4gICAgICAgICAgICAgICAgICA8Lz5cbiAgICAgICAgICAgICAgICApLFxuICAgICAgICAgICAgICB9LFxuICAgICAgICAgICAgICB7XG4gICAgICAgICAgICAgICAgdmFsdWU6ICdmaWxlJyxcbiAgICAgICAgICAgICAgICB0ZXh0OiAoXG4gICAgICAgICAgICAgICAgICA8PlxuICAgICAgICAgICAgICAgICAgICA8VXBsb2FkSWNvbiBzaXplPXsxMn0gLz4ge3QoJ2ltcG9ydEJsb2NrLm1vZGUuZmlsZScpfVxuICAgICAgICAgICAgICAgICAgPC8+XG4gICAgICAgICAgICAgICAgKSxcbiAgICAgICAgICAgICAgfSxcbiAgICAgICAgICAgIF19XG4gICAgICAgICAgLz5cbiAgICAgICAgPC9kaXY+XG5cbiAgICAgICAgPEZvcm0gbGF5b3V0PVwidmVydGljYWxcIiBzdHlsZT17eyB3aWR0aDogJzEwMCUnLCBtYXJnaW5Ub3A6IDEyIH19PlxuICAgICAgICAgIHtpbXBvcnRNb2RlID09PSAncGFzdGUnID8gKFxuICAgICAgICAgICAgPEZvcm0uSXRlbSBsYWJlbD17dCgnaW1wb3J0QmxvY2sucGFzdGUubGFiZWwnKX0+XG4gICAgICAgICAgICAgIDxJbnB1dC5UZXh0QXJlYVxuICAgICAgICAgICAgICAgIHNpemU9XCJmdWxsXCJcbiAgICAgICAgICAgICAgICB2YWx1ZT17c2Vzc2lvblBheWxvYWR9XG4gICAgICAgICAgICAgICAgb25DaGFuZ2U9eyh2KSA9PiBzZXRTZXNzaW9uUGF5bG9hZCh2KX1cbiAgICAgICAgICAgICAgICByb3dzPXs4fVxuICAgICAgICAgICAgICAgIHBsYWNlaG9sZGVyPXtidWlsZFNhbXBsZUpzb24odCl9XG4gICAgICAgICAgICAgICAgY2xhc3NOYW1lPVwiZm9udC1tb25vIHRleHQtWzEycHhdXCJcbiAgICAgICAgICAgICAgICBzdHlsZT17eyBtYXhIZWlnaHQ6IDI0MCwgb3ZlcmZsb3dZOiAnYXV0bycgfX1cbiAgICAgICAgICAgICAgLz5cbiAgICAgICAgICAgIDwvRm9ybS5JdGVtPlxuICAgICAgICAgICkgOiAoXG4gICAgICAgICAgICA8Rm9ybS5JdGVtIGxhYmVsPXt0KCdpbXBvcnRCbG9jay5maWxlLmxhYmVsJyl9PlxuICAgICAgICAgICAgICA8VXBsb2FkIGFjY2VwdD1cIi5qc29uLC50eHQsLm1kXCIgYmVmb3JlVXBsb2FkPXtoYW5kbGVGaWxlUGlja2VkfT5cbiAgICAgICAgICAgICAgICA8QnV0dG9uPnt0KCdpbXBvcnRCbG9jay5maWxlLnNlbGVjdCcpfTwvQnV0dG9uPlxuICAgICAgICAgICAgICA8L1VwbG9hZD5cbiAgICAgICAgICAgICAge2ZpbGVOYW1lICYmIChcbiAgICAgICAgICAgICAgICA8VGV4dCB0aGVtZT1cInRleHRcIiBwYXJlbnQ9XCJkaXZcIiBzdHlsZT17eyBtYXJnaW5Ub3A6IDYgfX0+XG4gICAgICAgICAgICAgICAgICB7dCgnaW1wb3J0QmxvY2suZmlsZS5zZWxlY3RlZCcpfVxuICAgICAgICAgICAgICAgICAgPFRleHQgcGFyZW50PVwiY29kZVwiPntmaWxlTmFtZX08L1RleHQ+XG4gICAgICAgICAgICAgICAgPC9UZXh0PlxuICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICB7c2Vzc2lvblBheWxvYWQgJiYgKFxuICAgICAgICAgICAgICAgIDxGb3JtLkl0ZW0gbGFiZWw9e3QoJ2ltcG9ydEJsb2NrLmZpbGUucHJldmlldycpfSBzdHlsZT17eyBtYXJnaW5Ub3A6IDggfX0+XG4gICAgICAgICAgICAgICAgICA8cHJlIGNsYXNzTmFtZT1cInctZnVsbCBtYXgtaC00OCBvdmVyZmxvdy15LWF1dG8gcm91bmRlZC1sZyBib3JkZXIgYmctbXV0ZWQvNTAgcHgtMiBweS0xLjUgdGV4dC1bMTBweF0gZm9udC1tb25vIHRleHQtZm9yZWdyb3VuZC83MCB3aGl0ZXNwYWNlLXByZS13cmFwXCI+XG4gICAgICAgICAgICAgICAgICAgIHtzZXNzaW9uUGF5bG9hZC5zbGljZSgwLCAyMDAwKX1cbiAgICAgICAgICAgICAgICAgICAge3Nlc3Npb25QYXlsb2FkLmxlbmd0aCA+IDIwMDAgPyB0KCdpbXBvcnRCbG9jay5maWxlLnRydW5jYXRlZCcpIDogJyd9XG4gICAgICAgICAgICAgICAgICA8L3ByZT5cbiAgICAgICAgICAgICAgICA8L0Zvcm0uSXRlbT5cbiAgICAgICAgICAgICAgKX1cbiAgICAgICAgICAgIDwvRm9ybS5JdGVtPlxuICAgICAgICAgICl9XG4gICAgICAgIDwvRm9ybT5cblxuICAgICAgICB7c2Vzc2lvblBheWxvYWQudHJpbSgpICYmIHBhcnNlZC5vayAmJiAoXG4gICAgICAgICAgPEFsZXJ0IHR5cGU9XCJzdWNjZXNzXCIgc3R5bGU9e3sgbWFyZ2luVG9wOiAxMiB9fT5cbiAgICAgICAgICAgIHt0KCdpbXBvcnRCbG9jay5wYXJzZS5zdWNjZXNzJywge1xuICAgICAgICAgICAgICBjb3VudDogcGFyc2VkLm1lc3NhZ2VzLmxlbmd0aCxcbiAgICAgICAgICAgICAgdXNlcjogcGFyc2VkLm1lc3NhZ2VzLmZpbHRlcigobSkgPT4gbS5yb2xlID09PSAndXNlcicpLmxlbmd0aCxcbiAgICAgICAgICAgICAgYXNzaXN0YW50OiBwYXJzZWQubWVzc2FnZXMuZmlsdGVyKChtKSA9PiBtLnJvbGUgPT09ICdhc3Npc3RhbnQnKS5sZW5ndGgsXG4gICAgICAgICAgICB9KX1cbiAgICAgICAgICA8L0FsZXJ0PlxuICAgICAgICApfVxuICAgICAgICB7c2Vzc2lvblBheWxvYWQudHJpbSgpICYmICFwYXJzZWQub2sgJiYgKFxuICAgICAgICAgIDxBbGVydCB0eXBlPVwiZXJyb3JcIiBzdHlsZT17eyBtYXJnaW5Ub3A6IDEyIH19PlxuICAgICAgICAgICAge3BhcnNlZC5lcnJvcn1cbiAgICAgICAgICA8L0FsZXJ0PlxuICAgICAgICApfVxuICAgICAgPC9Nb2RhbC5Cb2R5PlxuICAgICAgPE1vZGFsLkZvb3Rlcj5cbiAgICAgICAgPEJ1dHRvblxuICAgICAgICAgIHR5cGU9XCJwcmltYXJ5XCJcbiAgICAgICAgICBkaXNhYmxlZD17IWNhblN1Ym1pdH1cbiAgICAgICAgICBsb2FkaW5nPXtzdWJtaXR0aW5nfVxuICAgICAgICAgIG9uQ2xpY2s9e3N1Ym1pdH1cbiAgICAgICAgICB0aXRsZT17IXNjb3BlQWdlbnRJZCA/IHQoJ2ltcG9ydEJsb2NrLm5vQWdlbnRIaW50JykgOiAhcGFyc2VkLm9rID8gcGFyc2VkLmVycm9yIDogJyd9XG4gICAgICAgID5cbiAgICAgICAgICB7c3VibWl0dGluZyA/IHQoJ2ltcG9ydEJsb2NrLnN1Ym1pdHRpbmcnKSA6IHQoJ2ltcG9ydEJsb2NrLnN1Ym1pdCcpfVxuICAgICAgICA8L0J1dHRvbj5cbiAgICAgICAgPEJ1dHRvbiBvbkNsaWNrPXtvbkNsb3NlfSBkaXNhYmxlZD17c3VibWl0dGluZ30+XG4gICAgICAgICAge3QoJ2ltcG9ydEJsb2NrLmNhbmNlbCcpfVxuICAgICAgICA8L0J1dHRvbj5cbiAgICAgIDwvTW9kYWwuRm9vdGVyPlxuICAgIDwvTW9kYWw+XG4gICk7XG59XG4iXSwiZmlsZSI6IkQ6L1REQi90ZC1hZ2VtZW0vTWVtb3J5UGFuZWwvd2ViL3NyYy9wYWdlcy9DaGF0TWVtb3J5UGFnZS9jb21wb25lbnRzL0ltcG9ydEJsb2NrRGlhbG9nLnRzeCJ9

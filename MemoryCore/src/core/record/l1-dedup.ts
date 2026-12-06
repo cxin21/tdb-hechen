@@ -22,6 +22,7 @@ import { buildFtsQuery } from "../store/sqlite.js";
 import type { EmbeddingService } from "../store/embedding.js";
 import type { LLMRunner, Logger, TraceContext } from "../types.js";
 import { buildTraceParams } from "../types.js";
+import { cosineSimilarity } from "../hooks/soul-anchor-scorer.js";
 
 const TAG = "[memory-tdai][l1-dedup]";
 
@@ -86,6 +87,8 @@ export interface DedupStats {
   /** 本批实际发起的判重 LLM 调用次数（门槛拦空 → 0）。 */
   llmCalls: number;
   /** 被前置门槛拦下、未进 LLM 的记忆条数。 */
+  /** r7a3 F1：被批内近重复预筛判为「同批已有更全的一条」而跳过的记忆条数。 */
+  intraBatch?: number;
   prefiltered: number;
 }
 
@@ -186,6 +189,11 @@ export async function batchDedup(params: {
   dedupPrefilter?: DedupPrefilterOptions;
   /** B4：可读计数（原地写；不传 = 不统计）。 */
   stats?: DedupStats;
+  /** r7a3 F1：批内近重复余弦门槛（缺省 DEFAULT_INTRA_BATCH_SIM = 0.95）。 */
+  intraBatchMinCos?: number;
+  /** r7a3 F1：批内近重复预筛总开关（缺省开；显式 false = 退回旧行为，仅供排障/回滚）。 */
+  intraBatch?: boolean;
+  /** 注意：`intraBatch !== false` 且 minCos 缺省时，实际门槛由 DEFAULT_INTRA_BATCH_SIM 兜住。 */
 }): Promise<DedupDecision[]> {
   const { memories, logger, model, promptMode = "chat", vectorStore, embeddingService, llmRunner, filter, traceContext } = params;
   const topK = params.conflictRecallTopK ?? 5;
@@ -207,6 +215,47 @@ export async function batchDedup(params: {
       action: "store" as const,
       target_ids: [],
     }));
+
+  // ── r7a3 F1：批内近重复预筛（必须先于任何召回与早退）──
+  // 召回侧刻意排除本批 record_id（防自己跟自己比），代价是同批两条近重复谁也看不到谁；
+  // prompt 里也没有「新记忆之间互比」段，于是双双落库、彼此零边（生产 4624 批实测
+  // 同批 cos≥0.95 双活 5 组、≥0.90 9 组、≥0.82 21 组）。这里用本来就要算的向量
+  // 做一次两两比较兜住这个盲区——判据确定，不需要模型裁决。
+  let intraDecisions = new Map<string, DedupDecision>();
+  let pipelineMemories = memories;
+  if (params.intraBatch !== false && embeddingService && memories.length > 1) {
+    try {
+      const intraVecs = await embeddingService.embedBatch(
+        memories.map((m) => m.content),
+        params.embeddingTimeoutMs ? { timeoutMs: params.embeddingTimeoutMs } : undefined,
+      );
+      intraDecisions = collapseIntraBatch(memories, intraVecs, params.intraBatchMinCos);
+      if (intraDecisions.size > 0) {
+        pipelineMemories = memories.filter((m) => !intraDecisions.has(m.record_id));
+        logger?.debug?.(
+          `${TAG} intra-batch collapse: ${intraDecisions.size}/${memories.length} 条同批近重复判 skip`,
+        );
+      }
+    } catch (err) {
+      // fail-open：批内预筛失败不得影响既有判重路径（宁多落一条，不可少落）。
+      logger?.debug?.(`${TAG} intra-batch collapse skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (params.stats) params.stats.intraBatch = intraDecisions.size;
+
+  /** r7a3 F1：把批内 skip 覆盖到最终决策上，并按**原 memories 顺序**重排。 */
+  const finalize = (ds: DedupDecision[]): DedupDecision[] => {
+    if (intraDecisions.size === 0) return ds;
+    const byId = new Map(ds.map((d) => [d.record_id, d] as const));
+    return memories.map(
+      (m) =>
+        intraDecisions.get(m.record_id) ?? byId.get(m.record_id) ?? {
+          record_id: m.record_id,
+          action: "store" as const,
+          target_ids: [],
+        },
+    );
+  };
 
   // Determine what recall capabilities are available
   //
@@ -241,7 +290,7 @@ export async function batchDedup(params: {
   // Fast path: no recall capability at all → skip dedup
   if (!hasVectorData && !hasFts) {
     logger?.debug?.(`${TAG} No vector data and no FTS available, skipping conflict detection for ${memories.length} memories`);
-    return storeAll();
+    return finalize(storeAll());
   }
 
   // Phase 1: Find candidates
@@ -259,28 +308,28 @@ export async function batchDedup(params: {
       // B4：门槛开时，向量侧失败不得让整批去重塌成"抛错→上层全 store"，
       // 先降级到 FTS（仍进 LLM，不漏判）；无 FTS 才全 store（=关闭时的降级结果）。
       try {
-        matches = await findCandidatesByVector(memories, vectorStore!, embeddingService, topK, logger, params.embeddingTimeoutMs, filter);
+        matches = await findCandidatesByVector(pipelineMemories, vectorStore!, embeddingService, topK, logger, params.embeddingTimeoutMs, filter);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (!hasFts) {
           logger?.warn?.(`${TAG} dedup prefilter: vector recall failed (${msg}) and no FTS — storing all`);
-          return storeAll();
+          return finalize(storeAll());
         }
         logger?.warn?.(`${TAG} dedup prefilter: vector recall failed (${msg}), falling back to FTS recall`);
-        matches = await findCandidatesByFts(memories, vectorStore!, logger, filter);
+        matches = await findCandidatesByFts(pipelineMemories, vectorStore!, logger, filter);
       }
     } else {
       // 缺省关闭：保持原语义（异常向上抛，由 l1-extractor 兜 storeAllDirectly）
-      matches = await findCandidatesByVector(memories, vectorStore!, embeddingService, topK, logger, params.embeddingTimeoutMs, filter);
+      matches = await findCandidatesByVector(pipelineMemories, vectorStore!, embeddingService, topK, logger, params.embeddingTimeoutMs, filter);
     }
   } else if (hasFts) {
     // === Tier 2: FTS keyword recall ===
     logger?.debug?.(`${TAG} Using FTS keyword recall mode (no embedding service or no vector data)`);
-    matches = await findCandidatesByFts(memories, vectorStore!, logger, filter);
+    matches = await findCandidatesByFts(pipelineMemories, vectorStore!, logger, filter);
   } else {
     // Shouldn't reach here given the fast-path check above, but be defensive
     logger?.debug?.(`${TAG} No usable recall path, skipping conflict detection`);
-    return storeAll();
+    return finalize(storeAll());
   }
 
   // Check if any memory has candidates
@@ -288,7 +337,7 @@ export async function batchDedup(params: {
 
   if (!hasAnyCandidates) {
     logger?.debug?.(`${TAG} No similar records found for any memory, all will be stored`);
-    return storeAll();
+    return finalize(storeAll());
   }
 
   // Phase 2: Batch LLM judgment（结果统一补 store 决策的 top-1 候选，供记忆图建边；
@@ -307,7 +356,7 @@ export async function batchDedup(params: {
         `kept=${kept.length} prefiltered=${skipped.length} llmCalls=${kept.length > 0 ? 1 : 0}`,
     );
     if (kept.length === 0) {
-      return attachTopCandidates(storeAll(), matches, minSimilarity);
+      return finalize(attachTopCandidates(storeAll(), matches, minSimilarity));
     }
   }
 
@@ -324,7 +373,7 @@ export async function batchDedup(params: {
     params.dedupTimeoutMs,
     params.stats,
   );
-  if (!prefilterEnabled) return attachTopCandidates(decisions, matches, minSimilarity);
+  if (!prefilterEnabled) return finalize(attachTopCandidates(decisions, matches, minSimilarity));
 
   // 门槛开：被拦下的记忆补 store 决策，并按**原 memories 顺序**合批（下游按数组顺序消费）。
   const byId = new Map(decisions.map((d) => [d.record_id, d] as const));
@@ -337,7 +386,7 @@ export async function batchDedup(params: {
       },
   );
   // 建边语义与今天一致：用全量 matches（含被拦下的行）补 top_candidate。
-  return attachTopCandidates(merged, matches, minSimilarity);
+  return finalize(attachTopCandidates(merged, matches, minSimilarity));
 }
 
 /**
@@ -841,3 +890,98 @@ function attachTopCandidates(
     return { ...d, top_candidate: { record_id: top.id, score: Math.min(Math.max(m.topScore, 0), 1) } };
   });
 }
+
+// ============================
+// r7a3 F1：批内近重复预筛
+// ============================
+
+/**
+ * r7a3 F1（2026-11-21）：批内近重复预筛的缺省余弦门槛。
+ *
+ * 取 0.95（而不是前置门槛的 0.82）：0.82 是「值不值得问 LLM」的门槛，校准集里
+ * 「应合并对」最弱才 0.8587，0.82 会放进一批只是同主题的硬负例；而批内被判 skip 的
+ * 那条**直接不落库**（内容差异没有第二次机会补回），必须取高精度阈值。
+ * r7a3 只读复测：判重日志里同批 cos≥0.95 的双活对 5 组、≥0.90 的 9 组、≥0.82 的 21 组，
+ * 全部零边，且这些对的内容差异都在标点/语序层面（例：cos=0.9915 的孪生记录）。
+ */
+export const DEFAULT_INTRA_BATCH_SIM = 0.95;
+
+/**
+ * r7a3 F1：批内近重复预筛（纯函数，无 IO）。
+ *
+ * 缺陷背景：旧实现里候选召回在向量侧与 FTS 侧都**主动排除本批 record_id**
+ * （findCandidatesByVector:457/475、findCandidatesByFts:519/528），prompt 也没有
+ * 「新记忆之间互比」段 —— 同批两条近重复既看不到彼此、也不会被问 LLM，于是双双落库。
+ * 生产实测（4624 批）：同批 cos≥0.95 的双活对 5 组、≥0.90 9 组、≥0.82 21 组，全部零边。
+ *
+ * 判据是确定的（余弦），不需要模型裁决，也不新增 LLM 调用；向量本来就要算
+ * （embedBatch 结果进内容缓存，写入侧复用），两两比较是纯本地计算。
+ *
+ * 合并语义：同组保留**内容更长**的一条（近重复对里较长的那条通常已包含较短一条的信息；
+ * 等长时留更早的那条，保证同一批多次调用结果一致），其余标 skip，并把保留方写进
+ * target_ids（skip 不落库，target_ids 仅供上游日志/审计读）。
+ *
+ * 为什么不判 merge：merge 由 writeMemory 归档 target 并另铸随机 id（l1-writer.ts:410-415），
+ * 同组三条时第二条 merge 会去打一条**已被归档**的 target；而且随机 id 会破坏内容幂等键，
+ * 让同一内容下一批再落一行。skip 不动目标行，幂等键与活性都保住。
+ *
+ * 同内容同 id 的保护：完全相同的两条内容经 contentMemoryId 得到同一个 record_id，
+ * writer 的 upsert 本来就会把它们并成一行 —— 此处显式跳过，避免自己把自己判重。
+ */
+export function collapseIntraBatch(
+  memories: ReadonlyArray<{ record_id: string; content: string }>,
+  embeddings?: ReadonlyArray<Float32Array | undefined>,
+  sim: number = DEFAULT_INTRA_BATCH_SIM,
+): Map<string, DedupDecision> {
+  const subsume = new Map<string, DedupDecision>();
+  if (!embeddings || memories.length < 2) return subsume;
+  const threshold =
+    typeof sim === "number" && Number.isFinite(sim) ? Math.min(Math.max(sim, 0), 1) : DEFAULT_INTRA_BATCH_SIM;
+
+  // 并查集：近重复成组，union 时把「内容更长」的根留下（等长留更早的那条）。
+  const n = memories.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x: number): number => {
+    let r = x;
+    while (parent[r] !== r) r = parent[r];
+    return r;
+  };
+  for (let i = 0; i < n; i++) {
+    const vi = embeddings[i];
+    if (!vi || vi.length === 0) continue;
+    for (let j = i + 1; j < n; j++) {
+      const vj = embeddings[j];
+      if (!vj || vj.length === 0) continue;
+      if (cosineSimilarity(vi, vj) < threshold) continue;
+      const ri = find(i);
+      const rj = find(j);
+      if (ri === rj) continue;
+      const keep = memories[ri].content.length >= memories[rj].content.length ? ri : rj;
+      parent[keep === ri ? rj : ri] = keep;
+    }
+  }
+
+  const groups = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    const bucket = groups.get(root);
+    if (bucket) bucket.push(i);
+    else groups.set(root, [i]);
+  }
+  for (const [keep, members] of groups) {
+    if (members.length < 2) continue;
+    for (const m of members) {
+      if (m === keep) continue;
+      const mem = memories[m];
+      // 同内容 → 同 record_id：交给 writer 的 upsert，不在此处自判自。
+      if (mem.record_id === memories[keep].record_id) continue;
+      subsume.set(mem.record_id, {
+        record_id: mem.record_id,
+        action: "skip",
+        target_ids: [memories[keep].record_id],
+      });
+    }
+  }
+  return subsume;
+}
+

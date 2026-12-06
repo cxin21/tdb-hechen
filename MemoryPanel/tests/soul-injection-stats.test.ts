@@ -381,4 +381,100 @@ describe('GET /soul/injection-stats', () => {
     };
     expect('volatileCounts' in body.data).toBe(false);
   });
+
+  // A5r3：a5r3 判 FAIL 的一条是「面板看不见 scanTruncated / byRawReason / lastFailure」——
+  // Core 有读数、BFF 没透传。三段钉住：缺键不出键（旧 Core 兼容），有键必须给全。
+  it('透传 scanTruncated / byRawReason / lastFailure：有键给全', async () => {
+    const deps = makeDeps();
+    mockKernelFetch({
+      body: {
+        code: 0, message: 'ok', request_id: 'r9',
+        data: {
+          ...FULL_STATS,
+          scanTruncated: { journal: false, plugin: true, pluginBytesSkipped: 17000000 },
+          plugin: {
+            rows: 160, cardBound: 3, cardBoundEmpty: 0, cardBoundFailed: 11,
+            noIdentityRows: 209, sectionRead: 146,
+            sectionReadNoCard: 0, sectionReadEmptySegment: 0, sectionReadNoSession: 0,
+            byReason: { http_status: 0, timeout: 0, empty: 0, parse: 11, other: 0 },
+            byRawReason: { bad_json: 9, 'transport failure': 2 },
+            lastFailureAt: '2026-11-22T11:13:46.152Z',
+            lastFailure: { reason: 'parse', rawReason: 'bad_json', identity: 'team-1/u-1/a-1', sessionId: 'session-x' },
+            unattributed: {
+              sectionRead: 154, noCard: 40, emptySegment: 0, noSession: 112,
+              byRawReason: { too_large: 1 }, lastFailureAt: null,
+            },
+          },
+        },
+      },
+    });
+
+    const body = (await (await call(deps, { team: 'team-1' })).json()) as { data: Record<string, unknown> };
+    expect(body.data.scanTruncated).toEqual({ journal: false, plugin: true, pluginBytesSkipped: 17000000 });
+    const plugin = body.data.plugin as Record<string, unknown>;
+    expect(plugin.byRawReason).toEqual({ bad_json: 9, 'transport failure': 2 });
+    expect(plugin.lastFailureAt).toBe('2026-11-22T11:13:46.152Z');
+    expect(plugin.lastFailure).toEqual({
+      reason: 'parse', rawReason: 'bad_json', identity: 'team-1/u-1/a-1', sessionId: 'session-x',
+    });
+    const un = plugin.unattributed as Record<string, unknown>;
+    expect('lastFailure' in un).toBe(false);
+    expect(un.byRawReason).toEqual({ too_large: 1 });
+    expect(un.lastFailureAt).toBeNull();
+  });
+
+  it('旧 Core 缺这三段时一律不出键（不冒充「没截断」）', async () => {
+    const deps = makeDeps();
+    mockKernelFetch({
+      body: {
+        code: 0, message: 'ok', request_id: 'r10',
+        data: {
+          ...FULL_STATS,
+          plugin: {
+            rows: 5, cardBound: 1, cardBoundEmpty: 0, cardBoundFailed: 0,
+            noIdentityRows: 4, sectionRead: 4,
+            sectionReadNoCard: 0, sectionReadEmptySegment: 0, sectionReadNoSession: 0,
+            byReason: { http_status: 0, timeout: 0, empty: 0, parse: 0, other: 0 },
+            unattributed: { sectionRead: 4, noCard: 4, emptySegment: 0, noSession: 0 },
+          },
+        },
+      },
+    });
+
+    const body = (await (await call(deps, { team: 'team-1' })).json()) as { data: Record<string, unknown> };
+    expect('scanTruncated' in body.data).toBe(false);
+    const plugin = body.data.plugin as Record<string, unknown>;
+    expect('byRawReason' in plugin).toBe(false);
+    expect('lastFailure' in plugin).toBe(false);
+    expect('lastFailureAt' in plugin).toBe(false);
+    expect('byRawReason' in (plugin.unattributed as Record<string, unknown>)).toBe(false);
+  });
+
+  it('byRawReason 空对象是合法读数（窗口内没失败），不是「没上报」', async () => {
+    const deps = makeDeps();
+    mockKernelFetch({
+      body: {
+        code: 0, message: 'ok', request_id: 'r11',
+        data: {
+          ...FULL_STATS,
+          scanTruncated: { journal: false, plugin: false, pluginBytesSkipped: 0 },
+          plugin: {
+            rows: 1, cardBound: 1, cardBoundEmpty: 0, cardBoundFailed: 0,
+            noIdentityRows: 0, sectionRead: 0,
+            sectionReadNoCard: 0, sectionReadEmptySegment: 0, sectionReadNoSession: 0,
+            byReason: { http_status: 0, timeout: 0, empty: 0, parse: 0, other: 0 },
+            byRawReason: {}, lastFailureAt: null, lastFailure: null,
+            unattributed: { sectionRead: 0, noCard: 0, emptySegment: 0, noSession: 0, byRawReason: {} },
+          },
+        },
+      },
+    });
+
+    const body = (await (await call(deps, { team: 'team-1' })).json()) as { data: Record<string, unknown> };
+    const plugin = body.data.plugin as Record<string, unknown>;
+    expect(plugin.byRawReason).toEqual({});
+    expect(plugin.lastFailure).toBeNull();
+    expect(plugin.lastFailureAt).toBeNull();
+    expect(body.data.scanTruncated).toEqual({ journal: false, plugin: false, pluginBytesSkipped: 0 });
+  });
 });

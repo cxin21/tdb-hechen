@@ -1,0 +1,2 @@
+const fs=require('node:fs');const c=JSON.parse(fs.readFileSync('D:/TDB/td-agemem/MemoryCore/scripts/fixtures/soul-fulltest-corpus.json','utf8'));
+for(const k of ['ft-s09a','ft-s09b','ft-s13c','ft-s13d']){const s=c.sessions.find(x=>x.sessionKey===k);console.log('##',k,s.startAt,JSON.stringify(s.expect));for(const t of s.turns)console.log(' ',t.at,t.role,t.userId||'',t.text.slice(0,80));}

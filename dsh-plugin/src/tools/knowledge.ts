@@ -17,7 +17,8 @@ import {
   type KnowledgeToolSpec,
 } from '../knowledge-segment.js';
 import { createSegmentHealth, type SegmentHealth } from '../segment-health.js';
-import { registerToolModule, type ToolModule, type ToolModuleDeps } from './registry.js';
+import type { AgentResource } from '../skill-provider.js';
+import { registerToolModule, type ToolIdentity, type ToolModule, type ToolModuleDeps } from './registry.js';
 
 /**
  * The two native tools that stand in for MemoryProxy's curl recipe
@@ -44,7 +45,19 @@ const TOOL_LIST_TTL_MS = 10 * 60 * 1000;
 export interface KnowledgeToolRuntime {
   /** MemoryClient.v3 seam: the core resource list lives on 8420. */
   call: KnowledgeCoreCaller;
-  identity: { teamId?: string; userId?: string; serviceId?: string };
+  /**
+   * 身份解析器：**现问**，参数是这次调用所在会话的 id。
+   *
+   * 2026-11-27（用户 m01874「保证单一身份注入」）：这里原来是
+   * `identity: { teamId?: string; ... }` 对象，而注入方给的是函数，于是
+   * `runtime.identity?.teamId` 恒 undefined、teamId 落成空串，
+   * `listResources` 直接返回 []，工具一律回「no resources for this team」——
+   * 类型谎报把「没有身份」伪装成「这个租户没有资源」。改成函数后，读面统一经
+   * `callIdentity()`，且拿不到身份时能明确说 no-identity。
+   */
+  identity: (sessionId?: string) => { teamId?: string; userId?: string; serviceId?: string } | undefined;
+  /** 当前调用所在会话，由 ToolModuleDeps.sessionId 透传（拿不到就 undefined）。 */
+  sessionId?: () => string | undefined;
   log?: LoggerLike;
   /** Raw HTTP seam for the tool service (8421); injectable for tests. */
   request?: KnowledgeHttpRequest;
@@ -56,6 +69,23 @@ export interface KnowledgeToolRuntime {
 
 function oneLine(value: unknown): string {
   return typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
+}
+
+/**
+ * 本次调用的身份 —— 唯一读口。
+ *
+ * 别处不要再写 `runtime.identity?.teamId`：那正是 2026-11-27 那次
+ * 「工具永远查不到数据」的写法（函数上取属性恒 undefined）。解析器抛错或
+ * 返回空时这里给空串，调用方据此报 no-identity 而不是 no-resources。
+ */
+function callIdentity(runtime: KnowledgeToolRuntime): { teamId: string; userId: string; serviceId: string } {
+  let raw: { teamId?: string; userId?: string; serviceId?: string } | undefined;
+  try {
+    raw = runtime.identity(runtime.sessionId?.());
+  } catch {
+    raw = undefined;
+  }
+  return { teamId: oneLine(raw?.teamId), userId: oneLine(raw?.userId), serviceId: oneLine(raw?.serviceId) };
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -70,9 +100,21 @@ function capText(text: string, max: number): { text: string; truncated: boolean 
   return { text: cps.slice(0, max).join('') + '\n[truncated]', truncated: true };
 }
 
+/**
+ * 资源为空时的一句话 —— 必须分清两种空。
+ *
+ * 「这个会话没有身份」和「这个租户真的没有资源」原来同一条文案
+ * （2026-11-27 排查时就是这样被误导的：实际是身份取法写错，却读成租户没资源）。
+ */
+function emptyResourcesMessage(runtime: KnowledgeToolRuntime): string {
+  return callIdentity(runtime).teamId === ''
+    ? 'knowledge unavailable: no identity for this session (not bound to a team — bind a triple, or set server.teamId)'
+    : 'knowledge unavailable: no resources for this team';
+}
+
 /** Resource list for a team; [] on every failure (with one debug line). */
-async function listResources(runtime: KnowledgeToolRuntime): Promise<KnowledgeResource[]> {
-  const teamId = oneLine(runtime.identity?.teamId);
+export async function listResources(runtime: KnowledgeToolRuntime): Promise<KnowledgeResource[]> {
+  const teamId = callIdentity(runtime).teamId;
   if (teamId === '') return [];
   try {
     const result = await runtime.call(KNOWLEDGE_LIST_PATH, { team_id: teamId }, { timeoutMs: DEFAULT_KNOWLEDGE_SEGMENT_CONFIG.timeoutMs });
@@ -142,7 +184,7 @@ async function listTools(
       { knowledge_id: resource.knowledgeId },
       {
         timeoutMs: DEFAULT_KNOWLEDGE_SEGMENT_CONFIG.timeoutMs,
-        ...(oneLine(runtime.identity?.serviceId) !== '' ? { serviceId: oneLine(runtime.identity?.serviceId) } : {}),
+        ...(callIdentity(runtime).serviceId !== '' ? { serviceId: callIdentity(runtime).serviceId } : {}),
       },
     );
     if (response.status < 200 || response.status >= 300 || typeof response.json !== 'object' || response.json === null) {
@@ -165,6 +207,49 @@ async function listTools(
     health.recordFailure('transport');
     return [];
   }
+}
+
+/**
+ * 目录用的一版资源清单：在 listResources 之上把每个资源的 tools/list 也取回来。
+ *
+ * 为什么不在 provider 里各取各的：知识服务的 tools/list 是按 serviceUrl 分流的，
+ * 一个资源对应一个 base url，插件这边已经有 TTL 缓存与各自的熔断器
+ * （listTools 内部），换一条实现等于把这两个保护复制一份。
+ *
+ * 身份是现问的（不是挂载时快照）：工具与目录都会跨会话复用，租户跟会话走。
+ * 取不到身份就返回空，绝不拿别人的租户去查。
+ */
+export async function listKnowledgeResourcesForCatalog(deps: {
+  call: KnowledgeCoreCaller;
+  identity: () => ToolIdentity | undefined;
+  log?: LoggerLike;
+  maxResources?: number;
+}): Promise<AgentResource[]> {
+  const live = deps.identity();
+  const teamId = oneLine(live?.teamId);
+  if (live === undefined || teamId === '') return [];
+  const runtime: KnowledgeToolRuntime = {
+    call: deps.call,
+    // 目录是进程级视图（skill catalog 不按会话区分），所以这里给一个常量解析器；
+    // 签名与工具侧一致，避免再出「对象 / 函数」两套形态。
+    identity: () => live,
+    ...(deps.log !== undefined ? { log: deps.log } : {}),
+    ...(deps.maxResources !== undefined ? { maxResources: deps.maxResources } : {}),
+  };
+  const resources = await listResources(runtime);
+  const out: AgentResource[] = [];
+  for (const resource of resources) {
+    const tools = await listTools(runtime, resource);
+    out.push({
+      knowledgeId: resource.knowledgeId,
+      type: resource.type,
+      name: resource.name,
+      summary: resource.summary,
+      serviceUrl: resource.serviceUrl,
+      tools: tools.map((tool) => ({ name: tool.name, description: tool.description, params: tool.params })),
+    });
+  }
+  return out;
 }
 
 function pickSearchTool(tools: KnowledgeToolSpec[]): KnowledgeToolSpec | undefined {
@@ -217,7 +302,7 @@ export function createKnowledgeSearchTool(runtime: KnowledgeToolRuntime): ToolDe
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Keywords or a natural-language question.' },
-        knowledge_id: { type: 'string', description: 'Limit the search to one resource id (from <knowledge_tools>).' },
+        knowledge_id: { type: 'string', description: 'Limit the search to one resource id (see the knowledge resources in the skill catalog).' },
         limit: { type: 'number', description: 'Hits per resource (default 8).' },
       },
       required: ['query'],
@@ -233,7 +318,7 @@ export function createKnowledgeSearchTool(runtime: KnowledgeToolRuntime): ToolDe
       const limit = clampInt(args.limit, 8, 1, 20);
       const wanted = oneLine(args.knowledge_id);
       let resources = await listResources(runtime);
-      if (resources.length === 0) return 'knowledge unavailable: no resources for this team';
+      if (resources.length === 0) return emptyResourcesMessage(runtime);
       if (wanted !== '') {
         resources = resources.filter((resource) => resource.knowledgeId === wanted);
         if (resources.length === 0) return 'knowledge unavailable: unknown knowledge_id ' + wanted;
@@ -256,7 +341,7 @@ export function createKnowledgeSearchTool(runtime: KnowledgeToolRuntime): ToolDe
           tools,
           toolName: searchTool.name,
           params,
-          ...(oneLine(runtime.identity?.serviceId) !== '' ? { serviceId: oneLine(runtime.identity?.serviceId) } : {}),
+          ...(callIdentity(runtime).serviceId !== '' ? { serviceId: callIdentity(runtime).serviceId } : {}),
           timeoutMs: DEFAULT_KNOWLEDGE_SEGMENT_CONFIG.timeoutMs,
           health: toolsHealthFor(resource.serviceUrl),
         });
@@ -316,7 +401,7 @@ export function createKnowledgeReadTool(runtime: KnowledgeToolRuntime): ToolDefi
       const toolName = oneLine(args.tool_name);
       if (toolName === '') return 'knowledge unavailable: empty tool_name';
       const resources = await listResources(runtime);
-      if (resources.length === 0) return 'knowledge unavailable: no resources for this team';
+      if (resources.length === 0) return emptyResourcesMessage(runtime);
       const wanted = oneLine(args.knowledge_id);
       const resource = wanted === ''
         ? (resources.length === 1 ? resources[0] : undefined)
@@ -336,7 +421,7 @@ export function createKnowledgeReadTool(runtime: KnowledgeToolRuntime): ToolDefi
         tools,
         toolName,
         params,
-        ...(oneLine(runtime.identity?.serviceId) !== '' ? { serviceId: oneLine(runtime.identity?.serviceId) } : {}),
+        ...(callIdentity(runtime).serviceId !== '' ? { serviceId: callIdentity(runtime).serviceId } : {}),
         timeoutMs: DEFAULT_KNOWLEDGE_SEGMENT_CONFIG.timeoutMs,
         health: toolsHealthFor(resource.serviceUrl),
       });
@@ -360,13 +445,18 @@ export function createKnowledgeToolModule(runtimeOverride?: KnowledgeToolRuntime
     // needs a src/config.ts line, which belongs to dsh-plugin (see the wiring doc).
     enabled: (config) => config.tools.enabled,
     build: (deps: ToolModuleDeps) => {
+      // 身份必须每次现读：deps.identity 问的是「这一次调用的会话绑到哪个租户」，
+      // 挂载时算一次就把第一个会话的租户钉死给后面所有会话了。
+      //
+      // 2026-11-27（用户 m01874）：这里原来还有一层 configuredIdentity 兜底
+      // （deps.config.server.*）——那是**第二套身份真源**，挂载配置里没有三元组时
+      // 它给出空串，于是「本来只是这个会话没绑」被伪装成「这个租户没有资源」。
+      // 现在拿不到就返回 undefined，由 callIdentity/emptyResourcesMessage 明确报
+      // no-identity，不再伪造一个身份出来。
       const runtime: KnowledgeToolRuntime = runtimeOverride ?? {
         call: (path, body, options) => deps.client.v3<unknown>(path, body, options),
-        identity: {
-          teamId: deps.config.server.teamId,
-          userId: deps.config.server.userId,
-          serviceId: deps.config.server.serviceId,
-        },
+        identity: (sessionId) => deps.identity?.(sessionId),
+        ...(deps.sessionId !== undefined ? { sessionId: deps.sessionId } : {}),
         ...(deps.log !== undefined ? { log: deps.log } : {}),
       };
       return [createKnowledgeSearchTool(runtime), createKnowledgeReadTool(runtime)];

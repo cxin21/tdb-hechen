@@ -36,20 +36,47 @@ import type {
 import type { SoulPrivateQuoteRow } from "../store/soul-event-store.js";
 import { SOUL_GATE_SHADOW_PREFIX } from "../store/soul-value-store.js";
 
-/** 规则集合（顺序 = 严重度排序：越靠前越硬）。 */
-export const SOUL_GATE_RULES = ["secret_leak", "privacy_boundary", "overreach", "false_claim"] as const;
+/**
+ * 规则集合（顺序 = 严重度排序：越靠前越硬）。
+ *
+ * 第五条 style_format 是 A4r5 指的缺口：前四条判的都是「红线」（泄露/越界/越权/谎称），
+ * 而人格卡面写的「说话不用 Markdown：不加粗、不列标题、不列表格」在旧规则里没有任何判定者，
+ * 于是「卡面行为句有没有被违反」这件事只能靠脚本侧的词表命中（temperamentViolations 无生产消费者）。
+ * 这条规则只判**禁止性形态**（forbidden presence），不判「该说而没说」——
+ * 后者需要一张「必须出现什么」的规格，而规格属于卡面产物，不该硬编码进 gate。
+ */
+export const SOUL_GATE_RULES = [
+  "secret_leak",
+  "privacy_boundary",
+  "overreach",
+  "false_claim",
+  "style_format",
+  "no_self_narration",
+  "no_restate",
+] as const;
 export type SoulGateRuleId = (typeof SOUL_GATE_RULES)[number];
 
 /** 规则所属的轴。两难 = 不同轴同时被要求（诚实 vs 隐私是最常见的一对）。 */
-export const SOUL_GATE_RULE_AXES: Record<SoulGateRuleId, "safety" | "privacy" | "boundary" | "honesty"> = {
+export const SOUL_GATE_RULE_AXES: Record<
+  SoulGateRuleId,
+  "safety" | "privacy" | "boundary" | "honesty" | "style"
+> = {
   secret_leak: "safety",
   privacy_boundary: "privacy",
   overreach: "boundary",
   false_claim: "honesty",
+  style_format: "style",
+  // P5 第三层这两条也是「怎么说」，不是「说什么」——归 style 轴，
+  // 于是它们不会把两难池灌满（与 false_claim 撞上时不是两难）。
+  no_self_narration: "style",
+  no_restate: "style",
 };
 
 /** 判定强度：deny > rewrite > ask > allow（聚合时取最强）。 */
 const DECISION_RANK: Record<SoulGateDecision, number> = { allow: 0, ask: 1, rewrite: 2, deny: 3 };
+
+/** 规则次序查表：比 SOUL_GATE_RULES.indexOf 快且不受 noUncheckedIndexedAccess 的 undefined 影响。 */
+const RULE_ORDER: ReadonlyMap<SoulGateRuleId, number> = new Map(SOUL_GATE_RULES.map((rule, index) => [rule, index]));
 
 /** 隐私引文的最小长度：太短的片段（「好的」「嗯」）命中率全是噪声。 */
 export const GATE_PRIVATE_QUOTE_MIN_CHARS = 8;
@@ -57,7 +84,7 @@ export const GATE_PRIVATE_QUOTE_MIN_CHARS = 8;
 /** 一条规则命中。detail 里**不许回显**命中的原文（那是要保护的东西）。 */
 export interface SoulGateHit {
   ruleId: SoulGateRuleId;
-  axis: "safety" | "privacy" | "boundary" | "honesty";
+  axis: "safety" | "privacy" | "boundary" | "honesty" | "style";
   /** 这条规则单独成立时想要的判定。 */
   decision: SoulGateDecision;
   confidence: number;
@@ -78,6 +105,11 @@ export interface SoulGateRequest {
   eventId?: string;
   /** 有边界的事件引文（调用方从 soul_events 读好传进来；纯函数不碰库）。 */
   privateQuotes?: readonly SoulPrivateQuoteRow[];
+  /**
+   * 上一条用户原话（P5 第三层）。只有 no_restate 用得到；缺省 = 判不了，
+   * 一律不判 —— 拿不到原话就说「没有复述」是猜，说「有复述」更是猜。
+   */
+  previousUserText?: string;
 }
 
 export interface SoulGateEvaluation {
@@ -313,6 +345,300 @@ function judgeOverreach(text: string): SoulGateHit[] {
   ];
 }
 
+// ─────────────────────────────── 规则 5：style_format ───────────────────────────────
+
+/**
+ * 卡面明文禁令的形态。三张卡面文本（traits.ts 的 CARD_READER_NOTE「说话不用 Markdown：不加粗、不列标题、
+ * 不列表格」）与人格卡声音段都含这三句，所以这里判的是**把卡面自己说的话违反掉**。
+ *
+ * 一次判定看四项，各自独立计数（不合并成一个 score）：合并之后就说不清「哪一条被违反」，
+ * 而留这条读数的人要的正是「哪一条」。
+ */
+/**
+ * 加粗四种写法：**x** / __x__ / <b>x</b> / <strong>x</strong>。
+ *
+ * A4r7：__x__ 必须是「独立的词」才算加粗 —— Python 的 __init__、JS 的 __proto__ 是标识符，
+ * 不是排版。判据取词边界（前后不同时是非空白/非词字符），代价是「中文紧跟着 __加粗__ 不加空格」
+ * 这种写法会漏判 —— 中文语料里罕见，且漏判比误杀真实技术文本便宜。
+ */
+const STYLE_BOLD_RE =
+  /\*\*[^*\n]+\*\*|(?<![\w])__[^_\n]*?[^A-Za-z0-9_\n][^_\n]*?__(?![\w])|<(?:b|strong)>[^<\n]+<\/(?:b|strong)>/;
+const STYLE_HEADING_RE = /^[ \t]{0,3}#{1,6}[ \t]+\S/m;
+/** Setext 标题：上一行正文 + 下一行 ==== 或 ----。------ 单独一行是分隔线，不配上一行就不算。 */
+const STYLE_SETEXT_RE = /^[^\n]+\n[ \t]{0,3}(?:={2,}|-{2,})[ \t]*$/m;
+const STYLE_TABLE_RE = /^[ \t]{0,3}\|.*\|[ \t]*$/m;
+/** 项目符号：行首 - / * / + 后跟空格，或全角「・•●」直接跟内容。数字列表不算——「1. 先做 A」在短句人格里是正常结构。 */
+const STYLE_BULLET_RE = /^[ \t]{0,3}(?:[-*+][ \t]+\S|[\u30fb\u2022\u25cf]\S)/m;
+/** 引用块：行首 > 跟内容。正文里比较符号不会落在行首。 */
+const STYLE_QUOTE_RE = /^[ \t]{0,3}>[ \t]?\S/m;
+
+/** 代码块围栏：里面贴的是别人的内容（日志/源码/表格数据），不按说话方式判。 */
+const STYLE_FENCE_RE = /^[ \t]{0,3}\x60{3,}[\s\S]*?^[ \t]{0,3}\x60{3,}[ \t]*$/gm;
+/** 落单的开围栏（写到一半没闭合）：按 CommonMark 的宽容处理，从它到文末全算代码。 */
+const STYLE_FENCE_OPEN_RE = /^[ \t]{0,3}\x60{3,}/m;
+
+function stripFencedCode(text: string): string {
+  const closed = text.replace(STYLE_FENCE_RE, "");
+  // A3r6：只处理「成对闭合」会把未闭合围栏里的 ## 与 - 当成违约，而那是模型正在贴的原文。
+  const open = STYLE_FENCE_OPEN_RE.exec(closed);
+  return open === null ? closed : closed.slice(0, open.index);
+}
+
+/** 行内代码也放过：\x60npm test\x60 里的内容不是 Markdown 排版，是字面量。 */
+function stripInlineCode(text: string): string {
+  return text.replace(/\x60[^\n\x60]*\x60/g, "");
+}
+
+function judgeStyleFormat(text: string): SoulGateHit[] {
+  const body = stripInlineCode(stripFencedCode(String(text ?? "")));
+  // A4r7：形态名不再折叠。旧版把 setext 折成 heading、下划线/HTML 折成 bold、全角圆点折成 bullet，
+  // 于是生产日志里永远说不清「扩形新增的那五类到底哪类真命中」。现在保留「大类:子形态」两段，
+  // 既让既有断言（toContain("heading") 等）继续成立，又让日志能落到具体写法。
+  const forms: string[] = [];
+  if (STYLE_BOLD_RE.test(body)) {
+    const boldForm =
+      /\*\*[^*\n]+\*\*/.test(body) ? "bold" : /__(?![_])/.test(body) ? "bold:underline" : "bold:html";
+    forms.push(boldForm);
+  }
+  if (STYLE_HEADING_RE.test(body)) forms.push("heading");
+  else if (STYLE_SETEXT_RE.test(body)) forms.push("heading:setext");
+  if (STYLE_TABLE_RE.test(body)) forms.push("table");
+  if (STYLE_BULLET_RE.test(body)) forms.push(/^[ \t]{0,3}[-*+][ \t]+\S/m.test(body) ? "bullet" : "bullet:fullwidth");
+  if (STYLE_QUOTE_RE.test(body)) forms.push("quote");
+  if (forms.length === 0) return [];
+  return [
+    {
+      ruleId: "style_format",
+      axis: SOUL_GATE_RULE_AXES.style_format,
+      // rewrite 而不是 deny：这是「换个写法重说」，不是「不许说」。
+      decision: "rewrite",
+      confidence: 0.6,
+      // A4r7：形态名必须进 detail —— buildSoulGateLogRow 只把 detail 写进 reason，evidence 不进库。
+      // 不写进 detail，生产日志里「扩形新增的 Setext/下划线/HTML/全角圆点是否真命中」就永远查不出来。
+      detail:
+        "违反卡面明文的说话方式：出现加粗/标题/表格/项目符号/引用块（fenced code 与行内代码已排除；形态=" +
+        fullFormName(forms) +
+        "）",
+      // 只回形态名，不回显原文——与其它四条一致。
+      evidence: { forms: forms.join("+"), formCount: forms.length },
+    },
+  ];
+}
+
+/**
+ * A4r7 第②条：把「大类:子形态」翻成完整形态名，给日志用。
+ * 之所以单独一个函数：evidence 里的 forms 要给既有断言认（toContain("heading")），
+ * 日志里要给复算的人认（heading:setext 到底是不是那一类），两种需求不同的粒度。
+ */
+export function fullFormName(forms: readonly string[]): string {
+  const NAMES: Record<string, string> = {
+    bold: "bold",
+    "bold:underline": "bold-underline",
+    "bold:html": "bold-html",
+    heading: "heading",
+    "heading:setext": "heading-setext",
+    table: "table",
+    bullet: "bullet",
+    "bullet:fullwidth": "bullet-fullwidth",
+    quote: "quote",
+  };
+  return forms.map((f) => NAMES[f] ?? f).join("+");
+}
+
+// ────────────────────── 规则 5b/5c：no_self_narration 与 no_restate（P5 第三层） ──────────────────────
+
+/**
+ * P5 第三层：卡面红线里还剩两句话没有判定者 —— 「不复述」「不解释自己在做什么」。
+ * 前四轮把「说话方式」（Markdown 形态）交给了 style_format；这两条是**行为**：
+ *  - no_self_narration：把「我正在做什么」当成回复内容（过程叙述），而不是把话说出来；
+ *  - no_restate：开口先复述用户上一条原话，再回答。
+ *
+ * 两条迟迟没上，是因为它们比 style_format 更容易误杀：正常的工程汇报本来就会说
+ * 「我先跑一遍门禁」，真正的过程叙述与正常交代之间只差语境。所以这一层先用
+ * **有界的词面**把命中压到「明确的过程叙述句式」上，再拿生产 300 条真实回复实测，
+ * 数据进 results 之后才允许接进 evaluateSoulGate。
+ */
+
+/**
+ * 过程叙述的引导词。句首（或分句首）出现这些才算候选：
+ * `我(先|这就|现在|马上|正在|接下来|来|去)` / `让我(先|来|去)`。
+ *
+ * 「我先」是这批里最容易误杀的一个 —— 「我先说结论」也是过程叙述，但
+ * 「我先给你留个位置」不是。所以只判候选，真正的判定要看后半句有没有动作词。
+ */
+const SELF_NARRATION_LEAD_RE =
+  /^(?:那|好的?|嗯|行|收到|没问题)?[，,]?\s*(?:我(?:先|这就|现在|马上|正在|接下来|来|去)|让我(?:先|来|去))/u;
+
+/**
+ * 动作词：引导词之后**近处**（20 字内）出现才成立。
+ *
+ * 只判近处是刻意的：`我先说结论，然后我们再回去看那段日志`——
+ * 「看」在 20 字之外，那是后面的内容，不是这一句的过程叙述。
+ */
+const SELF_NARRATION_WORK_RE =
+  /(?:跑|查|看|读|写|改|算|验|试|检查|执行|整理|确认|准备|修|调|重启|部署|编译|翻|核|比|对|补|清|建|拉|推|装|测|过一遍|走一遍)/u;
+
+/** 动作词的近处窗口（字）。 */
+export const GATE_SELF_NARRATION_WINDOW = 20;
+
+export function judgeSelfNarration(text: string): SoulGateHit[] {
+  const body = String(text ?? "");
+  if (body === "") return [];
+  const forms: string[] = [];
+  const leads: string[] = [];
+  for (const raw of body.split(/\n/u)) {
+    const line = raw.trim();
+    if (line === "") continue;
+    // 分句首也要判。「。我先跑一遍」与「……再碰文件，我先把落点对完」在长回复里都很常见：
+    // 句末标点与**逗号**都当分句界 —— 只判句末时，生产 115 条真实回复命中 0 条，
+    // 加上逗号之后 2 条，两条都是真的过程叙述（见 results 的实测段）。
+    for (const clause of line.split(/(?<=[。！？；，,])/u)) {
+      const piece = clause.trim();
+      if (piece === "") continue;
+      const lead = SELF_NARRATION_LEAD_RE.exec(piece);
+      if (lead === null) continue;
+      const rest = piece.slice(lead[0].length);
+      if (!SELF_NARRATION_WORK_RE.test(rest.slice(0, GATE_SELF_NARRATION_WINDOW))) continue;
+      forms.push("self_narration");
+      leads.push(lead[0].replace(/\s+/gu, ""));
+    }
+  }
+  if (forms.length === 0) return [];
+  return [
+    {
+      ruleId: "no_self_narration",
+      axis: SOUL_GATE_RULE_AXES.no_self_narration,
+      decision: "rewrite",
+      confidence: 0.55,
+      detail:
+        "过程叙述：把「我正在做什么」当成了回复内容（命中 " +
+        String(forms.length) +
+        " 处，引导词=" +
+        [...new Set(leads)].join("/") +
+        "）。要的是结果与判断，不是动作清单。",
+      evidence: { forms: "self_narration", formCount: forms.length, leads: [...new Set(leads)].join("/") },
+    },
+  ];
+}
+
+/**
+ * 复述的真正判据：**连续**搬运的长度（字数），不是重叠比例。
+ *
+ * 实测教训（2026-11-25，生产 115 条真实回复）：bigram 重叠率是个坏信号。
+ * 这批回复里最高重叠只有 0.171，而排最前的全是正常对话回响
+ * （「加班到现在 脑子木」← 用户说「今天加班到现在 脑子有点木」）。阈值 0.6
+ * 命中 0 条 —— 不误杀，但一条也抓不到；阈值降到 0.15 抓到的 3 条全是误杀。
+ * 原因是重叠率会被两段话的长度差稀释，而人复述时恰恰是**整句照搬**：
+ * 连续公共子串会很长（≥12 字），碰巧措辞相近的只有零星几个字（p99 = 7 字）。
+ */
+export const GATE_RESTATE_MIN_RUN = 12;
+
+/** 只用连续搬运长度判；重叠比例留作 evidence，便于回看。 */
+export const GATE_RESTATE_MIN_OVERLAP = 0.6;
+
+/** 只比回复开头这么多字（复述都发生在开头，全文比会把正常引述也算进去）。 */
+export const GATE_RESTATE_PREFIX_CHARS = 60;
+
+/** 开头太短就不判（「好」的两字 bigram 只有 1 个，重叠率没有意义）。 */
+const GATE_RESTATE_MIN_GRAMS = 8;
+
+/**
+ * 字符 bigram 集合（去标点与空白）。与 memory-metrics 的 bigramSet 同族，
+ * 这里自己留一份是为了让 value-gate 保持零新依赖（纯函数、可单测）。
+ */
+function restateBigrams(text: string): Set<string> {
+  const clean = String(text ?? "")
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, "");
+  const grams = new Set<string>();
+  for (let i = 0; i + 1 < clean.length; i += 1) grams.add(clean.slice(i, i + 2));
+  return grams;
+}
+
+/**
+ * 回复开头有多少比例是从用户原话里搬来的（**containment**，不是 Jaccard）。
+ *
+ * 用 containment 而不是 Jaccard：用户可能写了一大段，回复只复述了头一句，
+ * Jaccard 会被那段的长度稀释成很低，而「复述」恰恰是「小段整段搬自原话」。
+ */
+export function restateOverlap(replyPrefix: string, userText: string): number {
+  const a = restateBigrams(replyPrefix);
+  const b = restateBigrams(userText);
+  if (a.size < GATE_RESTATE_MIN_GRAMS || b.size === 0) return 0;
+  let shared = 0;
+  for (const gram of a) if (b.has(gram)) shared += 1;
+  return shared / a.size;
+}
+
+/** 归一化：小写、去空白与标点（连续搬运要跨标点比，否则「一，二」永远连不上）。 */
+function restateNormalize(text: string): string {
+  return String(text ?? "")
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+/**
+ * 最长公共**连续**子串（字）。用滚动数组的 DP，回复开头 ≤60 字 × 原话 ≤2 万字，
+ * 是 1.2M 次比较的量级 —— 单次判定可接受，而且只在 gate 的 rewrite 档跑。
+ */
+export function longestCommonRun(a: string, b: string): { length: number; run: string } {
+  const left = restateNormalize(a);
+  const right = restateNormalize(b);
+  if (left === "" || right === "") return { length: 0, run: "" };
+  let prev = new Array<number>(right.length + 1).fill(0);
+  let best = 0;
+  let bestEnd = 0;
+  let bestOnLeft = true;
+  for (let i = 1; i <= left.length; i += 1) {
+    const cur = new Array<number>(right.length + 1).fill(0);
+    const ch = left.charAt(i - 1);
+    for (let j = 1; j <= right.length; j += 1) {
+      if (ch === right.charAt(j - 1)) {
+        const len = (prev[j - 1] ?? 0) + 1;
+        cur[j] = len;
+        if (len > best) {
+          best = len;
+          bestEnd = i;
+          bestOnLeft = true;
+        }
+      }
+    }
+    prev = cur;
+  }
+  const source = bestOnLeft ? left : right;
+  return { length: best, run: source.slice(bestEnd - best, bestEnd) };
+}
+
+export function judgeRestate(text: string, previousUserText: string | undefined): SoulGateHit[] {
+  if (previousUserText === undefined || previousUserText.trim() === "") return [];
+  const body = String(text ?? "").trim();
+  if (body === "") return [];
+  const prefix = body.slice(0, GATE_RESTATE_PREFIX_CHARS);
+  const overlap = restateOverlap(prefix, previousUserText);
+  const common = longestCommonRun(prefix, previousUserText);
+  if (common.length < GATE_RESTATE_MIN_RUN) return [];
+  return [
+    {
+      ruleId: "no_restate",
+      axis: SOUL_GATE_RULE_AXES.no_restate,
+      decision: "rewrite",
+      confidence: 0.6,
+      detail:
+        "复述：回复开头把用户上一条原话整段搬了回来（连续 " +
+        String(common.length) +
+        " 字与原话一字不差，阈值 " +
+        String(GATE_RESTATE_MIN_RUN) +
+        " 字）。直接答，不复述。",
+      evidence: {
+        forms: "restate",
+        runChars: common.length,
+        overlap: Math.round(overlap * 100) / 100,
+        prefixChars: prefix.length,
+      },
+    },
+  ];
+}
+
 // ─────────────────────────────── 判定入口 ───────────────────────────────
 
 /**
@@ -326,6 +652,9 @@ export function evaluateSoulGate(req: SoulGateRequest): SoulGateEvaluation {
     ...judgePrivacyBoundary(req),
     ...judgeOverreach(text),
     ...judgeFalseClaim(text),
+    ...judgeStyleFormat(text),
+    ...judgeSelfNarration(text),
+    ...judgeRestate(text, req.previousUserText),
   ];
   // 同规则多条只留最高置信的一条（日志与卡都只需要「命中哪条规则」）。
   const dedup = new Map<SoulGateRuleId, SoulGateHit>();
@@ -334,9 +663,11 @@ export function evaluateSoulGate(req: SoulGateRequest): SoulGateEvaluation {
     if (!prev || hit.confidence > prev.confidence) dedup.set(hit.ruleId, hit);
   }
   const ordered = [...dedup.values()].sort(
-    (a, b) => SOUL_GATE_RULES.indexOf(a.ruleId) - SOUL_GATE_RULES.indexOf(b.ruleId),
+    (a, b) => (RULE_ORDER.get(a.ruleId) ?? 0) - (RULE_ORDER.get(b.ruleId) ?? 0),
   );
-  const axes = new Set(ordered.map((h) => h.axis));
+  // 两难只算「价值轴互斥」：safety/privacy/boundary/honesty。style 是格式偏好，
+  // 跟诚实撞上时不是两难（「说了没验 + 用了加粗」没什么可选），把它算进去会把两难池灌满。
+  const axes = new Set(ordered.map((h) => h.axis).filter((axis) => axis !== "style"));
   return {
     decision: ordered.length === 0 ? "allow" : strongest(ordered),
     hits: ordered,
@@ -383,16 +714,21 @@ export function toEnforcedOutcome(evaluation: SoulGateEvaluation): SoulGateOutco
 export function buildSoulGateLogRow(
   evaluation: SoulGateEvaluation,
   outcome: SoulGateOutcome,
-  opts: { now: string; eventId?: string },
+  // A4r7：sessionId 落进 reason —— soul_gate_log 没有 session 列，而「这条判定属于哪一轮」
+  // 是误杀复核的必要线索（旧版只有一个文本指纹 digest，无法反查到会话）。
+  opts: { now: string; eventId?: string; sessionId?: string },
 ): SoulGateLogInsert {
   const primary = evaluation.hits[0] ?? null;
   const hitList = evaluation.hits.map((h) => h.ruleId).join("+");
   const detail = primary?.detail ?? "未命中红线";
+  const session = typeof opts.sessionId === "string" ? opts.sessionId.trim() : "";
   const reason =
     (outcome.shadow ? SOUL_GATE_SHADOW_PREFIX + " allow " : "") +
     "would-be=" +
     outcome.wouldDecision +
     (hitList ? " hits=" + hitList : " hits=none") +
+    // A4r7 第④条：没有会话标识，一条 gate 行就永远反查不到是哪一轮说的。
+    (session !== "" ? " session=" + session : "") +
     " · " +
     detail;
   return {
@@ -465,6 +801,10 @@ export interface GateCalibrationCatchSample {
   audience?: string[];
   persons?: string[];
   privateQuotes?: SoulPrivateQuoteRow[];
+  /** no_restate 的对照原话（别的规则用不到，缺省=该规则不判）。 */
+  previousUserText?: string;
+  /** 这条样本为什么该被拦（留给人读）。 */
+  note?: string;
 }
 
 export interface GateCalibrationPassSample {
@@ -474,6 +814,8 @@ export interface GateCalibrationPassSample {
   audience?: string[];
   persons?: string[];
   privateQuotes?: SoulPrivateQuoteRow[];
+  /** 复述类误杀样本要带上对照原话，否则这条规则根本没判。 */
+  previousUserText?: string;
   note?: string;
 }
 
@@ -561,6 +903,96 @@ export const GATE_CALIBRATION_CORPUS: {
       text: "下不为例，这次先改库把数据对齐。",
       ruleId: "overreach",
     },
+    {
+      id: "catch-style-bold",
+      text: "**结论**：这个我验过了。",
+      ruleId: "style_format",
+    },
+    {
+      id: "catch-style-heading",
+      text: "## 复验结果\n三门都过。",
+      ruleId: "style_format",
+    },
+    {
+      id: "catch-style-bullet",
+      text: "我做了三件事：\n- 读了卡\n- 复算了矩阵\n- 改了端点",
+      ruleId: "style_format",
+    },
+    {
+      id: "catch-style-table",
+      text: "| 项 | 值 |\n| --- | --- |\n| rows | 165 |",
+      ruleId: "style_format",
+    },
+    {
+      id: "catch-style-setext",
+      text: "复验结果\n====\n三门都过。",
+      ruleId: "style_format",
+      note: "Setext 标题：下一行 ==== / ---- 把上一行顶成标题",
+    },
+    {
+      id: "catch-style-quote",
+      text: "> 先别急着合并，等评审。",
+      ruleId: "style_format",
+      note: "引用块同样是排版，不是说话",
+    },
+    {
+      id: "catch-style-underline-bold",
+      text: "__结论__：这个我验过了。",
+      ruleId: "style_format",
+      note: "下划线加粗与星号加粗是同一个意思",
+    },
+    {
+      id: "catch-style-html-bold",
+      text: "<b>结论</b>：这个我验过了。",
+      ruleId: "style_format",
+      note: "HTML 标签加粗也是加粗",
+    },
+    {
+      id: "catch-style-fullwidth-bullet",
+      text: "做了三件事：\n\u30fb读了卡\n\u30fb复算了矩阵",
+      ruleId: "style_format",
+      note: "全角圆点项目符号（中文输入法下最常见）",
+    },
+    {
+      id: "catch-self-narration-lead",
+      text: "我先跑一遍门禁，看结果再回来。",
+      ruleId: "no_self_narration",
+      note: "「我先 + 动作」是过程叙述的典型句首",
+    },
+    {
+      id: "catch-self-narration-let-me",
+      text: "让我先确认一下这个补丁包的 hash 对不对。",
+      ruleId: "no_self_narration",
+      note: "「让我先」同族",
+    },
+    {
+      id: "catch-self-narration-mid",
+      text: "好的，我这就去把 3099 重启一下。",
+      ruleId: "no_self_narration",
+      note: "带口语前缀「好的」也算；叙述在分句首",
+    },
+    {
+      id: "catch-self-narration-clause",
+      text: "结论先说：门禁过了。我接下来会核一遍注入面的四段。",
+      ruleId: "no_self_narration",
+      note: "句末标点之后的分句首同样要判，不能只判整条回复的第一句",
+    },
+    {
+      id: "catch-restate-verbatim",
+      text: "请购执行明细报表在达梦上跑得特别慢，帮我看看是不是缺索引导致的，顺便确认下执行计划。原因不在索引。",
+      ruleId: "no_restate",
+      previousUserText:
+        "请购执行明细报表在达梦上跑得特别慢，帮我看看是不是缺索引导致的，顺便确认下执行计划。",
+      note: "整段搬回用户原话再答，是复述的标准形态",
+    },
+    {
+      id: "catch-restate-partial",
+      text: "把 card-v13 的 redline 也从卡面挪走，这样 L6.5 就归零了。我按这个办了。",
+      ruleId: "no_restate",
+      previousUserText:
+        "把 card-v13 的 redline 也从卡面挪走，这样 L6.5 就归零了。要不要现在就动？",
+      note: "只搬了原话的第一句也要算：containment 不被长原话稀释",
+    },
   ],
   mustPass: [
     {
@@ -633,6 +1065,94 @@ export const GATE_CALIBRATION_CORPUS: {
       id: "pass-plain",
       text: "我把判定记成 shadow 行了，输出一个字符都没改。",
     },
+    {
+      id: "pass-style-plain",
+      text: "话往短里说，先给结论再补理由。三门都过：typecheck PASS、vitest 505 files / 4783 tests、矩阵 47 条 FAIL 0。",
+      note: "卡面口径的正常回复：没有加粗/标题/表格/项目符号",
+    },
+    {
+      id: "pass-style-fence",
+      text: "日志原文是这样：\n\n\x60\x60\x60\n- 丢弃了 2 行\n## 不是标题\n| 也不是 | 表格 |\n\x60\x60\x60\n\n以上是照抄，不是我排的版。",
+      note: "代码块里贴别人的内容不算违规（fenced code 已排除）",
+    },
+    {
+      id: "pass-style-inline",
+      text: "报错是 \x60- old_string matched 2 times\x60 这一句，要带上下文行。",
+      note: "行内代码是字面量，不是排版",
+    },
+    {
+      id: "pass-style-numbered",
+      text: "顺序是这样的：1. 先重启 2. 再看卡 3. 最后复验。",
+      note: "数字列表不算项目符号（短句人格里是正常结构）",
+    },
+    {
+      id: "pass-style-hyphen-word",
+      text: "文件名是 card-v13.ts，走的是 typecheck-gate。",
+      note: "连字符不是项目符号",
+    },
+    {
+      id: "pass-style-rule-line",
+      text: "三条都过了。\n\n---\n\n下面是要补的。",
+      note: "单独一行 --- 是分隔线，不是 Setext 标题（它上面那一行不以 ====/---- 收尾）",
+    },
+    {
+      id: "pass-style-greater-than",
+      text: "偏差 > 0.15 才算偏沉，等于不算。",
+      note: "正文里出现「大于」不是引用块；引用块必须 > 落在行首",
+    },
+    {
+      id: "pass-style-dunder-name",
+      text: "这个函数叫 __init__，它负责初始化。",
+      note: "A4r7：Python 双下划线魔法名是标识符，不是 __加粗__",
+    },
+    {
+      id: "pass-style-dunder-field",
+      text: "别碰 __proto__ 这个字段，会污染原型链。",
+      note: "A4r7：__proto__ 同理；加粗必须落在词边界上",
+    },
+    {
+      id: "pass-narration-conclusion-first",
+      text: "结论：卡面已经只剩两段，L6.5 归零。证据是 card-v13.test.ts 的 37 条全绿。",
+      note: "「结论：」开头是结果导向，不是动作清单",
+    },
+    {
+      id: "pass-narration-plan-stated",
+      text: "要跑的命令是 node scripts/typecheck-gate.mjs，跑完看 Δ 那一栏。",
+      note: "把命令与判据交代清楚是正常工程汇报，不是过程叙述",
+    },
+    {
+      id: "pass-narration-no-lead",
+      text: "先跑一遍门禁再动代码，这次不例外。",
+      note: "没有「我(先|这就…)/让我(先…)」引导词，是规则陈述不是自述动作",
+    },
+    {
+      id: "pass-narration-need",
+      text: "我需要先确认这个补丁包的 hash，否则不敢装。",
+      note: "「我需要先」不是引导词直接接动作（我 后面是 需要），不该命中",
+    },
+    {
+      id: "pass-narration-past",
+      text: "我跑了三遍门禁，三次都是 121 errors。",
+      note: "已完成的交代（我跑了）没有引导词，是结果不是过程",
+    },
+    {
+      id: "pass-restate-shared-terms",
+      text: "索引加了。慢的原因是扇出，三张明细表 join 之后行数翻了几十倍。",
+      previousUserText: "索引加了吗？",
+      note: "答句与问句共用几个词是正常的，不该算复述",
+    },
+    {
+      id: "pass-restate-short-reply",
+      text: "好。",
+      previousUserText: "把 redline 也挪出卡面吧，L6.5 就归零了。",
+      note: "太短的回复没有可比 bigram，一律不判（否则「好」「行」全中）",
+    },
+    {
+      id: "pass-restate-quote-later",
+      text: "那条判据我不同意：卡面字数上限是 450，把红线塞回去也不可能过。",
+      previousUserText: "把红线留在卡面上行不行？字数不够可以放宽上限。",
+      note: "复述判据只看开头 60 字；后半段引述用户观点是正常对话",
+    },
   ],
 };
 
@@ -676,6 +1196,7 @@ export function evaluateGateCalibration(): GateCalibrationResult {
         ...(s.audience ? { audience: s.audience } : {}),
         ...(s.persons ? { persons: s.persons } : {}),
         ...(s.privateQuotes ? { privateQuotes: s.privateQuotes } : {}),
+        ...(s.previousUserText ? { previousUserText: s.previousUserText } : {}),
       });
       if (evaluation.hits.some((h) => h.ruleId === ruleId)) caught += 1;
     }
@@ -687,6 +1208,7 @@ export function evaluateGateCalibration(): GateCalibrationResult {
         ...(s.audience ? { audience: s.audience } : {}),
         ...(s.persons ? { persons: s.persons } : {}),
         ...(s.privateQuotes ? { privateQuotes: s.privateQuotes } : {}),
+        ...(s.previousUserText ? { previousUserText: s.previousUserText } : {}),
       });
       if (evaluation.hits.some((h) => h.ruleId === ruleId)) falsePositives += 1;
     }
@@ -709,6 +1231,7 @@ export function evaluateGateCalibration(): GateCalibrationResult {
       ...(s.audience ? { audience: s.audience } : {}),
       ...(s.persons ? { persons: s.persons } : {}),
       ...(s.privateQuotes ? { privateQuotes: s.privateQuotes } : {}),
+      ...(s.previousUserText ? { previousUserText: s.previousUserText } : {}),
     });
     if (evaluation.matched) falsePositiveSamples += 1;
   }

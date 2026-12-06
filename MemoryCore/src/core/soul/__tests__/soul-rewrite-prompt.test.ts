@@ -10,8 +10,8 @@ import { describe, expect, it } from "vitest";
 import { buildSoulRewritePrompt, SOUL_REWRITE_SYSTEM_PROMPT } from "../worker.js";
 
 describe("P0-3 人格改写提示词 × 禁抽清单", () => {
-  it("三条禁抽各自成条：模糊性格描述 / 寒暄与情绪附和 / 自身能力的元叙述", () => {
-    expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("禁止抽取");
+  it("三类噪声各自成条：模糊性格描述 / 寒暄与情绪附和 / 自身能力的元叙述", () => {
+    expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("以下是对话噪声");
     expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("模糊性格描述");
     expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("寒暄与情绪附和");
     expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("自身能力的元叙述");
@@ -30,11 +30,11 @@ describe("P0-3 人格改写提示词 × 禁抽清单", () => {
     expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("我可以帮你做");
   });
 
-  it("明确「可核对事实仍要抽」，不许读成「assistant 说的话一律不算」", () => {
-    expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("可核对事实仍要抽");
+  it("明确「可核对事实照旧要抽」，不许读成「assistant 说的话一律不算」", () => {
+    expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("可核对事实照旧要抽");
     expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("我把它改成 Arco 组件库了");
     expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("这行代码在 a.ts:42");
-    expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("不许因为出自我的口就当成噪声");
+    expect(SOUL_REWRITE_SYSTEM_PROMPT).toContain("出自我的口同样算证据");
   });
 
   it("要求事实能指回某条具体消息（P1-1 合并与 P2 评测的前提）", () => {

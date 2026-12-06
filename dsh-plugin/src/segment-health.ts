@@ -9,10 +9,10 @@
  * So a segment breaker is TEMPORARY: after \`cooldownMs\` it lets exactly one
  * probe through, and one success closes it again.
  *
- * Why it matters at all: \`volatile.wiki.enabled\` and \`volatile.knowledge.enabled\`
- * default to true, so without this every turn fires a request that cannot
- * succeed, adds an RTT and prints a warn — the user's first impression of the
- * plugin is a wall of failures.
+ * Why it matters at all: a capability leg can point at a route the core does
+ * not serve yet (\`/v3/wiki/search\` has been 404 on 8420), so without this every
+ * turn fires a request that cannot succeed, adds an RTT and prints a warn —
+ * the user's first impression of the plugin is a wall of failures.
  *
  * Contract for callers: after \`shouldAttempt()\` returns true you MUST call
  * \`recordSuccess()\` or \`recordFailure(reason)\`. The half-open lease expires

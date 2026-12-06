@@ -98,6 +98,55 @@ export function makeRewriter() {
   };
 }
 
+/**
+ * 判侧桩（S4）：把 prompt 里的事件按 kind 折成确定性票，并在证据够时提一条新标签。
+ *
+ * 返回的是 runner 形状（{run}），由 createTraitJudge 包一层走真实解析/计票/步长/L1 路径——
+ * 只有「模型怎么判」被替换，「产品怎么算」一点没绕开。r39 实测：不接线时 worker 走
+ * no_trait_judge 分支，axis_json 与 seed_state_json 完全相同，六轴永不漂移（B8 恒未验证）。
+ */
+const VOTE_RULES = [
+  [/correction|complaint|pressure/, ["rigor", "openness"]],
+  [/work|decision/, ["rigor", "agency"]],
+];
+// 方向载荷刻意避开设有的 18 条种子（实测最大余弦 0.724 < TRAIT_LABEL_MERGE_SIM 0.85），
+// 否则提案会被并进既有标签，判据 7「新标签不改代码也要能进」永远看不到「新」。
+const LABEL_PROPOSAL = {
+  label: "先认再补",
+  definition: "被指出问题时先认下，再重做一遍",
+  gloss: "先说我漏了，再补上证据",
+  direction: { warmth: 0.35, agency: -0.1, rigor: 0.5, openness: 0.4, stability: 0.6, boundary: 0.5 },
+};
+
+function parseJudgeEvents(prompt) {
+  const out = [];
+  for (const block of String(prompt).split("\n\n")) {
+    const id = /^episode_id: (\S+)$/m.exec(block);
+    if (!id) continue;
+    const kind = /^kind: (\S*)$/m.exec(block);
+    out.push({ id: id[1], kind: (kind ? kind[1] : "").trim() });
+  }
+  return out;
+}
+
+export function makeTraitJudgeRunner() {
+  return {
+    async run({ prompt }) {
+      const eps = parseJudgeEvents(prompt);
+      const votes = [];
+      for (const ep of eps) {
+        const rule = VOTE_RULES.find(([re]) => re.test(ep.kind)) ?? [null, ["rigor"]];
+        // 每条事件最多两轴（产品侧 capVotesPerEpisode 会挡第三条，桩自己先守纪律）。
+        for (const axis of rule[1]) votes.push({ episode_id: ep.id, axis, delta: 1, why: "kind=" + ep.kind });
+      }
+      const evidence = [...new Set(eps.map((e) => e.id))].slice(0, 6);
+      // 证据不足 3 条不提：resolveLabelProposals 会判 insufficient_evidence（判据 7 的门槛）。
+      const label_proposals = eps.length >= 3 ? [{ ...LABEL_PROPOSAL, evidence_ids: evidence }] : [];
+      return JSON.stringify({ votes, label_proposals });
+    },
+  };
+}
+
 /** 人物档案桩：从 prompt 记忆行里挑事实，quote 严格取原文子串。 */
 export function makeProfilerKit() {
   return {

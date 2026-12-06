@@ -29,7 +29,8 @@ core 主机还需要**出网**：embedding 打 https://ark.cn-beijing.volces.com
 | server.apiKey / apiKeyRef | 空 / TDAI_GATEWAY_APIKEY | 跨机机器通常没有 MemoryCore/tdai-gateway.yaml，deploy.sh 自动读取会落空 ⇒ 用 --api-key 或 TDB_CORE_API_KEY 显式给，或运行期用同名 env | 读不到 key = 全线 401，且插件 fail-open（无记忆但不报错） |
 | server.serviceId | default | 与 core 期望一致（x-tdai-service-id） | 缺这个头直接 401（实测原文 Missing x-tdai-service-id header） |
 | server.teamId / agentId / userId | 空（inert） | 与远端库的隔离三元组一致 | 三项不全 = 插件 inert，不读不写 |
-| server.requestTimeoutMs | 10000 | 跨地域 15000 | 只影响写回，不影响注入 |
+| server.requestTimeoutMs | 10000 | 跨地域 15000 | 只影响读（注入取卡、记忆检索），**不影响写回** |
+| writeback.timeoutMs | 25000 | 跨地域 30000 | 每次写回自己的预算：写回会排在冷 embedding/extractor 后面，实测撞过一次 19880ms；仍要留在服务端 10 分钟去重窗口内 |
 | volatile.recallTimeoutMs | 2500 | 同城/VPC 保持 2500；跨地域 4000–5000 | 实测本机 recall 1250–2255ms（perfMs.l1 占 97%+，冷态 5067ms）；跨地域再加 RTT |
 | volatile.timeoutMs | 3000 | 比 recallTimeout 多至少 1000 | 给 atomic 回退留时间，否则回退也被砍 |
 | headPack.timeoutMs | 10000 | 15000 | 冷启动一次 5s 级 |

@@ -1,0 +1,222 @@
+{
+ "tables": [
+  "soul_calibration",
+  "soul_dilemma",
+  "soul_emotions",
+  "soul_episodes",
+  "soul_event_action",
+  "soul_event_chat",
+  "soul_event_evidence",
+  "soul_event_reflection",
+  "soul_events",
+  "soul_gate_log",
+  "soul_gate_stats",
+  "soul_goal_deps",
+  "soul_goal_events",
+  "soul_goals",
+  "soul_ledger",
+  "soul_mood_events",
+  "soul_mood_state",
+  "soul_narrative",
+  "soul_narrative_evidence",
+  "soul_person",
+  "soul_person_relation",
+  "soul_person_state",
+  "soul_person_state_events",
+  "soul_persona",
+  "soul_promise_events",
+  "soul_promises",
+  "soul_schema_migrations",
+  "soul_self_model",
+  "soul_snapshots",
+  "soul_state",
+  "soul_trait_label",
+  "soul_trait_state",
+  "soul_values",
+  "soul_working_state"
+ ],
+ "personaState": [
+  {
+   "ERR": "no such column: superseded_by"
+  }
+ ],
+ "ledger": [
+  {
+   "action": "admit",
+   "n": 18069,
+   "firstAt": "2026-11-07T16:05:58.268Z",
+   "lastAt": "2026-11-20T13:16:24.139Z"
+  },
+  {
+   "action": "invalidate",
+   "n": 17801,
+   "firstAt": "2026-11-08T00:48:54.745Z",
+   "lastAt": "2026-11-20T08:23:11.170Z"
+  },
+  {
+   "action": "drift",
+   "n": 961,
+   "firstAt": "2026-11-07T12:53:18.156Z",
+   "lastAt": "2026-11-20T07:52:58.294Z"
+  },
+  {
+   "action": "reject",
+   "n": 723,
+   "firstAt": "2026-11-07T07:05:27.999Z",
+   "lastAt": "2026-11-08T00:25:48.962Z"
+  },
+  {
+   "action": "rollback",
+   "n": 646,
+   "firstAt": "2026-11-08T06:45:27.609Z",
+   "lastAt": "2026-11-20T01:34:44.670Z"
+  },
+  {
+   "action": "update",
+   "n": 585,
+   "firstAt": "2026-11-08T10:22:22.231Z",
+   "lastAt": "2026-11-20T14:06:01.322Z"
+  },
+  {
+   "action": "cadence",
+   "n": 499,
+   "firstAt": "2026-11-07T06:42:44.658Z",
+   "lastAt": "2026-11-20T13:38:11.170Z"
+  },
+  {
+   "action": "alert",
+   "n": 448,
+   "firstAt": "2026-11-07T06:42:44.658Z",
+   "lastAt": "2026-11-20T13:38:22.594Z"
+  },
+  {
+   "action": "arbitrate",
+   "n": 151,
+   "firstAt": "2026-11-07T07:59:28.558Z",
+   "lastAt": "2026-11-20T08:03:42.201Z"
+  },
+  {
+   "action": "freeze",
+   "n": 18,
+   "firstAt": "2026-11-10T11:58:45.458Z",
+   "lastAt": "2026-11-18T23:43:39.031Z"
+  },
+  {
+   "action": "trait_normalized",
+   "n": 3,
+   "firstAt": "2026-11-07T15:57:53.669Z",
+   "lastAt": "2026-11-07T16:09:55.327Z"
+  },
+  {
+   "action": "merge",
+   "n": 1,
+   "firstAt": "2026-11-10T11:59:15.930Z",
+   "lastAt": "2026-11-10T11:59:15.930Z"
+  }
+ ],
+ "ledgerCols": [
+  "entry_id",
+  "team_id",
+  "user_id",
+  "agent_id",
+  "at",
+  "trigger",
+  "layer",
+  "item_id",
+  "action",
+  "before_hash",
+  "after_hash",
+  "gates_json",
+  "reason",
+  "evidence_json",
+  "prompt_version",
+  "model",
+  "before_json",
+  "protocol_version"
+ ],
+ "snapCols": [
+  "id",
+  "team_id",
+  "user_id",
+  "agent_id",
+  "ts",
+  "content_hash",
+  "payload_json",
+  "trigger",
+  "version",
+  "parent_hash",
+  "reason_detail",
+  "slots_json"
+ ],
+ "personaCols": [
+  "item_id",
+  "team_id",
+  "user_id",
+  "agent_id",
+  "layer",
+  "text",
+  "state",
+  "weight",
+  "evidence_json",
+  "days_json",
+  "origins_json",
+  "created_at",
+  "updated_at",
+  "last_evidence_at",
+  "merged_into",
+  "aliases_json",
+  "contradictions",
+  "drift_json",
+  "meta_json",
+  "confidence",
+  "epistemic",
+  "source_event_ids_json",
+  "projection_version",
+  "valid_from",
+  "valid_to"
+ ],
+ "snapshots": [
+  {
+   "ERR": "no such column: created_at"
+  }
+ ],
+ "snapCount": [
+  {
+   "n": 3178,
+   "minv": 1,
+   "maxv": 1266
+  }
+ ],
+ "tenant": [
+  {
+   "team_id": "team-2k12lgb650",
+   "user_id": "usr-2m7b1144d9",
+   "agent_id": "agt-2m7buribzz"
+  },
+  {
+   "team_id": "team-2k12lgb650",
+   "user_id": "usr-2m7b1144d9",
+   "agent_id": "agt-bbr29z58s2"
+  },
+  {
+   "team_id": "team-2k12lgb650",
+   "user_id": "usr-2m7b1144d9",
+   "agent_id": "agt-fa0u5mi7x4"
+  },
+  {
+   "team_id": "team-2k12lgb650",
+   "user_id": "usr-2m7b1144d9",
+   "agent_id": "agt-h6dp2dvr4a"
+  },
+  {
+   "team_id": "team-2k12lgb650",
+   "user_id": "usr-dofa70450d",
+   "agent_id": "agt-dofal7hgfe"
+  },
+  {
+   "team_id": "team-2k12lgb650",
+   "user_id": "usr-ft-peer-a",
+   "agent_id": "agt-h6dp2dvr4a"
+  }
+ ]
+}

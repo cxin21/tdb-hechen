@@ -306,6 +306,11 @@ export interface SoulInjectionStatsPayload {
   /** Round28：默认排除 *-test/*-key；这里是被排除的行数（显式 includeTest 时仍照报）。 */
   excluded?: { testRows: number };
   /**
+   * A5r3：扫描面是否被预算截断。任一为 true，上面所有计数都只是**下界**——
+   * 缺这段即旧 BFF，页面按「无数据」处理，绝不当成「没截断」。
+   */
+  scanTruncated?: { journal: boolean; plugin: boolean; pluginBytesSkipped: number };
+  /**
    * 插件侧分组计数（可选）：byReason = 有身份的失败按原因分桶；unattributed = 没有身份、
    * 不能摊给任何租户的集群级桶。旧 BFF 不返回该字段时整段不存在（按「无数据」处理）。
    */
@@ -328,11 +333,19 @@ export interface SoulInjectionStatsPayload {
     sectionReadEmptySegment: number;
     sectionReadNoSession: number;
     byReason: { http_status: number; timeout: number; empty: number; parse: number; other: number };
+    /** A5（F1）／A5r3：本租户失败行的原始串计数（缺键＝旧 BFF 未上报）。 */
+    byRawReason?: Record<string, number>;
+    /** A5r3：本租户最后一次失败的时刻（缺键＝旧 BFF 未上报；null＝窗口内没有失败）。 */
+    lastFailureAt?: string | null;
+    /** A5r3：本租户最后一次失败的归因（缺键＝旧 BFF 未上报）。 */
+    lastFailure?: { reason: string; rawReason?: string; identity?: string; keptVersion?: number; sessionId?: string } | null;
     /** Round25：集群口径的绑定/失败（可选——旧 BFF/Core 不返回这些键）。 */
     unattributed: {
       sectionRead: number; noCard: number; emptySegment: number; noSession: number;
       cardBound?: number; cardBoundEmpty?: number; cardBoundFailed?: number;
       byReason?: { http_status: number; timeout: number; empty: number; parse: number; other: number };
+      /** A5r3：无身份失败行的原始串计数（集群级）。 */
+      byRawReason?: Record<string, number>;
       lastFailureAt?: string | null;
       cleared?: number; unconfiguredCleared?: number; other?: number;
     };

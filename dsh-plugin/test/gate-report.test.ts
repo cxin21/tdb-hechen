@@ -67,6 +67,36 @@ describe('toSoulGateReport (P7 output gate)', () => {
     const report = toSoulGateReport(turn({ sessionId: '  ' }));
     expect(Object.keys(report as Record<string, unknown>)).not.toContain('sessionId');
   });
+
+  // P5 第三层：no_restate 要拿本回合用户最后一句原话当对照物。
+  it('P5：带出本回合用户最后一句原话（no_restate 的对照物）', () => {
+    const report = toSoulGateReport(
+      turn({
+        messages: [
+          { role: 'user', content: '先看卡面字数', timestamp: '2026-11-25T00:00:00Z' },
+          { role: 'assistant', content: '看完了。', timestamp: '2026-11-25T00:00:01Z' },
+          { role: 'user', content: '  把红线挪出卡面  ', timestamp: '2026-11-25T00:00:02Z' },
+        ],
+      }),
+    );
+    expect(report?.previousUserText).toBe('把红线挪出卡面');
+  });
+
+  it('P5：没有用户原话时整个键不出现（判不了就不判，不伪造「没有复述」）', () => {
+    const report = toSoulGateReport(turn({ messages: [] }));
+    expect(Object.keys(report as Record<string, unknown>)).not.toContain('previousUserText');
+    const onlyAssistant = toSoulGateReport(
+      turn({ messages: [{ role: 'assistant', content: '自说自话', timestamp: '2026-11-25T00:00:00Z' }] }),
+    );
+    expect(Object.keys(onlyAssistant as Record<string, unknown>)).not.toContain('previousUserText');
+  });
+
+  it('P5：用户原话是空白时当没有', () => {
+    const report = toSoulGateReport(
+      turn({ messages: [{ role: 'user', content: '   \n ', timestamp: '2026-11-25T00:00:00Z' }] }),
+    );
+    expect(Object.keys(report as Record<string, unknown>)).not.toContain('previousUserText');
+  });
 });
 
 describe('loggedFromCoreResult (t30 F1：logged 是行数不是布尔)', () => {

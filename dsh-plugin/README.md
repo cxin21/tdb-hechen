@@ -89,14 +89,15 @@ token 不落提示词、不落配置文件。
         headPack:  { enabled: true, orderOffset: 100, maxChars: 20000, refreshMs: 300000, timeoutMs: 10000 }
         volatile:  { enabled: true, maxChars: 6000, timeoutMs: 3000,
                      recall: true, recallMaxResults: 3, recallTimeoutMs: 2500 }
-        writeback: { enabled: true, skillFeed: true, maxAttempts: 8, retryMs: 30000, outboxPath: "",
+        writeback: { enabled: true, skillFeed: true, maxAttempts: 8, retryMs: 30000,
+                     timeoutMs: 25000,          # 每次写回自己的预算；别和 server.requestTimeoutMs 共用
+                     outboxPath: "",
                      maxMessageChars: 8192,          # 单条内容上限（core schema 硬限 8192）
                      maxRequestBytes: 700000,        # 单次请求的 JSON 字节预算（core 1 MiB 硬墙）
                      maxOutboxEntries: 500,          # 队列上限：core 长时间不可达时丢最旧
                      maxOutboxBytes: 20971520 }      # 队列字节上限（20 MiB），死信不计入
         tools:     { enabled: true, recall: true, recallTopK: 8 }
         skill:     { enabled: true, allowLlmWrite: false,   # allowLlmWrite=false：只给 4 个只读工具
-                     headPackChars: 8000,                   # <available_skills> 段预算（一次/会话）
                      searchTopK: 10, maxResultChars: 20000, timeoutMs: 2500 }
         debug: false
 ```
@@ -143,7 +144,7 @@ token 不落提示词、不落配置文件。
     | 429 / 5xx | 有 status | 退避重试到 `maxAttempts` | 拿到响应就不重试 | `skill-feed-no-retry-on-response` |
     | HTTP 200 但 body `code≠0` | 已答但业务拒绝 | 判失败、不重试 | 判失败、不重试 | `business-rejected` |
     | 传输层断连（ECONNRESET / fetch failed） | status 缺失 | **只多试 1 次**，仍失败即死信 | 可重试（请求可能没写完，服务端没见到） | `transport-reset` / `l0-transport` |
-    | 本地超时 / abort | status 缺失且 reason 是 `timed out` | 不重试（大半已送达，重放风险大） | 不重试 | `l0-timeout` |
+    | 本地超时 / abort | status 缺失且 reason 是 `timed out` | **只多试 1 次**（与断连同待遇：服务端 10 分钟窗口内按 session+role+content 去重，重放不会翻倍） | 不重试 | `l0-timeout` |
     | 退避次数耗尽 | attempts ≥ maxAttempts | 死信 | 死信 | `attempts-exhausted` |
     | payload 里没有消息 | — | 死信（保留待人工 requeue） | 死信 | `empty-payload` |
 - outbox 缺省在 `$DSH_HOME/agemem/outbox.jsonl`（`~/.dsh`），JSONL 落地，按 `sessionId:turn:N`（L0）与
@@ -427,9 +428,12 @@ bypass 还要管住**决策之前**的那次读：mount 期会做 embedding 预�
 | `core_memory` | 3000 | 零字符 + debug `coreMemory=fail:<reason>` |
 | `persona`（只叙事） | 剩余量（`maxChars` 减去其它段） | 零字符（head pack 空则不注册 section） |
 | 场景索引（L2 段） | `headPack.l2Chars`（3000） | 零字符 + debug `l2=fail:<reason>`；`l2=empty` 是「团队还没有场景」 |
-| `<available_skills>` | 8000 | 零字符 + `skills=failed:0`（保留 persona） |
 
-溢出丢弃优先级：`persona` > 场景索引 > `skills`（后段先丢，永不动前缀）。
+head pack 现在只剩这三节。**技能清单不在这里**：2026-11-26 起插件注册了一个宿主 skill
+provider（`src/skill-provider.ts`），技能由宿主的 `<available_skills>` 目录（持久 user 消息、
+按 digest 变化才追加）承载，不再占系统提示词的预算。
+
+溢出丢弃优先级：`persona` > 场景索引（后段先丢，永不动前缀）。
 
 场景索引自成一票一份（`src/segments/l2.ts`，`order 20`）：persona 段只负责身份叙述，它尾部那份
 `## 🗺️ Scene Navigation` 块在渲染前被 `stripSceneNavigation()` 切掉，索引统一由 L2 段按
@@ -444,34 +448,40 @@ mount 行与 `agemem: head pack composed` debug 行：`ok(N,chars)` / `empty` / 
 | --- | --- | --- | --- |
 | 记忆块（soul + `/v3/recall`） | `volatile.maxChars`（6000，soul ≤4400 + 记忆 ≈900） | 独占，先消费 | 回落 `atomic/search`，再不行零字符 |
 | `<team-wiki>` | `volatile.wiki.maxChars`（800） | `order 50`，吃记忆块**剩下的** | 零字符，debug `wiki=... fail=http_404` |
-| `<knowledge_tools>` | `volatile.knowledge.maxChars`（3000） | `order 60`，再吃剩下的 | 零字符，debug `knowledge=... fail=<reason>` |
 
-能力段的预算不是「两个 cap 相加」：`volatile.maxChars` 先被记忆块消费，之后每段的实际上限是
+能力段的预算不是「cap 相加」：`volatile.maxChars` 先被记忆块消费，之后每段的实际上限是
 `min(本段 cap, 剩余量)`（`src/segments/registry.ts` 的 `remaining`）。余量不足 60 字符时干脆不跑，
-省掉两次网络往返。三段互不牵连：一段失败只让它自己零字符。
+省掉一次网络往返。各段互不牵连：一段失败只让它自己零字符。
 
-三段各带一个段级熔断器（`src/segment-health.ts`，阈值 3 次 / 冷却 10 分钟 / 半开只探一次）：
+每段各带一个段级熔断器（`src/segment-health.ts`，阈值 3 次 / 冷却 10 分钟 / 半开只探一次）：
 连败三次后这一段直接跳过、不再发请求，debug 行留 `circuit=open(http_404, 3, retryIn=540s)`；
-「空答案」记成功不记失败（`no_hits` / `empty_list` / 空 listing 是正常业务空，不是故障）。
+「空答案」记成功不记失败（`no_hits` / `empty_list` 是正常业务空，不是故障）。
 
-缺省开关：**wiki 关**（8420 的 `/v3/wiki/search` 从未答过，开了就是每轮一个 404），**knowledge 开**
-（`/v3/knowledge/list` 实测 200/7ms，空团队只付一次廉价 list）。ready 行里 `wiki=off` / `knowledge=on(3000)`
-就是这两个开关的实况；开关在设置页（`volatile.wiki.enabled` / `volatile.knowledge.enabled`）。
+知识库清单**已从 volatile 块撤出**（2026-11-26）：`<knowledge_tools>` 那段不再注入，换成技能目录里的
+一条条 `kb-<type>-<name>` 候选，靠 `knowledge_search` / `knowledge_read` 两个工具真去查。
+
+缺省开关：**wiki 关**（8420 的 `/v3/wiki/search` 从未答过，开了就是每轮一个 404）。ready 行里的
+`wiki=off` 就是它的实况；开关在设置页（`volatile.wiki.enabled`）。
 
 **量化（缺省档必须能算）**：20000 字符 ≈ 6.7k token（按 3 字符/token 粗算）。实测只有 8000 档的数字：
 head pack 落在 4939–8437 字符（≈1.6k–2.8k token，2026-10-31 的 14 个场景实例）。改成 20000 是给
 `core_memory` 3000 + 场景索引 3000 + `skills` 8000 + `persona` 剩余量留出上限，实际渲染仍由数据量决定；
-（`wiki` / `knowledge` 不在 head pack 里，它们走每轮 volatile 块，预算单列、不占这 20000。）
+（`wiki` 不在 head pack 里，它走每轮 volatile 块，预算单列、不占这 20000。）
 代价是首轮 system 段最多比 8000 档多约 1.2 万字符（≈4k token），它只付一次且落在稳定前缀上（KV cache 复用），
 但**上下文窗口的常量占用同样只多这一次**。若长会话逼近窗口上限，已知退路：把 `headPack.maxChars` 调回 12000，
-并把 `skills` 段降为「首轮全量 + 后续只留名称」（配置层暂无开关，需改 `segments/skills.ts`）。
+并把 L2 场景索引降为「首轮全量 + 后续只留名称」（配置层暂无开关，需改 `segments/l2.ts`）。
 `- scene_blocks` 场景索引**任何重构都不许丢**：它是 L2 场景的唯一导航。
 
 ## 技能面（`/v3/skill/*`）
 
-core 的 17 条 skill 路由里，插件只用其中 10 条做工具，另外用 `/v3/skill/listing` 供 head pack 的技能段。
-**`/v3/skill/listing` 返回的 `data.listing` 是 core 自己渲染好的 `<available_skills>` 文本，插件逐字嵌入**
-（不在本地拼）——拼一遍就会在 core 改格式后悄悄和 core 的注入器不一致。
+核心的 17 条 skill 路由里，插件用其中 10 条做工具。
+
+**技能清单怎么进模型视野**：插件不再拼 `<available_skills>` 文本（`/v3/skill/listing` 已不再被提示词使用），
+而是在 `agent/created` 里用 `agent.ctx` 向宿主 `skills` 服务注册一个 provider（`src/skill-provider.ts`）。
+宿主的目录是一组持久 user 消息、按 digest 变化才追加，所以自生长的技能不会被重复塞进每一轮。
+provider 的数据源是 `/v3/skill/list`（**不传 filters**：core 用 echo 的 `agent_id` 收口 `owner_agent_id`，
+把目录从团队级 493 条收到本 agent 的十几条）与 `/v3/skill/get`（取 `content`）。
+知识资源也走同一根 provider，渲染成 `kb-<type>-<name>` 候选，正文指向 `knowledge_read`。
 
 | 工具 | 读写 | 走的路由 | 说明 |
 | --- | --- | --- | --- |

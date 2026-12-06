@@ -2,9 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   KNOWLEDGE_ALLOWED_SCHEMES,
   defaultKnowledgeRequest,
-  describeKnowledgeDiagnostic,
   executeKnowledgeTool,
-  fetchKnowledgeSegment,
   isAllowedKnowledgeServiceUrl,
   selectKnowledgeResources,
   type KnowledgeCoreCaller,
@@ -62,24 +60,6 @@ describe('task-101 scheme gate (service_url is attacker-influenced data)', () =>
       { knowledgeId: 'wiki-a', serviceUrl: 'file:///etc/passwd', reason: 'bad_scheme' },
       { knowledgeId: 'wiki-b', serviceUrl: 'data:text/plain,x', reason: 'bad_scheme' },
     ]);
-  });
-
-  it('reports a list made of unsafe rows as bad_scheme, not a bland empty_list', async () => {
-    const call: KnowledgeCoreCaller = async () => ({ ok: true, data: { items: [unsafe('file:///etc/passwd')] } });
-    const result = await fetchKnowledgeSegment({ call, identity: { teamId: 'team-2k12lgb650' } });
-    expect(result.text).toBe('');
-    expect(result.diagnostic.reason).toBe('bad_scheme');
-    expect(result.diagnostic.rejected).toBe(1);
-    expect(describeKnowledgeDiagnostic(result.diagnostic)).toContain('fail=bad_scheme reject=1');
-  });
-
-  it('names partial rejection in a successful block instead of hiding it', async () => {
-    const call: KnowledgeCoreCaller = async () => ({ ok: true, data: { items: [unsafe('file:///x'), SAFE] } });
-    const result = await fetchKnowledgeSegment({ call, identity: { teamId: 'team-2k12lgb650' }, maxChars: 3000 });
-    expect(result.text).toContain('scm-standards');
-    expect(result.diagnostic.ok).toBe(true);
-    expect(result.diagnostic.rejected).toBe(1);
-    expect(describeKnowledgeDiagnostic(result.diagnostic)).toContain('reject=1');
   });
 
   it('refuses to call a tool on an unsafe service_url with zero requests', async () => {

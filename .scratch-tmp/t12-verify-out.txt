@@ -1,0 +1,129 @@
+BOOT {"hash":"","consoleShell":false,"starmap":true,"sess":true}
+[
+  {
+    "want": "#/legacy/wiki",
+    "got": "#/legacy/wiki",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/code",
+    "got": "#/legacy/code",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/skills",
+    "got": "#/legacy/skills",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/memory",
+    "got": "#/legacy/memory",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/soul",
+    "got": "#/legacy/soul",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/team/members",
+    "got": "#/legacy/team/members",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/team/agents",
+    "got": "#/legacy/team/agents",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/team/api-keys",
+    "got": "#/legacy/team/api-keys",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy/settings",
+    "got": "#/legacy/settings",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/legacy",
+    "got": "#/legacy",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub\n?\n选择 team\n未选择\n使用说明\n回星图\n中文\n何\n何晨\n组织与权限\n成员管理\nAgents 管理\nAPI Key"
+  },
+  {
+    "want": "#/chat_memory",
+    "got": "#/chat_memory",
+    "hashKept": true,
+    "consoleShell": false,
+    "starmap": true,
+    "error": false,
+    "text": "团队列表没有取到：接口失败或当前账号无可见团队。\n重试\n记忆星图\n团队\n无团队\nAgent\n无 agent\n记忆块\n新建\n重算星图\n何晨\n旧"
+  },
+  {
+    "want": "#/legacy/unknown-page",
+    "got": "#/legacy/unknown-page",
+    "hashKept": true,
+    "consoleShell": false,
+    "starmap": true,
+    "error": false,
+    "text": "团队列表没有取到：接口失败或当前账号无可见团队。\n重试\n记忆星图\n团队\n无团队\nAgent\n无 agent\n记忆块\n新建\n重算星图\n何晨\n旧"
+  },
+  {
+    "want": "#/soul",
+    "got": "#/soul",
+    "hashKept": true,
+    "consoleShell": false,
+    "starmap": true,
+    "error": false,
+    "text": "团队列表没有取到：接口失败或当前账号无可见团队。\n重试\n记忆星图\n团队\n无团队\nAgent\n无 agent\n记忆块\n新建\n重算星图\n何晨\n旧"
+  },
+  {
+    "want": "#/wiki",
+    "got": "#/wiki",
+    "hashKept": true,
+    "consoleShell": false,
+    "starmap": true,
+    "error": false,
+    "text": "团队列表没有取到：接口失败或当前账号无可见团队。\n重试\n记忆星图\n团队\n无团队\nAgent\n无 agent\n记忆块\n新建\n重算星图\n何晨\n旧"
+  }
+]

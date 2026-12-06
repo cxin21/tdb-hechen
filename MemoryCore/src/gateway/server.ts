@@ -55,9 +55,11 @@ import { handleV2Route, errorEnvelope, makeRequestId } from "./v2-router.js";
 import { handleRerankRoute } from "./rerank-endpoint.js";
 import { handleSoulIntrospectRoute } from "./soul-introspect-endpoint.js";
 import { handleSoulCardRoute, handleSoulLabelsRoute, handleSoulTraitStateRoute } from "./soul-card-endpoint.js";
+import { handleSoulTurnRoute } from "./soul-turn-endpoint.js";
 import { handleSoulEmotionsRoute } from "./soul-emotions-endpoint.js";
 import { handleSoulPersonRoute, handleSoulPersonSearchRoute, handleSoulPersonsRoute } from "./soul-person-endpoint.js";
 import { handleSoulInjectionRoute } from "./soul-injection-endpoint.js";
+import { handleSoulSceneLedgerRoute } from "./soul-scene-ledger-endpoint.js";
 import { SOUL_EVENT_PATH, handleSoulEventRoute } from "./soul-event-endpoint.js";
 import { isLoopbackAddress, soulInternalChannelEnabled } from "./soul-internal-channel.js";
 import { SOUL_GATE_PATH, handleSoulGateRoute } from "./soul-gate-endpoint.js";
@@ -1216,6 +1218,12 @@ export class TdaiGateway {
       selfImage: row.self_image,
       voice: row.voice,
       purpose: row.purpose,
+      appearance: row.appearance,
+      habitat: row.habitat,
+      belongings: row.belongings,
+      likes: row.likes,
+      dislikes: row.dislikes,
+      routine: row.routine,
       traitsJson: row.traits_json,
       redlinesJson: row.redlines_json,
       schemaVersion: row.schema_version,
@@ -1302,10 +1310,13 @@ export class TdaiGateway {
       if (
         method === "GET" &&
         (pathname === "/v3/soul/card" ||
+          // A4r3：轻量版本探针（只回最近快照的 version/hash/chars，不渲染）。
+          pathname === "/v3/soul/card/meta" ||
           pathname === "/v3/soul/turn" ||
           pathname === "/v3/soul/trait-state" ||
           pathname === "/v3/soul/emotions" ||
           pathname === "/v3/soul/labels" ||
+          pathname === "/v3/soul/scene-ledger" ||
           // 按前缀放行 /v3/soul/person 家族：新增子路径（如 person/search）不必再回来改白名单，
           // 漏改一次的表现是 404「Not found」，而不是路由明确拒绝——很难从日志看出是被吞掉的。
           pathname.startsWith("/v3/soul/person"))
@@ -1317,6 +1328,8 @@ export class TdaiGateway {
           // §6/§9 回退通道：设 TDB_SOUL_RUNTIME_STATE=off 即让 /v3/soul/turn 逐字回到
           // 只有 text/openLoops/chars 的旧形（不用改代码重发版，A/B 与回退都能真跑）。
           runtimeStateEnabled: process.env.TDB_SOUL_RUNTIME_STATE !== "off",
+          // 判据6：卡渲染账本（只追加 JSONL，不落库）。stats 用它证明「Core 渲染的字节 == 插件注入的字节」。
+          cardRenderLogPath: join(this.config.data.baseDir, "logs", "soul-card-renders.jsonl"),
           logger: this.logger,
         };
         if (await handleSoulTraitStateRoute(url, method, sendJson, res, deps)) return;
@@ -1325,7 +1338,32 @@ export class TdaiGateway {
         if (await handleSoulPersonsRoute(url, method, sendJson, res, deps)) return;
         if (await handleSoulPersonSearchRoute(url, method, sendJson, res, deps)) return;
         if (await handleSoulLabelsRoute(url, method, sendJson, res, deps)) return;
+        // A3-复投缺陷(b)：L2 场景块的「丢了什么 / 标签长了什么」两本 append-only 账
+        // 原本只有写者没有读面（readSceneCompactionLedger / readTagGrowth 仅被 __tests__ 引用）。
+        // 这里把它挂进 soul 只读面；账本按 profile scope 分目录，所以只传 baseDir、由端点自己拼。
+        if (
+          await handleSoulSceneLedgerRoute(url, method, sendJson, res, {
+            dataDir: this.config.data.baseDir,
+            logger: this.logger,
+          })
+        ) return;
         await handleSoulCardRoute(url, method, sendJson, res, deps);
+        return;
+      }
+
+      // ── POST /v3/soul/turn —— 每轮注入的唯一入口（ADR-0032 E7）──
+      // 与只读面同一把钥匙（checkSoulReadAuth：本机内部通道或 Bearer）。原话在 body 里，
+      // 不进 query；turnId 也在 body 里，同一轮重放是幂等的（不会多出第二条读数）。
+      if (method === "POST" && pathname === "/v3/soul/turn") {
+        if (!this.checkSoulReadAuth(req, res)) return;
+        await handleSoulTurnRoute(req, parseJsonBody, sendJson, res, {
+          getStore: () => this.core.getStoreForIntrospect(),
+          getReadAgentProfile: () => (agentId: string) => this.readAgentProfileFromMetadata(agentId),
+          // 复用念价（valence）那条惰性 runner：同一份 llm 配置、同一进程级缓存，
+          // 不新增第二套连接与第二份超时口径。
+          getLlmRunner: () => this.buildValenceLlmRunner(),
+          logger: this.logger,
+        });
         return;
       }
 
@@ -1389,6 +1427,11 @@ export class TdaiGateway {
             typeof process.env.TDB_PERSONA_LOG === "string" && process.env.TDB_PERSONA_LOG.trim() !== ""
               ? process.env.TDB_PERSONA_LOG.trim()
               : join(this.config.data.baseDir, "logs", "persona-injection.jsonl"),
+          // 判据6：卡渲染账本。命中 = 「Core 渲染过这串字节」∩「插件取走并注入过」。
+          cardRenderLogPath: join(this.config.data.baseDir, "logs", "soul-card-renders.jsonl"),
+          // 判据6「回复体现」：探针要读 l0_conversations 的助手回复（role='assistant'）。
+          // 传取值函数而不是 store：stats 是只读面，不能因为 store 未就绪就悄悄报 0 命中。
+          getStore: () => this.core.getStoreForIntrospect(),
           logger: this.logger,
         });
         return;
@@ -2072,8 +2115,29 @@ export class TdaiGateway {
    * fire-and-forget 钩子安静跳过；null 哨兵避免每个请求重复尝试构造）。
    * 返回类型与 store.deriveValueValences 的 llmRunner 参数同形（结构化最小面）。
    */
-  private valenceLlmRunner?: { run(params: { prompt: string; systemPrompt?: string; taskId: string; timeoutMs?: number }): Promise<string> } | null;
-  private async buildValenceLlmRunner(): Promise<{ run(params: { prompt: string; systemPrompt?: string; taskId: string; timeoutMs?: number }): Promise<string> } | undefined> {
+  private valenceLlmRunner?: {
+    run(params: {
+      prompt: string;
+      systemPrompt?: string;
+      taskId: string;
+      timeoutMs?: number;
+      maxTokens?: number;
+      reasoningEffort?: string;
+    }): Promise<string>;
+  } | null;
+  private async buildValenceLlmRunner(): Promise<
+    | {
+        run(params: {
+          prompt: string;
+          systemPrompt?: string;
+          taskId: string;
+          timeoutMs?: number;
+          maxTokens?: number;
+          reasoningEffort?: string;
+        }): Promise<string>;
+      }
+    | undefined
+  > {
     if (this.valenceLlmRunner !== undefined) return this.valenceLlmRunner || undefined;
     try {
       const llmCfg = (this.config as { llm?: { baseUrl?: string; apiKey?: string } }).llm;

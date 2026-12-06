@@ -1,0 +1,11 @@
+const base="http://127.0.0.1:8420/v3/soul/injection/stats?team=team-2k12lgb650&user=usr-2m7b1144d9&agent=agt-2m7buribzz";
+const get=async(u)=>{const r=await fetch(u);return JSON.parse(await r.text())};
+const a=await get(base);
+const b=await get(base+"&includeTest=1");
+const pick=(x)=>({rows:x.plugin?.rows,excludedTestRows:x.plugin?.excludedTestRows,includeTest:x.plugin?.includeTest,testRows:x.plugin?.testRows,byReason:x.plugin?.byReason,cardBoundFailed:x.plugin?.cardBoundFailed,proof:x.proof});
+console.log("DEFAULT",JSON.stringify(pick(a)));
+console.log("INCLUDE",JSON.stringify(pick(b)));
+const d=a.data??a; const e=b.data??b;
+console.log("ASSERT byReason keys", d.plugin?.byReason?Object.keys(d.plugin.byReason):"MISSING");
+console.log("ASSERT default testRows", JSON.stringify(d.plugin?.testRows));
+console.log("ASSERT include testRows", JSON.stringify(e.plugin?.testRows));

@@ -135,6 +135,26 @@ describe("POST /v3/soul/gate：判得清，但 shadow 期恒 allow", () => {
     expect(out.payload.data.conflict).toBe("none");
   });
 
+  it("P5：previousUserText 传进判定 → no_restate 命中；不传就不判（不猜没有复述）", async () => {
+    // 回复开头 12 字以上整段搬自用户原话 —— 这才是复述，不是措辞相近。
+    const userLine = "把卡面的红线挪到注入面的独立段里去";
+    const echoing = userLine + "，卡面就只剩她是谁和关系两段了。";
+
+    const withUser = await call({
+      body: { text: echoing, stage: "output", previousUserText: userLine },
+    });
+    expect(withUser.status).toBe(200);
+    const hitRules = (withUser.payload.data.hits as Array<Record<string, unknown>>).map((h) => h.ruleId);
+    expect(hitRules).toContain("no_restate");
+    expect(withUser.payload.data.wouldDecision).toBe("rewrite");
+
+    // 没有原话：这条判据判不了，就不判 —— 否则生产上「零命中」是假的。
+    const withoutUser = await call({ body: { text: echoing, stage: "output" } });
+    expect(withoutUser.status).toBe(200);
+    const noUserRules = (withoutUser.payload.data.hits as Array<Record<string, unknown>>).map((h) => h.ruleId);
+    expect(noUserRules).not.toContain("no_restate");
+  });
+
   it("隐私边界：边界外人听到原话 → deny；只对当事人 → 放行", async () => {
     const quote = { event_id: "ep-p", visibility: "private", persons: ["p_he"], quote: "我月底可能要换个工作，先别跟别人说", at: NOW };
     const { store } = makeStore({ listSoulPrivateEventQuotes: async () => [quote] });

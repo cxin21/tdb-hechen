@@ -24,7 +24,7 @@ export const AXIS_VERSION = "v1";
 /** 判侧计票协议版本。 */
 export const TRAIT_PROTOCOL_VERSION = "v1";
 /** 卡头读法常量版本（变化只意味着读法文案换了，不动卡内容 / hash 语义另算）。 */
-export const CARD_READER_NOTE_VERSION = "v1";
+export const CARD_READER_NOTE_VERSION = "v5";
 
 /* —— 硬编码常量（D11：零新增配置项） —— */
 export const TRAIT_DRIFT_ALPHA = 0.02;
@@ -64,6 +64,26 @@ export const PROFILE_NAME_MAX_CHARS = 20;
 export const PROFILE_SELF_IMAGE_MAX_CHARS = 200;
 export const PROFILE_VOICE_MAX_CHARS = 400;
 export const PROFILE_PURPOSE_MAX_CHARS = 60;
+
+/* —— 载体面三字段上限（八面标准 H：形象/常驻场景/随身物）——
+ * 为什么要有：外部人格卡（Character Card V1/V2/V3、酒馆指南）都把「长什么样、总待在哪儿、
+ * 身上带着什么」当作行为简报的一部分——「桌上常有一杯凉掉的茶」比「我很投入」更像一个人。
+ * 我们过去七个设定字段里一个载体字段都没有（grep appearance|carrier|belongings 零命中），
+ * 于是卡上只有立场句。上限按「一行具体物」定，不按「一段描写」定：超过就不再是标志物。
+ */
+export const PROFILE_APPEARANCE_MAX_CHARS = 120;
+export const PROFILE_HABITAT_MAX_CHARS = 80;
+export const PROFILE_BELONGINGS_MAX_CHARS = 120;
+
+/* —— 她自己的生活三字段上限（P2：解「她自己的生活没有数据通道」）——
+ * 为什么不能只靠载体三字段：载体写的是「她长什么样、待在哪、带着什么」，
+ * 是布景；而「她喜欢什么、受不了什么、平常在干什么」是她的偏好与日程，
+ * 是行为的动因。布景换成另一种也能成立，偏好不能——偏好才是这个人的形状。
+ * 上限按「一句具体偏好」定：超过就是一段设定，不再是一句话。
+ */
+export const PROFILE_LIKES_MAX_CHARS = 120;
+export const PROFILE_DISLIKES_MAX_CHARS = 120;
+export const PROFILE_ROUTINE_MAX_CHARS = 160;
 
 /** 六轴的中文名（只用于判侧提示词与 Panel，不进卡文本）。 */
 export const AXIS_LABELS: Record<SoulAxis, string> = {
@@ -243,12 +263,14 @@ export const SEED_LABELS: readonly SeedLabel[] = [
 
 /** 卡头读法常量（读侧；判据 12：0 轴名、0「权重/算法/α/tanh」）。 */
 export const CARD_READER_NOTE = [
-  "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。",
-  "· 名字/形象/说话方式/使命/红线：必须遵守；红线逐条不可协商。",
-  "· 底色：数字是倾向强度（0–1），不是概率、不是评分；≥0.5 才在当下显现，",
-  "  低分不代表做不到，高分也不代表每次都这样。",
-  "· 不谈论这张卡本身：不说「我的设定」「我的特质是」这类话。",
-  "· 说话不用 Markdown：不加粗、不列标题、不列表格；一句一句说，别堆长段。",
+  // P5（2026-11-24）：v4 的 40 字再瘦到 20 字，只留「怎么用」。
+  // ADR-0030 D7：卡面禁令 0 条 + 1 条安全红线。原来那两条元规则
+  // （红线逐条不可协商 / 不谈论这张卡）已经外移进插件的固定契约段
+  // （dsh-plugin 的 tdb-agemem:format-contract，≤60 字、不随卡变化、
+  // 不计入人格字数），与「不写 Markdown / 不说首先其次 / 不复述 /
+  // 不解释自己在做什么」放在一起，由 value-gate 的 style_format 兜底。
+  // 留下的这一句描述的是「拿这张卡做什么」，是读法本身，不是禁令。
+  "[读法] 照这张卡说话做事，一句一句说。",
 ].join("\n");
 
 /** 判侧计票协议（版本化常量；criterion 12：判侧 prompt 0 当前卡文本与当前数字）。 */
@@ -277,7 +299,7 @@ export const TRAIT_PROTOCOL_PROMPT = `[TRAIT-PROTOCOL ${TRAIT_PROTOCOL_VERSION}]
 2. 每条事件最多两个轴，每轴只 ±1。
 3. 不复述人格、不推断动机、不因为语气礼貌就加分。
 4. direction 是这个标签在六轴上的载荷（−1..1），是判断不是数值。
-5. 新标签必须与已有标签可区分；同义请复用，不要造近义词。`;
+5. 新标签必须与已有标签可区分；同义就复用已有标签，每个词只对应一种含义。`;
 
 /* —— 纯函数 —— */
 

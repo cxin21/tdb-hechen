@@ -61,9 +61,13 @@ function makeStore(scores: Record<string, number | null | undefined>, opts?: { f
 
 function makeEmbedding(throws = false): EmbeddingService {
   return {
+    // r7a3 F1 之后，同一批的向量还会被批内近重复预筛两两比较；旧桩一律返回
+    // [0.1,0.2,0.3] 等于宣称「批内所有文本语义完全相同」（cos=1），会让
+    // 任何两条新记忆都被判成近重复。这里按批内序号取单位圆上的不同角度，
+    // 相邻两条 cos≈-0.32，既互不相同也不会误触 0.95 门槛。
     embedBatch: async (texts: string[]) => {
       if (throws) throw new Error("embedding 503");
-      return texts.map(() => [0.1, 0.2, 0.3]);
+      return texts.map((_t, i) => [Math.cos(i * 1.9), Math.sin(i * 1.9), 0]);
     },
   } as unknown as EmbeddingService;
 }

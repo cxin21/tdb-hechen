@@ -1,0 +1,1415 @@
+import { createHotContext as __vite__createHotContext } from "/@vite/client";import.meta.hot = __vite__createHotContext("/src/pages/WikiPage/components/wiki-detail-view.tsx");import __vite__cjsImport0_react_jsxDevRuntime from "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=775f3ad6"; const Fragment = __vite__cjsImport0_react_jsxDevRuntime["Fragment"]; const jsxDEV = __vite__cjsImport0_react_jsxDevRuntime["jsxDEV"];
+import * as RefreshRuntime from "/@react-refresh";
+const inWebWorker = typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope;
+let prevRefreshReg;
+let prevRefreshSig;
+if (import.meta.hot && !inWebWorker) {
+  if (!window.$RefreshReg$) {
+    throw new Error(
+      "@vitejs/plugin-react can't detect preamble. Something is wrong."
+    );
+  }
+  prevRefreshReg = window.$RefreshReg$;
+  prevRefreshSig = window.$RefreshSig$;
+  window.$RefreshReg$ = RefreshRuntime.getRefreshReg("D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx");
+  window.$RefreshSig$ = RefreshRuntime.createSignatureFunctionForTransform;
+}
+var _s = $RefreshSig$();
+import __vite__cjsImport3_react from "/node_modules/.vite/deps/react.js?v=775f3ad6"; const useState = __vite__cjsImport3_react["useState"];
+import { useTranslation } from "/node_modules/.vite/deps/react-i18next.js?v=775f3ad6";
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  MetricsBoard,
+  Modal,
+  Progress,
+  SearchBox,
+  StatusTip,
+  TabPanel,
+  Tabs,
+  Tag,
+  Text
+} from "/node_modules/.vite/deps/tea-component.js?v=775f3ad6";
+import {
+  ArrowLeftIcon,
+  AttachIcon,
+  BooksIcon,
+  ChartBarIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  CloseCircleIcon,
+  CloseIcon,
+  FileIcon,
+  LayersIcon as ArchitectureIcon,
+  LoadingIcon,
+  RefreshIcon,
+  SearchIcon,
+  StarIcon
+} from "/node_modules/.vite/deps/tea-icons-react.js?v=775f3ad6";
+import { knowledgeApi, pollWikiStatus } from "/src/lib/api/knowledge-api.ts";
+import { tea } from "/src/lib/tea-bridge.ts";
+import {
+  WIKI_ALLOWED_FILE_RE,
+  TYPE_COLORS,
+  TYPE_COLOR_FALLBACK,
+  formatShortTime
+} from "/src/pages/WikiPage/constants/wiki-constants.ts";
+import { WikiStatusBadge } from "/src/pages/WikiPage/components/wiki-ui.tsx";
+import { GraphTabContent, PagesTabContent } from "/src/pages/WikiPage/components/wiki-detail-components.tsx";
+export function WikiDetailView({ store }) {
+  _s();
+  const { t } = useTranslation();
+  const {
+    sources,
+    selectedWikiId,
+    setSubView,
+    fetchSources,
+    setShowAddDoc,
+    setAddDocTab,
+    handleIngest,
+    ingestBusy,
+    displayIngestState,
+    setIngestState,
+    activeTab,
+    setActiveTab,
+    pages,
+    types,
+    typeCounts,
+    edgeCount,
+    handleReadPage,
+    filteredPages,
+    pageTypeFilter,
+    setPageTypeFilter,
+    selectedPage,
+    readLoading,
+    displayContent,
+    metadata,
+    rawRefreshKey,
+    handleDeletePage,
+    handleDeleteRaw,
+    setSelectedPage,
+    setReadContent,
+    setReadLoading,
+    searchQuery,
+    setSearchQuery,
+    handleSearch,
+    searching,
+    searchResults,
+    pendingFiles,
+    setPendingFiles,
+    uploadProgress,
+    submitting,
+    mdDocs,
+    setMdDocs,
+    handleUploadMdBatch,
+    handleBatchUpload,
+    fileInputRef
+  } = store;
+  const source = sources.find((s) => s.wiki_id === selectedWikiId);
+  const wikiName = source?.name ?? "";
+  const isGitSource = source?.source_type === "git";
+  const [syncing, setSyncing] = useState(false);
+  const handleSync = async () => {
+    if (!selectedWikiId || !isGitSource) return;
+    setSyncing(true);
+    try {
+      await knowledgeApi.wiki.sync(selectedWikiId);
+      tea.notify.success(t("wiki.notify.synced"));
+      fetchSources();
+    } catch (e) {
+      const code = e?.code;
+      if (code === 409) {
+        tea.notify.success(t("wiki.notify.synced"));
+        fetchSources();
+        setSyncing(false);
+        return;
+      }
+      tea.notify.error(e instanceof Error ? e.message : String(e));
+      setSyncing(false);
+      return;
+    }
+    pollWikiStatus(selectedWikiId, 300, 2e3).then((detail) => {
+      if (detail.status === "failed") {
+        tea.notify.error(t("wiki.notify.syncFailed"));
+      } else {
+        tea.notify.success(t("wiki.notify.syncComplete"));
+      }
+      fetchSources();
+    }).catch(() => {
+      tea.notify.info(t("wiki.notify.syncRunning"));
+      fetchSources();
+    }).finally(() => setSyncing(false));
+  };
+  if (!source) {
+    return /* @__PURE__ */ jsxDEV(Card, { children: /* @__PURE__ */ jsxDEV(Card.Body, { children: [
+      /* @__PURE__ */ jsxDEV(
+        Button,
+        {
+          type: "text",
+          onClick: () => {
+            fetchSources();
+            setSubView("list");
+          },
+          children: [
+            /* @__PURE__ */ jsxDEV(ArrowLeftIcon, { size: 12 }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 177,
+              columnNumber: 13
+            }, this),
+            " ",
+            t("wiki.breadcrumb")
+          ]
+        },
+        void 0,
+        true,
+        {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 170,
+          columnNumber: 11
+        },
+        this
+      ),
+      /* @__PURE__ */ jsxDEV(StatusTip, { status: "empty", emptyText: t("wiki.detail.notFound") }, void 0, false, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 179,
+        columnNumber: 11
+      }, this)
+    ] }, void 0, true, {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+      lineNumber: 169,
+      columnNumber: 9
+    }, this) }, void 0, false, {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+      lineNumber: 168,
+      columnNumber: 7
+    }, this);
+  }
+  return /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-root", children: [
+    /* @__PURE__ */ jsxDEV(Card, { children: /* @__PURE__ */ jsxDEV(Card.Body, { className: "_wiki-detail-header-body", children: [
+      /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-breadcrumb", children: [
+        /* @__PURE__ */ jsxDEV(
+          Button,
+          {
+            type: "link",
+            onClick: () => {
+              fetchSources();
+              setSubView("list");
+            },
+            children: [
+              /* @__PURE__ */ jsxDEV(ArrowLeftIcon, { size: 12 }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 197,
+                columnNumber: 15
+              }, this),
+              " ",
+              t("wiki.breadcrumb")
+            ]
+          },
+          void 0,
+          true,
+          {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 190,
+            columnNumber: 13
+          },
+          this
+        ),
+        /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-breadcrumb-sep", children: "/" }, void 0, false, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 199,
+          columnNumber: 13
+        }, this),
+        /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-breadcrumb-current", children: wikiName }, void 0, false, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 200,
+          columnNumber: 13
+        }, this)
+      ] }, void 0, true, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 189,
+        columnNumber: 11
+      }, this),
+      /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-header-row", children: [
+        /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-header-info", children: [
+          /* @__PURE__ */ jsxDEV(BooksIcon, { size: 20 }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 204,
+            columnNumber: 15
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-title", children: wikiName }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 205,
+            columnNumber: 15
+          }, this),
+          source && /* @__PURE__ */ jsxDEV(WikiStatusBadge, { status: source.status }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 206,
+            columnNumber: 26
+          }, this)
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 203,
+          columnNumber: 13
+        }, this),
+        /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-header-actions", children: [
+          /* @__PURE__ */ jsxDEV(
+            Button,
+            {
+              type: "text",
+              onClick: () => {
+                setShowAddDoc(true);
+                setAddDocTab("file");
+              },
+              children: [
+                /* @__PURE__ */ jsxDEV(AttachIcon, { size: 14 }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 216,
+                  columnNumber: 17
+                }, this),
+                " ",
+                t("wiki.detail.add")
+              ]
+            },
+            void 0,
+            true,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 209,
+              columnNumber: 15
+            },
+            this
+          ),
+          isGitSource && /* @__PURE__ */ jsxDEV(
+            Button,
+            {
+              type: "text",
+              onClick: () => void handleSync(),
+              disabled: syncing || ingestBusy,
+              loading: syncing,
+              children: [
+                /* @__PURE__ */ jsxDEV(RefreshIcon, { size: 14 }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 225,
+                  columnNumber: 19
+                }, this),
+                " ",
+                syncing ? t("wiki.detail.syncing") : t("wiki.detail.sync")
+              ]
+            },
+            void 0,
+            true,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 219,
+              columnNumber: 15
+            },
+            this
+          ),
+          /* @__PURE__ */ jsxDEV(
+            Button,
+            {
+              type: "primary",
+              onClick: () => handleIngest(selectedWikiId),
+              disabled: ingestBusy,
+              loading: ingestBusy && displayIngestState.wiki === wikiName,
+              children: ingestBusy && displayIngestState.wiki === wikiName ? t("wiki.detail.processing") : /* @__PURE__ */ jsxDEV(Fragment, { children: [
+                /* @__PURE__ */ jsxDEV(StarIcon, { size: 14 }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 239,
+                  columnNumber: 21
+                }, this),
+                " ",
+                t("wiki.action.ingest")
+              ] }, void 0, true, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 238,
+                columnNumber: 17
+              }, this)
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 229,
+              columnNumber: 15
+            },
+            this
+          )
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 208,
+          columnNumber: 13
+        }, this)
+      ] }, void 0, true, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 202,
+        columnNumber: 11
+      }, this),
+      /* @__PURE__ */ jsxDEV("div", { className: "_detail-meta-row", children: /* @__PURE__ */ jsxDEV("span", { children: t("wiki.detail.pages", { count: pages.length }) }, void 0, false, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 246,
+        columnNumber: 13
+      }, this) }, void 0, false, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 245,
+        columnNumber: 11
+      }, this),
+      isGitSource && /* @__PURE__ */ jsxDEV(
+        "div",
+        {
+          className: "_wiki-detail-source",
+          style: { display: "flex", flexDirection: "column", gap: 6, marginTop: 10 },
+          children: [
+            /* @__PURE__ */ jsxDEV(Text, { theme: "label", children: [
+              t("wiki.detail.source"),
+              ": ",
+              t("wiki.source.git")
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 253,
+              columnNumber: 15
+            }, this),
+            /* @__PURE__ */ jsxDEV(
+              Text,
+              {
+                theme: "weak",
+                style: { wordBreak: "break-all", fontFamily: "Consolas, Monaco, monospace" },
+                children: [
+                  source.source_url ?? "—",
+                  source.branch ? ` @ ${source.branch}` : ""
+                ]
+              },
+              void 0,
+              true,
+              {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 256,
+                columnNumber: 15
+              },
+              this
+            ),
+            /* @__PURE__ */ jsxDEV(
+              "div",
+              {
+                style: {
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 12,
+                  color: "var(--tea-color-text-tertiary)"
+                },
+                children: [
+                  /* @__PURE__ */ jsxDEV("span", { children: [
+                    t("wiki.detail.pathInclude"),
+                    ":",
+                    " ",
+                    source.path_include ? `/${source.path_include}/` : t("wiki.detail.pathInclude.default")
+                  ] }, void 0, true, {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                    lineNumber: 271,
+                    columnNumber: 17
+                  }, this),
+                  source.path_exclude && /* @__PURE__ */ jsxDEV("span", { children: [
+                    t("wiki.detail.pathExclude"),
+                    ": /",
+                    source.path_exclude,
+                    "/"
+                  ] }, void 0, true, {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                    lineNumber: 278,
+                    columnNumber: 15
+                  }, this)
+                ]
+              },
+              void 0,
+              true,
+              {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 263,
+                columnNumber: 15
+              },
+              this
+            ),
+            /* @__PURE__ */ jsxDEV(Text, { theme: "weak", children: [
+              t("wiki.detail.lastSyncAt"),
+              ": ",
+              formatShortTime(source.last_sync_at)
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 283,
+              columnNumber: 15
+            }, this)
+          ]
+        },
+        void 0,
+        true,
+        {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 249,
+          columnNumber: 11
+        },
+        this
+      )
+    ] }, void 0, true, {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+      lineNumber: 188,
+      columnNumber: 9
+    }, this) }, void 0, false, {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+      lineNumber: 187,
+      columnNumber: 7
+    }, this),
+    (displayIngestState.active || displayIngestState.log.length > 0) && displayIngestState.wiki === wikiName && /* @__PURE__ */ jsxDEV(Card, { className: "_wiki-detail-ingest-card", children: /* @__PURE__ */ jsxDEV(Card.Body, { children: /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-ingest", children: [
+      /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-ingest-head", children: [
+        /* @__PURE__ */ jsxDEV(Text, { className: "_wiki-detail-ingest-title", children: [
+          displayIngestState.active ? /* @__PURE__ */ jsxDEV(LoadingIcon, { size: 14 }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 299,
+            columnNumber: 17
+          }, this) : /* @__PURE__ */ jsxDEV(CheckCircleIcon, { size: 14 }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 301,
+            columnNumber: 17
+          }, this),
+          " ",
+          t("wiki.detail.ingestTitle", { name: displayIngestState.wiki })
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 297,
+          columnNumber: 19
+        }, this),
+        !displayIngestState.active && /* @__PURE__ */ jsxDEV(
+          Button,
+          {
+            type: "text",
+            onClick: () => setIngestState((state) => ({ ...state, log: [] })),
+            children: t("wiki.detail.clear")
+          },
+          void 0,
+          false,
+          {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 306,
+            columnNumber: 15
+          },
+          this
+        )
+      ] }, void 0, true, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 296,
+        columnNumber: 17
+      }, this),
+      displayIngestState.total > 0 && /* @__PURE__ */ jsxDEV(Fragment, { children: [
+        /* @__PURE__ */ jsxDEV(
+          Progress,
+          {
+            percent: Math.round(
+              displayIngestState.done / displayIngestState.total * 100
+            )
+          },
+          void 0,
+          false,
+          {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 316,
+            columnNumber: 21
+          },
+          this
+        ),
+        /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-ingest-meta", children: [
+          /* @__PURE__ */ jsxDEV(Text, { theme: "label", children: displayIngestState.detail }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 322,
+            columnNumber: 23
+          }, this),
+          /* @__PURE__ */ jsxDEV(Text, { theme: "label", children: [
+            displayIngestState.done,
+            "/",
+            displayIngestState.total
+          ] }, void 0, true, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 323,
+            columnNumber: 23
+          }, this)
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 321,
+          columnNumber: 21
+        }, this),
+        displayIngestState.checkCount > 0 && /* @__PURE__ */ jsxDEV(Text, { theme: "label", children: [
+          t("wiki.detail.queryCount", { count: displayIngestState.checkCount }),
+          displayIngestState.lastCheckedAt ? t("wiki.detail.lastQuery", { time: displayIngestState.lastCheckedAt }) : ""
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 328,
+          columnNumber: 15
+        }, this)
+      ] }, void 0, true, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 315,
+        columnNumber: 13
+      }, this),
+      displayIngestState.active && displayIngestState.currentFile && /* @__PURE__ */ jsxDEV(Text, { theme: "label", className: "_wiki-detail-ingest-file", children: [
+        /* @__PURE__ */ jsxDEV(FileIcon, { size: 12 }, void 0, false, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 339,
+          columnNumber: 21
+        }, this),
+        " ",
+        displayIngestState.currentFile
+      ] }, void 0, true, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 338,
+        columnNumber: 13
+      }, this),
+      displayIngestState.log.length > 0 && /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-ingest-log", children: displayIngestState.log.map(
+        (item, index) => /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-ingest-log-item", children: [
+          item.status === "done" ? /* @__PURE__ */ jsxDEV(CheckCircleIcon, { size: 12 }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 347,
+            columnNumber: 17
+          }, this) : /* @__PURE__ */ jsxDEV(CloseCircleIcon, { size: 12 }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 349,
+            columnNumber: 17
+          }, this),
+          /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-ingest-log-file", children: item.file }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 351,
+            columnNumber: 25
+          }, this),
+          item.error && /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-ingest-log-error", children: item.error }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 353,
+            columnNumber: 17
+          }, this)
+        ] }, `${item.file}-${index}`, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 345,
+          columnNumber: 15
+        }, this)
+      ) }, void 0, false, {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 343,
+        columnNumber: 13
+      }, this)
+    ] }, void 0, true, {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+      lineNumber: 295,
+      columnNumber: 15
+    }, this) }, void 0, false, {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+      lineNumber: 294,
+      columnNumber: 13
+    }, this) }, void 0, false, {
+      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+      lineNumber: 293,
+      columnNumber: 7
+    }, this),
+    /* @__PURE__ */ jsxDEV(
+      Tabs,
+      {
+        activeId: activeTab,
+        onActive: (tab) => setActiveTab(tab.id),
+        disableTabScrolling: true,
+        className: "_wiki-detail-tabs",
+        tabs: [
+          {
+            id: "overview",
+            label: /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-tab-label", children: [
+              /* @__PURE__ */ jsxDEV(ChartBarIcon, { size: 14 }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 374,
+                columnNumber: 17
+              }, this),
+              t("wiki.detail.tab.overview")
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 373,
+              columnNumber: 11
+            }, this)
+          },
+          {
+            id: "graph",
+            label: /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-tab-label", children: [
+              /* @__PURE__ */ jsxDEV(ArchitectureIcon, { size: 14 }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 383,
+                columnNumber: 17
+              }, this),
+              t("wiki.detail.tab.graph")
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 382,
+              columnNumber: 11
+            }, this)
+          },
+          {
+            id: "pages",
+            label: /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-tab-label", children: [
+              /* @__PURE__ */ jsxDEV(FileIcon, { size: 14 }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 392,
+                columnNumber: 17
+              }, this),
+              t("wiki.detail.tab.pages")
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 391,
+              columnNumber: 11
+            }, this)
+          },
+          {
+            id: "search",
+            label: /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-tab-label", children: [
+              /* @__PURE__ */ jsxDEV(SearchIcon, { size: 14 }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 401,
+                columnNumber: 17
+              }, this),
+              t("wiki.detail.tab.search")
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 400,
+              columnNumber: 11
+            }, this)
+          }
+        ],
+        children: [
+          /* @__PURE__ */ jsxDEV(TabPanel, { id: "overview", children: /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-overview", children: [
+            /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-overview-stats", children: [
+              /* @__PURE__ */ jsxDEV(MetricsBoard, { title: t("wiki.detail.overview.totalPages"), value: pages.length }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 411,
+                columnNumber: 15
+              }, this),
+              /* @__PURE__ */ jsxDEV(MetricsBoard, { title: t("wiki.detail.overview.pageTypes"), value: types.length }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 412,
+                columnNumber: 15
+              }, this),
+              /* @__PURE__ */ jsxDEV(MetricsBoard, { title: t("wiki.detail.overview.edges"), value: edgeCount }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 413,
+                columnNumber: 15
+              }, this)
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 410,
+              columnNumber: 13
+            }, this),
+            /* @__PURE__ */ jsxDEV(Card, { bordered: true, children: /* @__PURE__ */ jsxDEV(Card.Body, { title: t("wiki.detail.overview.typeDist"), children: types.length === 0 ? /* @__PURE__ */ jsxDEV(StatusTip, { status: "empty", emptyText: t("wiki.detail.overview.emptyPages") }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 418,
+              columnNumber: 17
+            }, this) : /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-type-dist", children: types.map((type) => {
+              const count = typeCounts[type];
+              const pct = pages.length ? Math.round(count / pages.length * 100) : 0;
+              return /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-type-row", children: [
+                /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-type-label", children: [
+                  /* @__PURE__ */ jsxDEV(
+                    "span",
+                    {
+                      className: "_wiki-detail-type-dot",
+                      style: { background: TYPE_COLORS[type] || TYPE_COLOR_FALLBACK }
+                    },
+                    void 0,
+                    false,
+                    {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 427,
+                      columnNumber: 29
+                    },
+                    this
+                  ),
+                  type
+                ] }, void 0, true, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 426,
+                  columnNumber: 27
+                }, this),
+                /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-type-bar", children: /* @__PURE__ */ jsxDEV(
+                  "span",
+                  {
+                    className: "_wiki-detail-type-bar-fill",
+                    style: {
+                      width: `${pct}%`,
+                      background: TYPE_COLORS[type] || TYPE_COLOR_FALLBACK
+                    }
+                  },
+                  void 0,
+                  false,
+                  {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                    lineNumber: 434,
+                    columnNumber: 29
+                  },
+                  this
+                ) }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 433,
+                  columnNumber: 27
+                }, this),
+                /* @__PURE__ */ jsxDEV(Text, { theme: "label", className: "_wiki-detail-type-count", children: t("wiki.detail.typePct", { count, pct }) }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 442,
+                  columnNumber: 27
+                }, this)
+              ] }, type, true, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 425,
+                columnNumber: 23
+              }, this);
+            }) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 420,
+              columnNumber: 17
+            }, this) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 416,
+              columnNumber: 15
+            }, this) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 415,
+              columnNumber: 13
+            }, this),
+            /* @__PURE__ */ jsxDEV(Card, { bordered: true, children: /* @__PURE__ */ jsxDEV(Card.Body, { title: t("wiki.detail.overview.pageList"), children: pages.length === 0 ? /* @__PURE__ */ jsxDEV(StatusTip, { status: "empty", emptyText: t("wiki.detail.overview.emptyPageList") }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 455,
+              columnNumber: 17
+            }, this) : /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-overview-grid", children: pages.slice(0, 9).map(
+              (page) => /* @__PURE__ */ jsxDEV(
+                "button",
+                {
+                  onClick: () => {
+                    handleReadPage(page);
+                    setActiveTab("pages");
+                  },
+                  className: "_wiki-detail-overview-item",
+                  children: [
+                    /* @__PURE__ */ jsxDEV(
+                      "span",
+                      {
+                        className: "_wiki-detail-type-dot",
+                        style: { background: TYPE_COLORS[page.type] || TYPE_COLOR_FALLBACK }
+                      },
+                      void 0,
+                      false,
+                      {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 467,
+                        columnNumber: 25
+                      },
+                      this
+                    ),
+                    /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-overview-item-title", children: page.title }, void 0, false, {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 471,
+                      columnNumber: 25
+                    }, this)
+                  ]
+                },
+                page.id || page.path,
+                true,
+                {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 459,
+                  columnNumber: 19
+                },
+                this
+              )
+            ) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 457,
+              columnNumber: 17
+            }, this) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 453,
+              columnNumber: 15
+            }, this) }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 452,
+              columnNumber: 13
+            }, this)
+          ] }, void 0, true, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 409,
+            columnNumber: 11
+          }, this) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 408,
+            columnNumber: 9
+          }, this),
+          /* @__PURE__ */ jsxDEV(TabPanel, { id: "graph", children: /* @__PURE__ */ jsxDEV(
+            GraphTabContent,
+            {
+              graphData: store.graphData,
+              graphLoading: store.graphLoading,
+              selectedPage,
+              readLoading,
+              displayContent,
+              metadata,
+              onNodeClick: (node) => {
+                const page = pages.find((item) => (item.id || item.path) === node.id) || { path: node.id, title: node.label, type: node.type };
+                handleReadPage(page);
+              },
+              onClearSelection: () => setSelectedPage(null)
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 482,
+              columnNumber: 11
+            },
+            this
+          ) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 481,
+            columnNumber: 9
+          }, this),
+          /* @__PURE__ */ jsxDEV(TabPanel, { id: "pages", children: /* @__PURE__ */ jsxDEV(
+            PagesTabContent,
+            {
+              pages: filteredPages,
+              allPages: pages,
+              types,
+              typeCounts,
+              pageTypeFilter,
+              setPageTypeFilter,
+              selectedPage,
+              readLoading,
+              displayContent,
+              metadata,
+              wikiId: selectedWikiId,
+              rawRefreshKey,
+              onReadPage: handleReadPage,
+              onDeletePage: handleDeletePage,
+              onDeleteRaw: handleDeleteRaw,
+              onReadRaw: (filename) => {
+                const rawPage = {
+                  path: `raw/${filename}`,
+                  title: filename,
+                  type: "raw"
+                };
+                setSelectedPage(rawPage);
+                setReadContent("");
+                setReadLoading(true);
+                knowledgeApi.wiki.rawRead(selectedWikiId, [filename]).then((result) => setReadContent(result?.items?.[0]?.content || "")).catch((error) => {
+                  setReadContent("");
+                  tea.notify.error(error?.message || t("wiki.notify.readRawFailed"));
+                }).finally(() => setReadLoading(false));
+              }
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 499,
+              columnNumber: 11
+            },
+            this
+          ) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 498,
+            columnNumber: 9
+          }, this),
+          /* @__PURE__ */ jsxDEV(TabPanel, { id: "search", children: /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-search", children: [
+            /* @__PURE__ */ jsxDEV(
+              SearchBox,
+              {
+                value: searchQuery,
+                onChange: setSearchQuery,
+                onSearch: handleSearch,
+                placeholder: t("wiki.detail.search.placeholder")
+              },
+              void 0,
+              false,
+              {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 537,
+                columnNumber: 13
+              },
+              this
+            ),
+            searching && /* @__PURE__ */ jsxDEV(StatusTip, { status: "loading" }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 543,
+              columnNumber: 27
+            }, this),
+            !searching && searchResults.length > 0 && /* @__PURE__ */ jsxDEV(Fragment, { children: [
+              /* @__PURE__ */ jsxDEV(Text, { theme: "label", children: t("wiki.detail.search.results", { count: searchResults.length }) }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 546,
+                columnNumber: 17
+              }, this),
+              /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-search-results", children: searchResults.map(
+                (result, index) => /* @__PURE__ */ jsxDEV(
+                  "button",
+                  {
+                    type: "button",
+                    className: "_wiki-detail-search-item",
+                    onClick: () => {
+                      const page = pages.find((item) => (item.id || item.path) === result.path) || {
+                        path: result.path,
+                        title: result.title,
+                        type: result.type
+                      };
+                      handleReadPage(page);
+                      setActiveTab("pages");
+                    },
+                    children: [
+                      /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-search-item-head", children: [
+                        /* @__PURE__ */ jsxDEV(
+                          "span",
+                          {
+                            className: "_wiki-detail-type-dot",
+                            style: { background: TYPE_COLORS[result.type] || TYPE_COLOR_FALLBACK }
+                          },
+                          void 0,
+                          false,
+                          {
+                            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                            lineNumber: 568,
+                            columnNumber: 25
+                          },
+                          this
+                        ),
+                        /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-search-item-title", children: result.title }, void 0, false, {
+                          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                          lineNumber: 572,
+                          columnNumber: 25
+                        }, this),
+                        /* @__PURE__ */ jsxDEV(Tag, { size: "sm", children: result.type }, void 0, false, {
+                          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                          lineNumber: 573,
+                          columnNumber: 25
+                        }, this),
+                        /* @__PURE__ */ jsxDEV(Text, { theme: "label", className: "_wiki-detail-search-item-score", children: result.score.toFixed(1) }, void 0, false, {
+                          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                          lineNumber: 574,
+                          columnNumber: 25
+                        }, this)
+                      ] }, void 0, true, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 567,
+                        columnNumber: 23
+                      }, this),
+                      result.snippet && /* @__PURE__ */ jsxDEV(Text, { theme: "label", className: "_wiki-detail-search-item-snippet", children: result.snippet }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 579,
+                        columnNumber: 19
+                      }, this)
+                    ]
+                  },
+                  `${result.path}-${index}`,
+                  true,
+                  {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                    lineNumber: 551,
+                    columnNumber: 17
+                  },
+                  this
+                )
+              ) }, void 0, false, {
+                fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                lineNumber: 549,
+                columnNumber: 17
+              }, this)
+            ] }, void 0, true, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 545,
+              columnNumber: 13
+            }, this),
+            !searching && searchResults.length === 0 && searchQuery && /* @__PURE__ */ jsxDEV(StatusTip, { status: "empty", emptyText: t("wiki.detail.search.empty") }, void 0, false, {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 589,
+              columnNumber: 13
+            }, this)
+          ] }, void 0, true, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 536,
+            columnNumber: 11
+          }, this) }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 535,
+            columnNumber: 9
+          }, this)
+        ]
+      },
+      void 0,
+      true,
+      {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 364,
+        columnNumber: 7
+      },
+      this
+    ),
+    store.showAddDoc && /* @__PURE__ */ jsxDEV(
+      Modal,
+      {
+        visible: true,
+        caption: t("wiki.detail.addDoc.caption", { name: wikiName }),
+        size: "m",
+        onClose: () => store.setShowAddDoc(false),
+        disableEscape: submitting,
+        children: /* @__PURE__ */ jsxDEV(Modal.Body, { children: [
+          /* @__PURE__ */ jsxDEV(Alert, { type: "info", children: t("wiki.detail.addDoc.hint") }, void 0, false, {
+            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+            lineNumber: 605,
+            columnNumber: 13
+          }, this),
+          /* @__PURE__ */ jsxDEV(
+            Tabs,
+            {
+              tabs: [
+                { id: "file", label: t("wiki.detail.addDoc.file") },
+                { id: "markdown", label: t("wiki.detail.addDoc.markdown") }
+              ],
+              activeId: store.addDocTab,
+              onActive: (tab) => store.setAddDocTab(tab.id),
+              children: [
+                /* @__PURE__ */ jsxDEV(TabPanel, { id: "file", children: /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-upload-panel", children: [
+                  /* @__PURE__ */ jsxDEV(
+                    "div",
+                    {
+                      className: "_wiki-detail-dropzone",
+                      onClick: () => fileInputRef.current?.click(),
+                      onDragOver: (e) => e.preventDefault(),
+                      onDrop: (e) => {
+                        e.preventDefault();
+                        const all = Array.from(e.dataTransfer.files);
+                        const allowed = all.filter((f) => WIKI_ALLOWED_FILE_RE.test(f.name));
+                        const rejected = all.length - allowed.length;
+                        if (rejected > 0) {
+                          tea.notify.warning(t("wiki.detail.ignored", { count: rejected }));
+                        }
+                        if (allowed.length > 0) setPendingFiles((prev) => [...prev, ...allowed]);
+                      },
+                      children: /* @__PURE__ */ jsxDEV(Text, { theme: "weak", children: t("wiki.detail.dropzone") }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 631,
+                        columnNumber: 21
+                      }, this)
+                    },
+                    void 0,
+                    false,
+                    {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 616,
+                      columnNumber: 19
+                    },
+                    this
+                  ),
+                  pendingFiles.length > 0 && /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-upload-files", children: pendingFiles.map(
+                    (f, i) => /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-upload-file", children: [
+                      /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-upload-file-name", children: f.name }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 637,
+                        columnNumber: 27
+                      }, this),
+                      /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-upload-file-size", children: [
+                        (f.size / 1024).toFixed(1),
+                        "K"
+                      ] }, void 0, true, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 638,
+                        columnNumber: 27
+                      }, this),
+                      uploadProgress[f.name] === "done" && /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-upload-file-success", children: /* @__PURE__ */ jsxDEV(CheckIcon, { size: 12 }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 643,
+                        columnNumber: 31
+                      }, this) }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 642,
+                        columnNumber: 21
+                      }, this),
+                      uploadProgress[f.name] === "error" && /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-upload-file-error", children: /* @__PURE__ */ jsxDEV(CloseIcon, { size: 12 }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 648,
+                        columnNumber: 31
+                      }, this) }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 647,
+                        columnNumber: 21
+                      }, this),
+                      uploadProgress[f.name] === "pending" && /* @__PURE__ */ jsxDEV("span", { className: "_wiki-detail-upload-file-pending", children: "…" }, void 0, false, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 652,
+                        columnNumber: 21
+                      }, this),
+                      !submitting && /* @__PURE__ */ jsxDEV(
+                        Button,
+                        {
+                          type: "text",
+                          onClick: () => setPendingFiles((prev) => prev.filter((_, j) => j !== i)),
+                          children: t("common.delete")
+                        },
+                        void 0,
+                        false,
+                        {
+                          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                          lineNumber: 655,
+                          columnNumber: 21
+                        },
+                        this
+                      )
+                    ] }, i, true, {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 636,
+                      columnNumber: 19
+                    }, this)
+                  ) }, void 0, false, {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                    lineNumber: 634,
+                    columnNumber: 17
+                  }, this),
+                  pendingFiles.length > 0 && /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-upload-footer", children: [
+                    /* @__PURE__ */ jsxDEV(Text, { theme: "weak", children: t("wiki.detail.upload.footer", { count: pendingFiles.length }) }, void 0, false, {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 670,
+                      columnNumber: 23
+                    }, this),
+                    /* @__PURE__ */ jsxDEV(
+                      Button,
+                      {
+                        type: "primary",
+                        onClick: handleBatchUpload,
+                        disabled: submitting,
+                        loading: submitting,
+                        children: submitting ? t("wiki.detail.upload.submitting") : t("wiki.detail.upload.confirm")
+                      },
+                      void 0,
+                      false,
+                      {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 673,
+                        columnNumber: 23
+                      },
+                      this
+                    )
+                  ] }, void 0, true, {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                    lineNumber: 669,
+                    columnNumber: 17
+                  }, this)
+                ] }, void 0, true, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 615,
+                  columnNumber: 17
+                }, this) }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 614,
+                  columnNumber: 15
+                }, this),
+                /* @__PURE__ */ jsxDEV(TabPanel, { id: "markdown", children: /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-upload-panel", children: [
+                  mdDocs.map(
+                    (doc, i) => /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-markdown-doc", children: [
+                      /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-markdown-doc-head", children: [
+                        /* @__PURE__ */ jsxDEV(
+                          Input,
+                          {
+                            size: "full",
+                            value: doc.filename,
+                            onChange: (v) => setMdDocs(
+                              (prev) => prev.map((d, j) => j === i ? { ...d, filename: v } : d)
+                            ),
+                            width: 100,
+                            placeholder: "filename.md"
+                          },
+                          void 0,
+                          false,
+                          {
+                            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                            lineNumber: 692,
+                            columnNumber: 25
+                          },
+                          this
+                        ),
+                        mdDocs.length > 1 && /* @__PURE__ */ jsxDEV(
+                          Button,
+                          {
+                            type: "text",
+                            onClick: () => setMdDocs((prev) => prev.filter((_, j) => j !== i)),
+                            children: t("common.delete")
+                          },
+                          void 0,
+                          false,
+                          {
+                            fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                            lineNumber: 704,
+                            columnNumber: 21
+                          },
+                          this
+                        )
+                      ] }, void 0, true, {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 691,
+                        columnNumber: 23
+                      }, this),
+                      /* @__PURE__ */ jsxDEV(
+                        Input.TextArea,
+                        {
+                          size: "full",
+                          rows: 6,
+                          value: doc.content,
+                          onChange: (v) => setMdDocs(
+                            (prev) => prev.map((d, j) => j === i ? { ...d, content: v } : d)
+                          ),
+                          placeholder: t("wiki.detail.md.placeholder")
+                        },
+                        void 0,
+                        false,
+                        {
+                          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                          lineNumber: 712,
+                          columnNumber: 23
+                        },
+                        this
+                      )
+                    ] }, i, true, {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 690,
+                      columnNumber: 17
+                    }, this)
+                  ),
+                  /* @__PURE__ */ jsxDEV(
+                    Button,
+                    {
+                      onClick: () => setMdDocs((prev) => [...prev, { filename: "", content: "" }]),
+                      children: t("wiki.detail.md.add")
+                    },
+                    void 0,
+                    false,
+                    {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 725,
+                      columnNumber: 19
+                    },
+                    this
+                  ),
+                  /* @__PURE__ */ jsxDEV("div", { className: "_wiki-detail-upload-footer", children: [
+                    /* @__PURE__ */ jsxDEV(Text, { theme: "weak", children: t("wiki.detail.md.pending", {
+                      count: mdDocs.filter((d) => d.filename.trim() && d.content.trim()).length
+                    }) }, void 0, false, {
+                      fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                      lineNumber: 731,
+                      columnNumber: 21
+                    }, this),
+                    /* @__PURE__ */ jsxDEV(
+                      Button,
+                      {
+                        type: "primary",
+                        onClick: handleUploadMdBatch,
+                        disabled: submitting || mdDocs.every((d) => !d.filename.trim() || !d.content.trim()),
+                        loading: submitting,
+                        children: submitting ? t("wiki.detail.upload.submitting") : t("wiki.detail.upload.confirm")
+                      },
+                      void 0,
+                      false,
+                      {
+                        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                        lineNumber: 736,
+                        columnNumber: 21
+                      },
+                      this
+                    )
+                  ] }, void 0, true, {
+                    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                    lineNumber: 730,
+                    columnNumber: 19
+                  }, this)
+                ] }, void 0, true, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 688,
+                  columnNumber: 17
+                }, this) }, void 0, false, {
+                  fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+                  lineNumber: 687,
+                  columnNumber: 15
+                }, this)
+              ]
+            },
+            void 0,
+            true,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 606,
+              columnNumber: 13
+            },
+            this
+          ),
+          /* @__PURE__ */ jsxDEV(
+            "input",
+            {
+              ref: fileInputRef,
+              type: "file",
+              accept: ".md,.txt,.markdown",
+              multiple: true,
+              className: "_wiki-detail-hidden-input",
+              onChange: (e) => {
+                const all = Array.from(e.target.files ?? []);
+                const allowed = all.filter((f) => WIKI_ALLOWED_FILE_RE.test(f.name));
+                const rejected = all.length - allowed.length;
+                if (rejected > 0) {
+                  tea.notify.warning(t("wiki.detail.ignored", { count: rejected }));
+                }
+                if (allowed.length > 0) setPendingFiles((prev) => [...prev, ...allowed]);
+                e.target.value = "";
+              }
+            },
+            void 0,
+            false,
+            {
+              fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+              lineNumber: 752,
+              columnNumber: 13
+            },
+            this
+          )
+        ] }, void 0, true, {
+          fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+          lineNumber: 604,
+          columnNumber: 11
+        }, this)
+      },
+      void 0,
+      false,
+      {
+        fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+        lineNumber: 597,
+        columnNumber: 7
+      },
+      this
+    )
+  ] }, void 0, true, {
+    fileName: "D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx",
+    lineNumber: 186,
+    columnNumber: 5
+  }, this);
+}
+_s(WikiDetailView, "ODPtli0zMlJmjvgUbaSesU37rEo=", false, function() {
+  return [useTranslation];
+});
+_c = WikiDetailView;
+var _c;
+$RefreshReg$(_c, "WikiDetailView");
+if (import.meta.hot && !inWebWorker) {
+  window.$RefreshReg$ = prevRefreshReg;
+  window.$RefreshSig$ = prevRefreshSig;
+}
+if (import.meta.hot && !inWebWorker) {
+  RefreshRuntime.__hmr_import(import.meta.url).then((currentExports) => {
+    RefreshRuntime.registerExportsForReactRefresh("D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx", currentExports);
+    import.meta.hot.accept((nextExports) => {
+      if (!nextExports) return;
+      const invalidateMessage = RefreshRuntime.validateRefreshBoundaryAndEnqueueUpdate("D:/TDB/td-agemem/MemoryPanel/web/src/pages/WikiPage/components/wiki-detail-view.tsx", currentExports, nextExports);
+      if (invalidateMessage) import.meta.hot.invalidate(invalidateMessage);
+    });
+  });
+}
+
+//# sourceMappingURL=data:application/json;base64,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LENBQUM7QUFBQSxnQkFDbEU7QUFDQSxvQkFBSUosUUFBUTlELFNBQVMsRUFBR3BDLGlCQUFnQixDQUFDd0csU0FBUyxDQUFDLEdBQUdBLE1BQU0sR0FBR04sT0FBTyxDQUFDO0FBQ3ZFM0Usa0JBQUUyRixPQUFPQyxRQUFRO0FBQUEsY0FDbkI7QUFBQTtBQUFBLFlBakJGO0FBQUE7QUFBQTtBQUFBO0FBQUE7QUFBQTtBQUFBO0FBQUE7QUFBQSxVQWlCSTtBQUFBLGFBcktOO0FBQUE7QUFBQTtBQUFBO0FBQUEsZUF1S0E7QUFBQTtBQUFBLE1BOUtGO0FBQUE7QUFBQTtBQUFBO0FBQUE7QUFBQTtBQUFBO0FBQUE7QUFBQSxJQStLQTtBQUFBLE9BMWtCSjtBQUFBO0FBQUE7QUFBQTtBQUFBLFNBNGtCQTtBQUVKO0FBQUN6SixHQWxzQmVGLGdCQUFjO0FBQUEsVUFDZHZDLGNBQWM7QUFBQTtBQUFBLEtBRGR1QztBQUFjLElBQUE0SjtBQUFBLGFBQUFBLElBQUEiLCJuYW1lcyI6WyJ1c2VTdGF0ZSIsInVzZVRyYW5zbGF0aW9uIiwiQWxlcnQiLCJCdXR0b24iLCJDYXJkIiwiSW5wdXQiLCJNZXRyaWNzQm9hcmQiLCJNb2RhbCIsIlByb2dyZXNzIiwiU2VhcmNoQm94IiwiU3RhdHVzVGlwIiwiVGFiUGFuZWwiLCJUYWJzIiwiVGFnIiwiVGV4dCIsIkFycm93TGVmdEljb24iLCJBdHRhY2hJY29uIiwiQm9va3NJY29uIiwiQ2hhcnRCYXJJY29uIiwiQ2hlY2tDaXJjbGVJY29uIiwiQ2hlY2tJY29uIiwiQ2xvc2VDaXJjbGVJY29uIiwiQ2xvc2VJY29uIiwiRmlsZUljb24iLCJMYXllcnNJY29uIiwiQXJjaGl0ZWN0dXJlSWNvbiIsIkxvYWRpbmdJY29uIiwiUmVmcmVzaEljb24iLCJTZWFyY2hJY29uIiwiU3Rhckljb24iLCJrbm93bGVkZ2VBcGkiLCJwb2xsV2lraVN0YXR1cyIsInRlYSIsIldJS0lfQUxMT1dFRF9GSUxFX1JFIiwiVFlQRV9DT0xPUlMiLCJUWVBFX0NPTE9SX0ZBTExCQUNLIiwiZm9ybWF0U2hvcnRUaW1lIiwiV2lraVN0YXR1c0JhZGdlIiwiR3JhcGhUYWJDb250ZW50IiwiUGFnZXNUYWJDb250ZW50IiwiV2lraURldGFpbFZpZXciLCJzdG9yZSIsIl9zIiwidCIsInNvdXJjZXMiLCJzZWxlY3RlZFdpa2lJZCIsInNldFN1YlZpZXciLCJmZXRjaFNvdXJjZXMiLCJzZXRTaG93QWRkRG9jIiwic2V0QWRkRG9jVGFiIiwiaGFuZGxlSW5nZXN0IiwiaW5nZXN0QnVzeSIsImRpc3BsYXlJbmdlc3RTdGF0ZSIsInNldEluZ2VzdFN0YXRlIiwiYWN0aXZlVGFiIiwic2V0QWN0aXZlVGFiIiwicGFnZXMiLCJ0eXBlcyIsInR5cGVDb3VudHMiLCJlZGdlQ291bnQiLCJoYW5kbGVSZWFkUGFnZSIsImZpbHRlcmVkUGFnZXMiLCJwYWdlVHlwZUZpbHRlciIsInNldFBhZ2VUeXBlRmlsdGVyIiwic2VsZWN0ZWRQYWdlIiwicmVhZExvYWRpbmciLCJkaXNwbGF5Q29udGVudCIsIm1ldGFkYXRhIiwicmF3UmVmcmVzaEtleSIsImhhbmRsZURlbGV0ZVBhZ2UiLCJoYW5kbGVEZWxldGVSYXciLCJzZXRTZWxlY3RlZFBhZ2UiLCJzZXRSZWFkQ29udGVudCIsInNldFJlYWRMb2FkaW5nIiwic2VhcmNoUXVlcnkiLCJzZXRTZWFyY2hRdWVyeSIsImhhbmRsZVNlYXJjaCIsInNlYXJjaGluZyIsInNlYXJjaFJlc3VsdHMiLCJwZW5kaW5nRmlsZXMiLCJzZXRQZW5kaW5nRmlsZXMiLCJ1cGxvYWRQcm9ncmVzcyIsInN1Ym1pdHRpbmciLCJtZERvY3MiLCJzZXRNZERvY3MiLCJoYW5kbGVVcGxvYWRNZEJhdGNoIiwiaGFuZGxlQmF0Y2hVcGxvYWQiLCJmaWxlSW5wdXRSZWYiLCJzb3VyY2UiLCJmaW5kIiwicyIsIndpa2lfaWQiLCJ3aWtpTmFtZSIsIm5hbWUiLCJpc0dpdFNvdXJjZSIsInNvdXJjZV90eXBlIiwic3luY2luZyIsInNldFN5bmNpbmciLCJoYW5kbGVTeW5jIiwid2lraSIsInN5bmMiLCJub3RpZnkiLCJzdWNjZXNzIiwiZSIsImNvZGUiLCJlcnJvciIsIkVycm9yIiwibWVzc2FnZSIsIlN0cmluZyIsInRoZW4iLCJkZXRhaWwiLCJzdGF0dXMiLCJjYXRjaCIsImluZm8iLCJmaW5hbGx5IiwiY291bnQiLCJsZW5ndGgiLCJkaXNwbGF5IiwiZmxleERpcmVjdGlvbiIsImdhcCIsIm1hcmdpblRvcCIsIndvcmRCcmVhayIsImZvbnRGYW1pbHkiLCJzb3VyY2VfdXJsIiwiYnJhbmNoIiwiYWxpZ25JdGVtcyIsImNvbG9yIiwicGF0aF9pbmNsdWRlIiwicGF0aF9leGNsdWRlIiwibGFzdF9zeW5jX2F0IiwiYWN0aXZlIiwibG9nIiwic3RhdGUiLCJ0b3RhbCIsIk1hdGgiLCJyb3VuZCIsImRvbmUiLCJjaGVja0NvdW50IiwibGFzdENoZWNrZWRBdCIsInRpbWUiLCJjdXJyZW50RmlsZSIsIm1hcCIsIml0ZW0iLCJpbmRleCIsImZpbGUiLCJ0YWIiLCJpZCIsImxhYmVsIiwidHlwZSIsInBjdCIsImJhY2tncm91bmQiLCJ3aWR0aCIsInNsaWNlIiwicGFnZSIsInRpdGxlIiwicGF0aCIsImdyYXBoRGF0YSIsImdyYXBoTG9hZGluZyIsIm5vZGUiLCJmaWxlbmFtZSIsInJhd1BhZ2UiLCJyYXdSZWFkIiwicmVzdWx0IiwiaXRlbXMiLCJjb250ZW50Iiwic2NvcmUiLCJ0b0ZpeGVkIiwic25pcHBldCIsInNob3dBZGREb2MiLCJhZGREb2NUYWIiLCJjdXJyZW50IiwiY2xpY2siLCJwcmV2ZW50RGVmYXVsdCIsImFsbCIsIkFycmF5IiwiZnJvbSIsImRhdGFUcmFuc2ZlciIsImZpbGVzIiwiYWxsb3dlZCIsImZpbHRlciIsImYiLCJ0ZXN0IiwicmVqZWN0ZWQiLCJ3YXJuaW5nIiwicHJldiIsImkiLCJzaXplIiwiXyIsImoiLCJkb2MiLCJ2IiwiZCIsInRyaW0iLCJldmVyeSIsInRhcmdldCIsInZhbHVlIiwiX2MiXSwiaWdub3JlTGlzdCI6W10sInNvdXJjZXMiOlsid2lraS1kZXRhaWwtdmlldy50c3giXSwic291cmNlc0NvbnRlbnQiOlsiLyoqXG4gKiBXaWtpRGV0YWlsVmlldyDigJTigJQgV2lraSDor6bmg4Xop4blm77vvIjmpoLop4ggLyDlm77osLEgLyDpobXpnaIgLyDmkJzntKIg5Zub5LiqIFRhYiArIOa3u+WKoOaWh+ahoyBNb2RhbO+8ieOAglxuICog5YWo6YOo5pWw5o2u5LiO5Zue6LCD5p2l6IeqIHVzZVdpa2lTb3VyY2VzIOeahOi/lOWbnuWvueixoe+8jOe7hOS7tuWPquWBmua4suafk+OAglxuICovXG5pbXBvcnQgeyB1c2VTdGF0ZSB9IGZyb20gJ3JlYWN0JztcbmltcG9ydCB7IHVzZVRyYW5zbGF0aW9uIH0gZnJvbSAncmVhY3QtaTE4bmV4dCc7XG5pbXBvcnQge1xuICBBbGVydCxcbiAgQnV0dG9uLFxuICBDYXJkLFxuICBJbnB1dCxcbiAgTWV0cmljc0JvYXJkLFxuICBNb2RhbCxcbiAgUHJvZ3Jlc3MsXG4gIFNlYXJjaEJveCxcbiAgU3RhdHVzVGlwLFxuICBUYWJQYW5lbCxcbiAgVGFicyxcbiAgVGFnLFxuICBUZXh0LFxufSBmcm9tICd0ZWEtY29tcG9uZW50JztcbmltcG9ydCB7XG4gIEFycm93TGVmdEljb24sXG4gIEF0dGFjaEljb24sXG4gIEJvb2tzSWNvbixcbiAgQ2hhcnRCYXJJY29uLFxuICBDaGVja0NpcmNsZUljb24sXG4gIENoZWNrSWNvbixcbiAgQ2xvc2VDaXJjbGVJY29uLFxuICBDbG9zZUljb24sXG4gIEZpbGVJY29uLFxuICBMYXllcnNJY29uIGFzIEFyY2hpdGVjdHVyZUljb24sXG4gIExvYWRpbmdJY29uLFxuICBSZWZyZXNoSWNvbixcbiAgU2VhcmNoSWNvbixcbiAgU3Rhckljb24sXG59IGZyb20gJ3RlYS1pY29ucy1yZWFjdCc7XG5pbXBvcnQgeyBrbm93bGVkZ2VBcGksIHBvbGxXaWtpU3RhdHVzIH0gZnJvbSAnQC9saWIvYXBpL2tub3dsZWRnZS1hcGknO1xuaW1wb3J0IHsgdGVhIH0gZnJvbSAnQC9saWIvdGVhLWJyaWRnZSc7XG5pbXBvcnQge1xuICBXSUtJX0FMTE9XRURfRklMRV9SRSxcbiAgVFlQRV9DT0xPUlMsXG4gIFRZUEVfQ09MT1JfRkFMTEJBQ0ssXG4gIGZvcm1hdFNob3J0VGltZSxcbiAgdHlwZSBEZXRhaWxUYWIsXG59IGZyb20gJy4uL2NvbnN0YW50cy93aWtpLWNvbnN0YW50cyc7XG5pbXBvcnQgeyBXaWtpU3RhdHVzQmFkZ2UgfSBmcm9tICcuL3dpa2ktdWknO1xuaW1wb3J0IHsgR3JhcGhUYWJDb250ZW50LCBQYWdlc1RhYkNvbnRlbnQgfSBmcm9tICcuL3dpa2ktZGV0YWlsLWNvbXBvbmVudHMnO1xuaW1wb3J0IHR5cGUgeyBXaWtpU291cmNlc1N0b3JlIH0gZnJvbSAnLi4vaG9va3MvdXNlV2lraVNvdXJjZXMnO1xuXG5leHBvcnQgZnVuY3Rpb24gV2lraURldGFpbFZpZXcoeyBzdG9yZSB9OiB7IHN0b3JlOiBXaWtpU291cmNlc1N0b3JlIH0pIHtcbiAgY29uc3QgeyB0IH0gPSB1c2VUcmFuc2xhdGlvbigpO1xuICBjb25zdCB7XG4gICAgc291cmNlcyxcbiAgICBzZWxlY3RlZFdpa2lJZCxcbiAgICBzZXRTdWJWaWV3LFxuICAgIGZldGNoU291cmNlcyxcbiAgICBzZXRTaG93QWRkRG9jLFxuICAgIHNldEFkZERvY1RhYixcbiAgICBoYW5kbGVJbmdlc3QsXG4gICAgaW5nZXN0QnVzeSxcbiAgICBkaXNwbGF5SW5nZXN0U3RhdGUsXG4gICAgc2V0SW5nZXN0U3RhdGUsXG4gICAgYWN0aXZlVGFiLFxuICAgIHNldEFjdGl2ZVRhYixcbiAgICBwYWdlcyxcbiAgICB0eXBlcyxcbiAgICB0eXBlQ291bnRzLFxuICAgIGVkZ2VDb3VudCxcbiAgICBoYW5kbGVSZWFkUGFnZSxcbiAgICBmaWx0ZXJlZFBhZ2VzLFxuICAgIHBhZ2VUeXBlRmlsdGVyLFxuICAgIHNldFBhZ2VUeXBlRmlsdGVyLFxuICAgIHNlbGVjdGVkUGFnZSxcbiAgICByZWFkTG9hZGluZyxcbiAgICBkaXNwbGF5Q29udGVudCxcbiAgICBtZXRhZGF0YSxcbiAgICByYXdSZWZyZXNoS2V5LFxuICAgIGhhbmRsZURlbGV0ZVBhZ2UsXG4gICAgaGFuZGxlRGVsZXRlUmF3LFxuICAgIHNldFNlbGVjdGVkUGFnZSxcbiAgICBzZXRSZWFkQ29udGVudCxcbiAgICBzZXRSZWFkTG9hZGluZyxcbiAgICBzZWFyY2hRdWVyeSxcbiAgICBzZXRTZWFyY2hRdWVyeSxcbiAgICBoYW5kbGVTZWFyY2gsXG4gICAgc2VhcmNoaW5nLFxuICAgIHNlYXJjaFJlc3VsdHMsXG4gICAgcGVuZGluZ0ZpbGVzLFxuICAgIHNldFBlbmRpbmdGaWxlcyxcbiAgICB1cGxvYWRQcm9ncmVzcyxcbiAgICBzdWJtaXR0aW5nLFxuICAgIG1kRG9jcyxcbiAgICBzZXRNZERvY3MsXG4gICAgaGFuZGxlVXBsb2FkTWRCYXRjaCxcbiAgICBoYW5kbGVCYXRjaFVwbG9hZCxcbiAgICBmaWxlSW5wdXRSZWYsXG4gIH0gPSBzdG9yZTtcblxuICBjb25zdCBzb3VyY2UgPSBzb3VyY2VzLmZpbmQoKHMpID0+IHMud2lraV9pZCA9PT0gc2VsZWN0ZWRXaWtpSWQpO1xuICBjb25zdCB3aWtpTmFtZSA9IHNvdXJjZT8ubmFtZSA/PyAnJztcbiAgY29uc3QgaXNHaXRTb3VyY2UgPSBzb3VyY2U/LnNvdXJjZV90eXBlID09PSAnZ2l0JztcbiAgY29uc3QgW3N5bmNpbmcsIHNldFN5bmNpbmddID0gdXNlU3RhdGUoZmFsc2UpO1xuXG4gIC8qKiDmiYvliqjlkIzmraUgR2l0IOa6kO+8muinpuWPkSBzeW5jIOKGkiDlkI7lj7Dova7or6LliLAgcmVhZHkvZmFpbGVkIOWGjeWIt+aWsOW5tuaPkOekuu+8iGZpcmUtYW5kLWZvcmdldO+8jOS4jeiuvuWbuuWumuefrei2heaXtu+8ieOAgiAqL1xuICBjb25zdCBoYW5kbGVTeW5jID0gYXN5bmMgKCkgPT4ge1xuICAgIGlmICghc2VsZWN0ZWRXaWtpSWQgfHwgIWlzR2l0U291cmNlKSByZXR1cm47XG4gICAgc2V0U3luY2luZyh0cnVlKTtcbiAgICB0cnkge1xuICAgICAgYXdhaXQga25vd2xlZGdlQXBpLndpa2kuc3luYyhzZWxlY3RlZFdpa2lJZCk7XG4gICAgICB0ZWEubm90aWZ5LnN1Y2Nlc3ModCgnd2lraS5ub3RpZnkuc3luY2VkJykpO1xuICAgICAgZmV0Y2hTb3VyY2VzKCk7XG4gICAgfSBjYXRjaCAoZTogdW5rbm93bikge1xuICAgICAgLy8gNDA5IGJ1c3kg6KGo56S65bey5pyJ5ZCM5q2l5Lu75Yqh5Zyo6LeR77yM6KeG5Li65q2j5bi477yI5bey5byA5aeL77yJ77yM5LiN5b2T5L2c5aSx6LSlXG4gICAgICBjb25zdCBjb2RlID0gKGUgYXMgeyBjb2RlPzogbnVtYmVyIH0gfCBudWxsKT8uY29kZTtcbiAgICAgIGlmIChjb2RlID09PSA0MDkpIHtcbiAgICAgICAgdGVhLm5vdGlmeS5zdWNjZXNzKHQoJ3dpa2kubm90aWZ5LnN5bmNlZCcpKTtcbiAgICAgICAgZmV0Y2hTb3VyY2VzKCk7XG4gICAgICAgIHNldFN5bmNpbmcoZmFsc2UpO1xuICAgICAgICByZXR1cm47XG4gICAgICB9XG4gICAgICB0ZWEubm90aWZ5LmVycm9yKGUgaW5zdGFuY2VvZiBFcnJvciA/IGUubWVzc2FnZSA6IFN0cmluZyhlKSk7XG4gICAgICBzZXRTeW5jaW5nKGZhbHNlKTtcbiAgICAgIHJldHVybjtcbiAgICB9XG4gICAgLy8g5ZCO5Y+w6L2u6K+i5ZCM5q2l54q25oCB5YiwIHJlYWR5L2ZhaWxlZOOAgmdpdCDmupDpgJrluLjopoHmi4nlj5YgKyDplb/ml7bpl7QgaW5nZXN077yMXG4gICAgLy8g5Zug5q2k55So6L6D6ZW/56qX5Y+j77yIMTAg5YiG6ZKf77yJ77yM5LiU5aSx6LSl77yIc3RhdHVzPWZhaWxlZO+8ieaJjeaPkOekuuWksei0pe+8m1xuICAgIC8vIOi2heaXtuWPquaPkOekulwi5LuN5Zyo5ZCM5q2lXCLvvIzkuI3or6/miqXlpLHotKXjgILlrozmiJDlkI7liLfmlrDliJfooajjgIJcbiAgICBwb2xsV2lraVN0YXR1cyhzZWxlY3RlZFdpa2lJZCwgMzAwLCAyMDAwKVxuICAgICAgLnRoZW4oKGRldGFpbCkgPT4ge1xuICAgICAgICBpZiAoZGV0YWlsLnN0YXR1cyA9PT0gJ2ZhaWxlZCcpIHtcbiAgICAgICAgICB0ZWEubm90aWZ5LmVycm9yKHQoJ3dpa2kubm90aWZ5LnN5bmNGYWlsZWQnKSk7XG4gICAgICAgIH0gZWxzZSB7XG4gICAgICAgICAgdGVhLm5vdGlmeS5zdWNjZXNzKHQoJ3dpa2kubm90aWZ5LnN5bmNDb21wbGV0ZScpKTtcbiAgICAgICAgfVxuICAgICAgICBmZXRjaFNvdXJjZXMoKTtcbiAgICAgIH0pXG4gICAgICAuY2F0Y2goKCkgPT4ge1xuICAgICAgICAvLyDotoXml7bvvJrlkI7lj7Dlj6/og73ku43lnKjmi4nlj5YvaW5nZXN077yM5LiN6K+v5oql5aSx6LSl77yM5LuF5o+Q56S65Y675Yi35paw5p+l55yLXG4gICAgICAgIHRlYS5ub3RpZnkuaW5mbyh0KCd3aWtpLm5vdGlmeS5zeW5jUnVubmluZycpKTtcbiAgICAgICAgZmV0Y2hTb3VyY2VzKCk7XG4gICAgICB9KVxuICAgICAgLmZpbmFsbHkoKCkgPT4gc2V0U3luY2luZyhmYWxzZSkpO1xuICB9O1xuXG4gIC8vIOmAieS4rSBXaWtpIOW3suS4jeWtmOWcqO+8iOiiq+WIoOmZpOaIluWIt+aWsOWksei0pe+8ieaXtue7meWHuuWPr+i/lOWbnueahOepuuaAge+8jOmBv+WFjeatu+iDoeWQjFxuICBpZiAoIXNvdXJjZSkge1xuICAgIHJldHVybiAoXG4gICAgICA8Q2FyZD5cbiAgICAgICAgPENhcmQuQm9keT5cbiAgICAgICAgICA8QnV0dG9uXG4gICAgICAgICAgICB0eXBlPVwidGV4dFwiXG4gICAgICAgICAgICBvbkNsaWNrPXsoKSA9PiB7XG4gICAgICAgICAgICAgIGZldGNoU291cmNlcygpO1xuICAgICAgICAgICAgICBzZXRTdWJWaWV3KCdsaXN0Jyk7XG4gICAgICAgICAgICB9fVxuICAgICAgICAgID5cbiAgICAgICAgICAgIDxBcnJvd0xlZnRJY29uIHNpemU9ezEyfSAvPiB7dCgnd2lraS5icmVhZGNydW1iJyl9XG4gICAgICAgICAgPC9CdXR0b24+XG4gICAgICAgICAgPFN0YXR1c1RpcCBzdGF0dXM9XCJlbXB0eVwiIGVtcHR5VGV4dD17dCgnd2lraS5kZXRhaWwubm90Rm91bmQnKX0gLz5cbiAgICAgICAgPC9DYXJkLkJvZHk+XG4gICAgICA8L0NhcmQ+XG4gICAgKTtcbiAgfVxuXG4gIHJldHVybiAoXG4gICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtcm9vdFwiPlxuICAgICAgPENhcmQ+XG4gICAgICAgIDxDYXJkLkJvZHkgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLWhlYWRlci1ib2R5XCI+XG4gICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtYnJlYWRjcnVtYlwiPlxuICAgICAgICAgICAgPEJ1dHRvblxuICAgICAgICAgICAgICB0eXBlPVwibGlua1wiXG4gICAgICAgICAgICAgIG9uQ2xpY2s9eygpID0+IHtcbiAgICAgICAgICAgICAgICBmZXRjaFNvdXJjZXMoKTtcbiAgICAgICAgICAgICAgICBzZXRTdWJWaWV3KCdsaXN0Jyk7XG4gICAgICAgICAgICAgIH19XG4gICAgICAgICAgICA+XG4gICAgICAgICAgICAgIDxBcnJvd0xlZnRJY29uIHNpemU9ezEyfSAvPiB7dCgnd2lraS5icmVhZGNydW1iJyl9XG4gICAgICAgICAgICA8L0J1dHRvbj5cbiAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1icmVhZGNydW1iLXNlcFwiPi88L3NwYW4+XG4gICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtYnJlYWRjcnVtYi1jdXJyZW50XCI+e3dpa2lOYW1lfTwvc3Bhbj5cbiAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1oZWFkZXItcm93XCI+XG4gICAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1oZWFkZXItaW5mb1wiPlxuICAgICAgICAgICAgICA8Qm9va3NJY29uIHNpemU9ezIwfSAvPlxuICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtdGl0bGVcIj57d2lraU5hbWV9PC9zcGFuPlxuICAgICAgICAgICAgICB7c291cmNlICYmIDxXaWtpU3RhdHVzQmFkZ2Ugc3RhdHVzPXtzb3VyY2Uuc3RhdHVzfSAvPn1cbiAgICAgICAgICAgIDwvZGl2PlxuICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtaGVhZGVyLWFjdGlvbnNcIj5cbiAgICAgICAgICAgICAgPEJ1dHRvblxuICAgICAgICAgICAgICAgIHR5cGU9XCJ0ZXh0XCJcbiAgICAgICAgICAgICAgICBvbkNsaWNrPXsoKSA9PiB7XG4gICAgICAgICAgICAgICAgICBzZXRTaG93QWRkRG9jKHRydWUpO1xuICAgICAgICAgICAgICAgICAgc2V0QWRkRG9jVGFiKCdmaWxlJyk7XG4gICAgICAgICAgICAgICAgfX1cbiAgICAgICAgICAgICAgPlxuICAgICAgICAgICAgICAgIDxBdHRhY2hJY29uIHNpemU9ezE0fSAvPiB7dCgnd2lraS5kZXRhaWwuYWRkJyl9XG4gICAgICAgICAgICAgIDwvQnV0dG9uPlxuICAgICAgICAgICAgICB7aXNHaXRTb3VyY2UgJiYgKFxuICAgICAgICAgICAgICAgIDxCdXR0b25cbiAgICAgICAgICAgICAgICAgIHR5cGU9XCJ0ZXh0XCJcbiAgICAgICAgICAgICAgICAgIG9uQ2xpY2s9eygpID0+IHZvaWQgaGFuZGxlU3luYygpfVxuICAgICAgICAgICAgICAgICAgZGlzYWJsZWQ9e3N5bmNpbmcgfHwgaW5nZXN0QnVzeX1cbiAgICAgICAgICAgICAgICAgIGxvYWRpbmc9e3N5bmNpbmd9XG4gICAgICAgICAgICAgICAgPlxuICAgICAgICAgICAgICAgICAgPFJlZnJlc2hJY29uIHNpemU9ezE0fSAvPnsnICd9XG4gICAgICAgICAgICAgICAgICB7c3luY2luZyA/IHQoJ3dpa2kuZGV0YWlsLnN5bmNpbmcnKSA6IHQoJ3dpa2kuZGV0YWlsLnN5bmMnKX1cbiAgICAgICAgICAgICAgICA8L0J1dHRvbj5cbiAgICAgICAgICAgICAgKX1cbiAgICAgICAgICAgICAgPEJ1dHRvblxuICAgICAgICAgICAgICAgIHR5cGU9XCJwcmltYXJ5XCJcbiAgICAgICAgICAgICAgICBvbkNsaWNrPXsoKSA9PiBoYW5kbGVJbmdlc3Qoc2VsZWN0ZWRXaWtpSWQpfVxuICAgICAgICAgICAgICAgIGRpc2FibGVkPXtpbmdlc3RCdXN5fVxuICAgICAgICAgICAgICAgIGxvYWRpbmc9e2luZ2VzdEJ1c3kgJiYgZGlzcGxheUluZ2VzdFN0YXRlLndpa2kgPT09IHdpa2lOYW1lfVxuICAgICAgICAgICAgICA+XG4gICAgICAgICAgICAgICAge2luZ2VzdEJ1c3kgJiYgZGlzcGxheUluZ2VzdFN0YXRlLndpa2kgPT09IHdpa2lOYW1lID8gKFxuICAgICAgICAgICAgICAgICAgdCgnd2lraS5kZXRhaWwucHJvY2Vzc2luZycpXG4gICAgICAgICAgICAgICAgKSA6IChcbiAgICAgICAgICAgICAgICAgIDw+XG4gICAgICAgICAgICAgICAgICAgIDxTdGFySWNvbiBzaXplPXsxNH0gLz4ge3QoJ3dpa2kuYWN0aW9uLmluZ2VzdCcpfVxuICAgICAgICAgICAgICAgICAgPC8+XG4gICAgICAgICAgICAgICAgKX1cbiAgICAgICAgICAgICAgPC9CdXR0b24+XG4gICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cIl9kZXRhaWwtbWV0YS1yb3dcIj5cbiAgICAgICAgICAgIDxzcGFuPnt0KCd3aWtpLmRldGFpbC5wYWdlcycsIHsgY291bnQ6IHBhZ2VzLmxlbmd0aCB9KX08L3NwYW4+XG4gICAgICAgICAgPC9kaXY+XG4gICAgICAgICAge2lzR2l0U291cmNlICYmIChcbiAgICAgICAgICAgIDxkaXZcbiAgICAgICAgICAgICAgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXNvdXJjZVwiXG4gICAgICAgICAgICAgIHN0eWxlPXt7IGRpc3BsYXk6ICdmbGV4JywgZmxleERpcmVjdGlvbjogJ2NvbHVtbicsIGdhcDogNiwgbWFyZ2luVG9wOiAxMCB9fVxuICAgICAgICAgICAgPlxuICAgICAgICAgICAgICA8VGV4dCB0aGVtZT1cImxhYmVsXCI+XG4gICAgICAgICAgICAgICAge3QoJ3dpa2kuZGV0YWlsLnNvdXJjZScpfToge3QoJ3dpa2kuc291cmNlLmdpdCcpfVxuICAgICAgICAgICAgICA8L1RleHQ+XG4gICAgICAgICAgICAgIDxUZXh0XG4gICAgICAgICAgICAgICAgdGhlbWU9XCJ3ZWFrXCJcbiAgICAgICAgICAgICAgICBzdHlsZT17eyB3b3JkQnJlYWs6ICdicmVhay1hbGwnLCBmb250RmFtaWx5OiAnQ29uc29sYXMsIE1vbmFjbywgbW9ub3NwYWNlJyB9fVxuICAgICAgICAgICAgICA+XG4gICAgICAgICAgICAgICAge3NvdXJjZS5zb3VyY2VfdXJsID8/ICfigJQnfVxuICAgICAgICAgICAgICAgIHtzb3VyY2UuYnJhbmNoID8gYCBAICR7c291cmNlLmJyYW5jaH1gIDogJyd9XG4gICAgICAgICAgICAgIDwvVGV4dD5cbiAgICAgICAgICAgICAgPGRpdlxuICAgICAgICAgICAgICAgIHN0eWxlPXt7XG4gICAgICAgICAgICAgICAgICBkaXNwbGF5OiAnaW5saW5lLWZsZXgnLFxuICAgICAgICAgICAgICAgICAgYWxpZ25JdGVtczogJ2NlbnRlcicsXG4gICAgICAgICAgICAgICAgICBnYXA6IDEyLFxuICAgICAgICAgICAgICAgICAgY29sb3I6ICd2YXIoLS10ZWEtY29sb3ItdGV4dC10ZXJ0aWFyeSknLFxuICAgICAgICAgICAgICAgIH19XG4gICAgICAgICAgICAgID5cbiAgICAgICAgICAgICAgICA8c3Bhbj5cbiAgICAgICAgICAgICAgICAgIHt0KCd3aWtpLmRldGFpbC5wYXRoSW5jbHVkZScpfTp7JyAnfVxuICAgICAgICAgICAgICAgICAge3NvdXJjZS5wYXRoX2luY2x1ZGVcbiAgICAgICAgICAgICAgICAgICAgPyBgLyR7c291cmNlLnBhdGhfaW5jbHVkZX0vYFxuICAgICAgICAgICAgICAgICAgICA6IHQoJ3dpa2kuZGV0YWlsLnBhdGhJbmNsdWRlLmRlZmF1bHQnKX1cbiAgICAgICAgICAgICAgICA8L3NwYW4+XG4gICAgICAgICAgICAgICAge3NvdXJjZS5wYXRoX2V4Y2x1ZGUgJiYgKFxuICAgICAgICAgICAgICAgICAgPHNwYW4+XG4gICAgICAgICAgICAgICAgICAgIHt0KCd3aWtpLmRldGFpbC5wYXRoRXhjbHVkZScpfTogL3tzb3VyY2UucGF0aF9leGNsdWRlfS9cbiAgICAgICAgICAgICAgICAgIDwvc3Bhbj5cbiAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgPFRleHQgdGhlbWU9XCJ3ZWFrXCI+XG4gICAgICAgICAgICAgICAge3QoJ3dpa2kuZGV0YWlsLmxhc3RTeW5jQXQnKX06IHtmb3JtYXRTaG9ydFRpbWUoc291cmNlLmxhc3Rfc3luY19hdCl9XG4gICAgICAgICAgICAgIDwvVGV4dD5cbiAgICAgICAgICAgIDwvZGl2PlxuICAgICAgICAgICl9XG4gICAgICAgIDwvQ2FyZC5Cb2R5PlxuICAgICAgPC9DYXJkPlxuXG4gICAgICB7KGRpc3BsYXlJbmdlc3RTdGF0ZS5hY3RpdmUgfHwgZGlzcGxheUluZ2VzdFN0YXRlLmxvZy5sZW5ndGggPiAwKSAmJlxuICAgICAgICBkaXNwbGF5SW5nZXN0U3RhdGUud2lraSA9PT0gd2lraU5hbWUgJiYgKFxuICAgICAgICAgIDxDYXJkIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1pbmdlc3QtY2FyZFwiPlxuICAgICAgICAgICAgPENhcmQuQm9keT5cbiAgICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtaW5nZXN0XCI+XG4gICAgICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtaW5nZXN0LWhlYWRcIj5cbiAgICAgICAgICAgICAgICAgIDxUZXh0IGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1pbmdlc3QtdGl0bGVcIj5cbiAgICAgICAgICAgICAgICAgICAge2Rpc3BsYXlJbmdlc3RTdGF0ZS5hY3RpdmUgPyAoXG4gICAgICAgICAgICAgICAgICAgICAgPExvYWRpbmdJY29uIHNpemU9ezE0fSAvPlxuICAgICAgICAgICAgICAgICAgICApIDogKFxuICAgICAgICAgICAgICAgICAgICAgIDxDaGVja0NpcmNsZUljb24gc2l6ZT17MTR9IC8+XG4gICAgICAgICAgICAgICAgICAgICl9eycgJ31cbiAgICAgICAgICAgICAgICAgICAge3QoJ3dpa2kuZGV0YWlsLmluZ2VzdFRpdGxlJywgeyBuYW1lOiBkaXNwbGF5SW5nZXN0U3RhdGUud2lraSB9KX1cbiAgICAgICAgICAgICAgICAgIDwvVGV4dD5cbiAgICAgICAgICAgICAgICAgIHshZGlzcGxheUluZ2VzdFN0YXRlLmFjdGl2ZSAmJiAoXG4gICAgICAgICAgICAgICAgICAgIDxCdXR0b25cbiAgICAgICAgICAgICAgICAgICAgICB0eXBlPVwidGV4dFwiXG4gICAgICAgICAgICAgICAgICAgICAgb25DbGljaz17KCkgPT4gc2V0SW5nZXN0U3RhdGUoKHN0YXRlKSA9PiAoeyAuLi5zdGF0ZSwgbG9nOiBbXSB9KSl9XG4gICAgICAgICAgICAgICAgICAgID5cbiAgICAgICAgICAgICAgICAgICAgICB7dCgnd2lraS5kZXRhaWwuY2xlYXInKX1cbiAgICAgICAgICAgICAgICAgICAgPC9CdXR0b24+XG4gICAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgIDwvZGl2PlxuICAgICAgICAgICAgICAgIHtkaXNwbGF5SW5nZXN0U3RhdGUudG90YWwgPiAwICYmIChcbiAgICAgICAgICAgICAgICAgIDw+XG4gICAgICAgICAgICAgICAgICAgIDxQcm9ncmVzc1xuICAgICAgICAgICAgICAgICAgICAgIHBlcmNlbnQ9e01hdGgucm91bmQoXG4gICAgICAgICAgICAgICAgICAgICAgICAoZGlzcGxheUluZ2VzdFN0YXRlLmRvbmUgLyBkaXNwbGF5SW5nZXN0U3RhdGUudG90YWwpICogMTAwLFxuICAgICAgICAgICAgICAgICAgICAgICl9XG4gICAgICAgICAgICAgICAgICAgIC8+XG4gICAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLWluZ2VzdC1tZXRhXCI+XG4gICAgICAgICAgICAgICAgICAgICAgPFRleHQgdGhlbWU9XCJsYWJlbFwiPntkaXNwbGF5SW5nZXN0U3RhdGUuZGV0YWlsfTwvVGV4dD5cbiAgICAgICAgICAgICAgICAgICAgICA8VGV4dCB0aGVtZT1cImxhYmVsXCI+XG4gICAgICAgICAgICAgICAgICAgICAgICB7ZGlzcGxheUluZ2VzdFN0YXRlLmRvbmV9L3tkaXNwbGF5SW5nZXN0U3RhdGUudG90YWx9XG4gICAgICAgICAgICAgICAgICAgICAgPC9UZXh0PlxuICAgICAgICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgICAgICAge2Rpc3BsYXlJbmdlc3RTdGF0ZS5jaGVja0NvdW50ID4gMCAmJiAoXG4gICAgICAgICAgICAgICAgICAgICAgPFRleHQgdGhlbWU9XCJsYWJlbFwiPlxuICAgICAgICAgICAgICAgICAgICAgICAge3QoJ3dpa2kuZGV0YWlsLnF1ZXJ5Q291bnQnLCB7IGNvdW50OiBkaXNwbGF5SW5nZXN0U3RhdGUuY2hlY2tDb3VudCB9KX1cbiAgICAgICAgICAgICAgICAgICAgICAgIHtkaXNwbGF5SW5nZXN0U3RhdGUubGFzdENoZWNrZWRBdFxuICAgICAgICAgICAgICAgICAgICAgICAgICA/IHQoJ3dpa2kuZGV0YWlsLmxhc3RRdWVyeScsIHsgdGltZTogZGlzcGxheUluZ2VzdFN0YXRlLmxhc3RDaGVja2VkQXQgfSlcbiAgICAgICAgICAgICAgICAgICAgICAgICAgOiAnJ31cbiAgICAgICAgICAgICAgICAgICAgICA8L1RleHQ+XG4gICAgICAgICAgICAgICAgICAgICl9XG4gICAgICAgICAgICAgICAgICA8Lz5cbiAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgIHtkaXNwbGF5SW5nZXN0U3RhdGUuYWN0aXZlICYmIGRpc3BsYXlJbmdlc3RTdGF0ZS5jdXJyZW50RmlsZSAmJiAoXG4gICAgICAgICAgICAgICAgICA8VGV4dCB0aGVtZT1cImxhYmVsXCIgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLWluZ2VzdC1maWxlXCI+XG4gICAgICAgICAgICAgICAgICAgIDxGaWxlSWNvbiBzaXplPXsxMn0gLz4ge2Rpc3BsYXlJbmdlc3RTdGF0ZS5jdXJyZW50RmlsZX1cbiAgICAgICAgICAgICAgICAgIDwvVGV4dD5cbiAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgIHtkaXNwbGF5SW5nZXN0U3RhdGUubG9nLmxlbmd0aCA+IDAgJiYgKFxuICAgICAgICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtaW5nZXN0LWxvZ1wiPlxuICAgICAgICAgICAgICAgICAgICB7ZGlzcGxheUluZ2VzdFN0YXRlLmxvZy5tYXAoKGl0ZW0sIGluZGV4KSA9PiAoXG4gICAgICAgICAgICAgICAgICAgICAgPGRpdiBrZXk9e2Ake2l0ZW0uZmlsZX0tJHtpbmRleH1gfSBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtaW5nZXN0LWxvZy1pdGVtXCI+XG4gICAgICAgICAgICAgICAgICAgICAgICB7aXRlbS5zdGF0dXMgPT09ICdkb25lJyA/IChcbiAgICAgICAgICAgICAgICAgICAgICAgICAgPENoZWNrQ2lyY2xlSWNvbiBzaXplPXsxMn0gLz5cbiAgICAgICAgICAgICAgICAgICAgICAgICkgOiAoXG4gICAgICAgICAgICAgICAgICAgICAgICAgIDxDbG9zZUNpcmNsZUljb24gc2l6ZT17MTJ9IC8+XG4gICAgICAgICAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgICAgICAgICAgPHNwYW4gY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLWluZ2VzdC1sb2ctZmlsZVwiPntpdGVtLmZpbGV9PC9zcGFuPlxuICAgICAgICAgICAgICAgICAgICAgICAge2l0ZW0uZXJyb3IgJiYgKFxuICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtaW5nZXN0LWxvZy1lcnJvclwiPntpdGVtLmVycm9yfTwvc3Bhbj5cbiAgICAgICAgICAgICAgICAgICAgICAgICl9XG4gICAgICAgICAgICAgICAgICAgICAgPC9kaXY+XG4gICAgICAgICAgICAgICAgICAgICkpfVxuICAgICAgICAgICAgICAgICAgPC9kaXY+XG4gICAgICAgICAgICAgICAgKX1cbiAgICAgICAgICAgICAgPC9kaXY+XG4gICAgICAgICAgICA8L0NhcmQuQm9keT5cbiAgICAgICAgICA8L0NhcmQ+XG4gICAgICAgICl9XG5cbiAgICAgIDxUYWJzXG4gICAgICAgIGFjdGl2ZUlkPXthY3RpdmVUYWJ9XG4gICAgICAgIG9uQWN0aXZlPXsodGFiKSA9PiBzZXRBY3RpdmVUYWIodGFiLmlkIGFzIERldGFpbFRhYil9XG4gICAgICAgIGRpc2FibGVUYWJTY3JvbGxpbmdcbiAgICAgICAgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXRhYnNcIlxuICAgICAgICB0YWJzPXtbXG4gICAgICAgICAge1xuICAgICAgICAgICAgaWQ6ICdvdmVydmlldycsXG4gICAgICAgICAgICBsYWJlbDogKFxuICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtdGFiLWxhYmVsXCI+XG4gICAgICAgICAgICAgICAgPENoYXJ0QmFySWNvbiBzaXplPXsxNH0gLz5cbiAgICAgICAgICAgICAgICB7dCgnd2lraS5kZXRhaWwudGFiLm92ZXJ2aWV3Jyl9XG4gICAgICAgICAgICAgIDwvc3Bhbj5cbiAgICAgICAgICAgICksXG4gICAgICAgICAgfSxcbiAgICAgICAgICB7XG4gICAgICAgICAgICBpZDogJ2dyYXBoJyxcbiAgICAgICAgICAgIGxhYmVsOiAoXG4gICAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC10YWItbGFiZWxcIj5cbiAgICAgICAgICAgICAgICA8QXJjaGl0ZWN0dXJlSWNvbiBzaXplPXsxNH0gLz5cbiAgICAgICAgICAgICAgICB7dCgnd2lraS5kZXRhaWwudGFiLmdyYXBoJyl9XG4gICAgICAgICAgICAgIDwvc3Bhbj5cbiAgICAgICAgICAgICksXG4gICAgICAgICAgfSxcbiAgICAgICAgICB7XG4gICAgICAgICAgICBpZDogJ3BhZ2VzJyxcbiAgICAgICAgICAgIGxhYmVsOiAoXG4gICAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC10YWItbGFiZWxcIj5cbiAgICAgICAgICAgICAgICA8RmlsZUljb24gc2l6ZT17MTR9IC8+XG4gICAgICAgICAgICAgICAge3QoJ3dpa2kuZGV0YWlsLnRhYi5wYWdlcycpfVxuICAgICAgICAgICAgICA8L3NwYW4+XG4gICAgICAgICAgICApLFxuICAgICAgICAgIH0sXG4gICAgICAgICAge1xuICAgICAgICAgICAgaWQ6ICdzZWFyY2gnLFxuICAgICAgICAgICAgbGFiZWw6IChcbiAgICAgICAgICAgICAgPHNwYW4gY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXRhYi1sYWJlbFwiPlxuICAgICAgICAgICAgICAgIDxTZWFyY2hJY29uIHNpemU9ezE0fSAvPlxuICAgICAgICAgICAgICAgIHt0KCd3aWtpLmRldGFpbC50YWIuc2VhcmNoJyl9XG4gICAgICAgICAgICAgIDwvc3Bhbj5cbiAgICAgICAgICAgICksXG4gICAgICAgICAgfSxcbiAgICAgICAgXX1cbiAgICAgID5cbiAgICAgICAgPFRhYlBhbmVsIGlkPVwib3ZlcnZpZXdcIj5cbiAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1vdmVydmlld1wiPlxuICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtb3ZlcnZpZXctc3RhdHNcIj5cbiAgICAgICAgICAgICAgPE1ldHJpY3NCb2FyZCB0aXRsZT17dCgnd2lraS5kZXRhaWwub3ZlcnZpZXcudG90YWxQYWdlcycpfSB2YWx1ZT17cGFnZXMubGVuZ3RofSAvPlxuICAgICAgICAgICAgICA8TWV0cmljc0JvYXJkIHRpdGxlPXt0KCd3aWtpLmRldGFpbC5vdmVydmlldy5wYWdlVHlwZXMnKX0gdmFsdWU9e3R5cGVzLmxlbmd0aH0gLz5cbiAgICAgICAgICAgICAgPE1ldHJpY3NCb2FyZCB0aXRsZT17dCgnd2lraS5kZXRhaWwub3ZlcnZpZXcuZWRnZXMnKX0gdmFsdWU9e2VkZ2VDb3VudH0gLz5cbiAgICAgICAgICAgIDwvZGl2PlxuICAgICAgICAgICAgPENhcmQgYm9yZGVyZWQ+XG4gICAgICAgICAgICAgIDxDYXJkLkJvZHkgdGl0bGU9e3QoJ3dpa2kuZGV0YWlsLm92ZXJ2aWV3LnR5cGVEaXN0Jyl9PlxuICAgICAgICAgICAgICAgIHt0eXBlcy5sZW5ndGggPT09IDAgPyAoXG4gICAgICAgICAgICAgICAgICA8U3RhdHVzVGlwIHN0YXR1cz1cImVtcHR5XCIgZW1wdHlUZXh0PXt0KCd3aWtpLmRldGFpbC5vdmVydmlldy5lbXB0eVBhZ2VzJyl9IC8+XG4gICAgICAgICAgICAgICAgKSA6IChcbiAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXR5cGUtZGlzdFwiPlxuICAgICAgICAgICAgICAgICAgICB7dHlwZXMubWFwKCh0eXBlKSA9PiB7XG4gICAgICAgICAgICAgICAgICAgICAgY29uc3QgY291bnQgPSB0eXBlQ291bnRzW3R5cGVdO1xuICAgICAgICAgICAgICAgICAgICAgIGNvbnN0IHBjdCA9IHBhZ2VzLmxlbmd0aCA/IE1hdGgucm91bmQoKGNvdW50IC8gcGFnZXMubGVuZ3RoKSAqIDEwMCkgOiAwO1xuICAgICAgICAgICAgICAgICAgICAgIHJldHVybiAoXG4gICAgICAgICAgICAgICAgICAgICAgICA8ZGl2IGtleT17dHlwZX0gY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXR5cGUtcm93XCI+XG4gICAgICAgICAgICAgICAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC10eXBlLWxhYmVsXCI+XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgPHNwYW5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC10eXBlLWRvdFwiXG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgICBzdHlsZT17eyBiYWNrZ3JvdW5kOiBUWVBFX0NPTE9SU1t0eXBlXSB8fCBUWVBFX0NPTE9SX0ZBTExCQUNLIH19XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgLz5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICB7dHlwZX1cbiAgICAgICAgICAgICAgICAgICAgICAgICAgPC9zcGFuPlxuICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtdHlwZS1iYXJcIj5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhblxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXR5cGUtYmFyLWZpbGxcIlxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgc3R5bGU9e3tcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgd2lkdGg6IGAke3BjdH0lYCxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgYmFja2dyb3VuZDogVFlQRV9DT0xPUlNbdHlwZV0gfHwgVFlQRV9DT0xPUl9GQUxMQkFDSyxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIH19XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgLz5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgPC9zcGFuPlxuICAgICAgICAgICAgICAgICAgICAgICAgICA8VGV4dCB0aGVtZT1cImxhYmVsXCIgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXR5cGUtY291bnRcIj5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICB7dCgnd2lraS5kZXRhaWwudHlwZVBjdCcsIHsgY291bnQsIHBjdCB9KX1cbiAgICAgICAgICAgICAgICAgICAgICAgICAgPC9UZXh0PlxuICAgICAgICAgICAgICAgICAgICAgICAgPC9kaXY+XG4gICAgICAgICAgICAgICAgICAgICAgKTtcbiAgICAgICAgICAgICAgICAgICAgfSl9XG4gICAgICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICA8L0NhcmQuQm9keT5cbiAgICAgICAgICAgIDwvQ2FyZD5cbiAgICAgICAgICAgIDxDYXJkIGJvcmRlcmVkPlxuICAgICAgICAgICAgICA8Q2FyZC5Cb2R5IHRpdGxlPXt0KCd3aWtpLmRldGFpbC5vdmVydmlldy5wYWdlTGlzdCcpfT5cbiAgICAgICAgICAgICAgICB7cGFnZXMubGVuZ3RoID09PSAwID8gKFxuICAgICAgICAgICAgICAgICAgPFN0YXR1c1RpcCBzdGF0dXM9XCJlbXB0eVwiIGVtcHR5VGV4dD17dCgnd2lraS5kZXRhaWwub3ZlcnZpZXcuZW1wdHlQYWdlTGlzdCcpfSAvPlxuICAgICAgICAgICAgICAgICkgOiAoXG4gICAgICAgICAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1vdmVydmlldy1ncmlkXCI+XG4gICAgICAgICAgICAgICAgICAgIHtwYWdlcy5zbGljZSgwLCA5KS5tYXAoKHBhZ2UpID0+IChcbiAgICAgICAgICAgICAgICAgICAgICA8YnV0dG9uXG4gICAgICAgICAgICAgICAgICAgICAgICBrZXk9eyhwYWdlIGFzIGFueSkuaWQgfHwgcGFnZS5wYXRofVxuICAgICAgICAgICAgICAgICAgICAgICAgb25DbGljaz17KCkgPT4ge1xuICAgICAgICAgICAgICAgICAgICAgICAgICBoYW5kbGVSZWFkUGFnZShwYWdlKTtcbiAgICAgICAgICAgICAgICAgICAgICAgICAgc2V0QWN0aXZlVGFiKCdwYWdlcycpO1xuICAgICAgICAgICAgICAgICAgICAgICAgfX1cbiAgICAgICAgICAgICAgICAgICAgICAgIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1vdmVydmlldy1pdGVtXCJcbiAgICAgICAgICAgICAgICAgICAgICA+XG4gICAgICAgICAgICAgICAgICAgICAgICA8c3BhblxuICAgICAgICAgICAgICAgICAgICAgICAgICBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtdHlwZS1kb3RcIlxuICAgICAgICAgICAgICAgICAgICAgICAgICBzdHlsZT17eyBiYWNrZ3JvdW5kOiBUWVBFX0NPTE9SU1twYWdlLnR5cGVdIHx8IFRZUEVfQ09MT1JfRkFMTEJBQ0sgfX1cbiAgICAgICAgICAgICAgICAgICAgICAgIC8+XG4gICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtb3ZlcnZpZXctaXRlbS10aXRsZVwiPntwYWdlLnRpdGxlfTwvc3Bhbj5cbiAgICAgICAgICAgICAgICAgICAgICA8L2J1dHRvbj5cbiAgICAgICAgICAgICAgICAgICAgKSl9XG4gICAgICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICA8L0NhcmQuQm9keT5cbiAgICAgICAgICAgIDwvQ2FyZD5cbiAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgPC9UYWJQYW5lbD5cblxuICAgICAgICA8VGFiUGFuZWwgaWQ9XCJncmFwaFwiPlxuICAgICAgICAgIDxHcmFwaFRhYkNvbnRlbnRcbiAgICAgICAgICAgIGdyYXBoRGF0YT17c3RvcmUuZ3JhcGhEYXRhfVxuICAgICAgICAgICAgZ3JhcGhMb2FkaW5nPXtzdG9yZS5ncmFwaExvYWRpbmd9XG4gICAgICAgICAgICBzZWxlY3RlZFBhZ2U9e3NlbGVjdGVkUGFnZX1cbiAgICAgICAgICAgIHJlYWRMb2FkaW5nPXtyZWFkTG9hZGluZ31cbiAgICAgICAgICAgIGRpc3BsYXlDb250ZW50PXtkaXNwbGF5Q29udGVudH1cbiAgICAgICAgICAgIG1ldGFkYXRhPXttZXRhZGF0YX1cbiAgICAgICAgICAgIG9uTm9kZUNsaWNrPXsobm9kZSkgPT4ge1xuICAgICAgICAgICAgICBjb25zdCBwYWdlID1cbiAgICAgICAgICAgICAgICBwYWdlcy5maW5kKChpdGVtKSA9PiAoKGl0ZW0gYXMgYW55KS5pZCB8fCBpdGVtLnBhdGgpID09PSBub2RlLmlkKSB8fFxuICAgICAgICAgICAgICAgICh7IHBhdGg6IG5vZGUuaWQsIHRpdGxlOiBub2RlLmxhYmVsLCB0eXBlOiBub2RlLnR5cGUgfSBhcyBhbnkpO1xuICAgICAgICAgICAgICBoYW5kbGVSZWFkUGFnZShwYWdlKTtcbiAgICAgICAgICAgIH19XG4gICAgICAgICAgICBvbkNsZWFyU2VsZWN0aW9uPXsoKSA9PiBzZXRTZWxlY3RlZFBhZ2UobnVsbCl9XG4gICAgICAgICAgLz5cbiAgICAgICAgPC9UYWJQYW5lbD5cbiAgICAgICAgPFRhYlBhbmVsIGlkPVwicGFnZXNcIj5cbiAgICAgICAgICA8UGFnZXNUYWJDb250ZW50XG4gICAgICAgICAgICBwYWdlcz17ZmlsdGVyZWRQYWdlc31cbiAgICAgICAgICAgIGFsbFBhZ2VzPXtwYWdlc31cbiAgICAgICAgICAgIHR5cGVzPXt0eXBlc31cbiAgICAgICAgICAgIHR5cGVDb3VudHM9e3R5cGVDb3VudHN9XG4gICAgICAgICAgICBwYWdlVHlwZUZpbHRlcj17cGFnZVR5cGVGaWx0ZXJ9XG4gICAgICAgICAgICBzZXRQYWdlVHlwZUZpbHRlcj17c2V0UGFnZVR5cGVGaWx0ZXJ9XG4gICAgICAgICAgICBzZWxlY3RlZFBhZ2U9e3NlbGVjdGVkUGFnZX1cbiAgICAgICAgICAgIHJlYWRMb2FkaW5nPXtyZWFkTG9hZGluZ31cbiAgICAgICAgICAgIGRpc3BsYXlDb250ZW50PXtkaXNwbGF5Q29udGVudH1cbiAgICAgICAgICAgIG1ldGFkYXRhPXttZXRhZGF0YX1cbiAgICAgICAgICAgIHdpa2lJZD17c2VsZWN0ZWRXaWtpSWR9XG4gICAgICAgICAgICByYXdSZWZyZXNoS2V5PXtyYXdSZWZyZXNoS2V5fVxuICAgICAgICAgICAgb25SZWFkUGFnZT17aGFuZGxlUmVhZFBhZ2V9XG4gICAgICAgICAgICBvbkRlbGV0ZVBhZ2U9e2hhbmRsZURlbGV0ZVBhZ2V9XG4gICAgICAgICAgICBvbkRlbGV0ZVJhdz17aGFuZGxlRGVsZXRlUmF3fVxuICAgICAgICAgICAgb25SZWFkUmF3PXsoZmlsZW5hbWUpID0+IHtcbiAgICAgICAgICAgICAgY29uc3QgcmF3UGFnZSA9IHtcbiAgICAgICAgICAgICAgICBwYXRoOiBgcmF3LyR7ZmlsZW5hbWV9YCxcbiAgICAgICAgICAgICAgICB0aXRsZTogZmlsZW5hbWUsXG4gICAgICAgICAgICAgICAgdHlwZTogJ3JhdycsXG4gICAgICAgICAgICAgIH0gYXMgYW55O1xuICAgICAgICAgICAgICBzZXRTZWxlY3RlZFBhZ2UocmF3UGFnZSk7XG4gICAgICAgICAgICAgIHNldFJlYWRDb250ZW50KCcnKTtcbiAgICAgICAgICAgICAgc2V0UmVhZExvYWRpbmcodHJ1ZSk7XG4gICAgICAgICAgICAgIGtub3dsZWRnZUFwaS53aWtpXG4gICAgICAgICAgICAgICAgLnJhd1JlYWQoc2VsZWN0ZWRXaWtpSWQsIFtmaWxlbmFtZV0pXG4gICAgICAgICAgICAgICAgLnRoZW4oKHJlc3VsdDogYW55KSA9PiBzZXRSZWFkQ29udGVudChyZXN1bHQ/Lml0ZW1zPy5bMF0/LmNvbnRlbnQgfHwgJycpKVxuICAgICAgICAgICAgICAgIC5jYXRjaCgoZXJyb3I6IGFueSkgPT4ge1xuICAgICAgICAgICAgICAgICAgc2V0UmVhZENvbnRlbnQoJycpO1xuICAgICAgICAgICAgICAgICAgdGVhLm5vdGlmeS5lcnJvcihlcnJvcj8ubWVzc2FnZSB8fCB0KCd3aWtpLm5vdGlmeS5yZWFkUmF3RmFpbGVkJykpO1xuICAgICAgICAgICAgICAgIH0pXG4gICAgICAgICAgICAgICAgLmZpbmFsbHkoKCkgPT4gc2V0UmVhZExvYWRpbmcoZmFsc2UpKTtcbiAgICAgICAgICAgIH19XG4gICAgICAgICAgLz5cbiAgICAgICAgPC9UYWJQYW5lbD5cbiAgICAgICAgPFRhYlBhbmVsIGlkPVwic2VhcmNoXCI+XG4gICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtc2VhcmNoXCI+XG4gICAgICAgICAgICA8U2VhcmNoQm94XG4gICAgICAgICAgICAgIHZhbHVlPXtzZWFyY2hRdWVyeX1cbiAgICAgICAgICAgICAgb25DaGFuZ2U9e3NldFNlYXJjaFF1ZXJ5fVxuICAgICAgICAgICAgICBvblNlYXJjaD17aGFuZGxlU2VhcmNofVxuICAgICAgICAgICAgICBwbGFjZWhvbGRlcj17dCgnd2lraS5kZXRhaWwuc2VhcmNoLnBsYWNlaG9sZGVyJyl9XG4gICAgICAgICAgICAvPlxuICAgICAgICAgICAge3NlYXJjaGluZyAmJiA8U3RhdHVzVGlwIHN0YXR1cz1cImxvYWRpbmdcIiAvPn1cbiAgICAgICAgICAgIHshc2VhcmNoaW5nICYmIHNlYXJjaFJlc3VsdHMubGVuZ3RoID4gMCAmJiAoXG4gICAgICAgICAgICAgIDw+XG4gICAgICAgICAgICAgICAgPFRleHQgdGhlbWU9XCJsYWJlbFwiPlxuICAgICAgICAgICAgICAgICAge3QoJ3dpa2kuZGV0YWlsLnNlYXJjaC5yZXN1bHRzJywgeyBjb3VudDogc2VhcmNoUmVzdWx0cy5sZW5ndGggfSl9XG4gICAgICAgICAgICAgICAgPC9UZXh0PlxuICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXNlYXJjaC1yZXN1bHRzXCI+XG4gICAgICAgICAgICAgICAgICB7c2VhcmNoUmVzdWx0cy5tYXAoKHJlc3VsdCwgaW5kZXgpID0+IChcbiAgICAgICAgICAgICAgICAgICAgPGJ1dHRvblxuICAgICAgICAgICAgICAgICAgICAgIGtleT17YCR7cmVzdWx0LnBhdGh9LSR7aW5kZXh9YH1cbiAgICAgICAgICAgICAgICAgICAgICB0eXBlPVwiYnV0dG9uXCJcbiAgICAgICAgICAgICAgICAgICAgICBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtc2VhcmNoLWl0ZW1cIlxuICAgICAgICAgICAgICAgICAgICAgIG9uQ2xpY2s9eygpID0+IHtcbiAgICAgICAgICAgICAgICAgICAgICAgIGNvbnN0IHBhZ2UgPVxuICAgICAgICAgICAgICAgICAgICAgICAgICBwYWdlcy5maW5kKChpdGVtKSA9PiAoKGl0ZW0gYXMgYW55KS5pZCB8fCBpdGVtLnBhdGgpID09PSByZXN1bHQucGF0aCkgfHxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgKHtcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICBwYXRoOiByZXN1bHQucGF0aCxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICB0aXRsZTogcmVzdWx0LnRpdGxlLFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgIHR5cGU6IHJlc3VsdC50eXBlLFxuICAgICAgICAgICAgICAgICAgICAgICAgICB9IGFzIGFueSk7XG4gICAgICAgICAgICAgICAgICAgICAgICBoYW5kbGVSZWFkUGFnZShwYWdlKTtcbiAgICAgICAgICAgICAgICAgICAgICAgIHNldEFjdGl2ZVRhYigncGFnZXMnKTtcbiAgICAgICAgICAgICAgICAgICAgICB9fVxuICAgICAgICAgICAgICAgICAgICA+XG4gICAgICAgICAgICAgICAgICAgICAgPHNwYW4gY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXNlYXJjaC1pdGVtLWhlYWRcIj5cbiAgICAgICAgICAgICAgICAgICAgICAgIDxzcGFuXG4gICAgICAgICAgICAgICAgICAgICAgICAgIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC10eXBlLWRvdFwiXG4gICAgICAgICAgICAgICAgICAgICAgICAgIHN0eWxlPXt7IGJhY2tncm91bmQ6IFRZUEVfQ09MT1JTW3Jlc3VsdC50eXBlXSB8fCBUWVBFX0NPTE9SX0ZBTExCQUNLIH19XG4gICAgICAgICAgICAgICAgICAgICAgICAvPlxuICAgICAgICAgICAgICAgICAgICAgICAgPHNwYW4gY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXNlYXJjaC1pdGVtLXRpdGxlXCI+e3Jlc3VsdC50aXRsZX08L3NwYW4+XG4gICAgICAgICAgICAgICAgICAgICAgICA8VGFnIHNpemU9XCJzbVwiPntyZXN1bHQudHlwZX08L1RhZz5cbiAgICAgICAgICAgICAgICAgICAgICAgIDxUZXh0IHRoZW1lPVwibGFiZWxcIiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtc2VhcmNoLWl0ZW0tc2NvcmVcIj5cbiAgICAgICAgICAgICAgICAgICAgICAgICAge3Jlc3VsdC5zY29yZS50b0ZpeGVkKDEpfVxuICAgICAgICAgICAgICAgICAgICAgICAgPC9UZXh0PlxuICAgICAgICAgICAgICAgICAgICAgIDwvc3Bhbj5cbiAgICAgICAgICAgICAgICAgICAgICB7cmVzdWx0LnNuaXBwZXQgJiYgKFxuICAgICAgICAgICAgICAgICAgICAgICAgPFRleHQgdGhlbWU9XCJsYWJlbFwiIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC1zZWFyY2gtaXRlbS1zbmlwcGV0XCI+XG4gICAgICAgICAgICAgICAgICAgICAgICAgIHtyZXN1bHQuc25pcHBldH1cbiAgICAgICAgICAgICAgICAgICAgICAgIDwvVGV4dD5cbiAgICAgICAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgICAgICA8L2J1dHRvbj5cbiAgICAgICAgICAgICAgICAgICkpfVxuICAgICAgICAgICAgICAgIDwvZGl2PlxuICAgICAgICAgICAgICA8Lz5cbiAgICAgICAgICAgICl9XG4gICAgICAgICAgICB7IXNlYXJjaGluZyAmJiBzZWFyY2hSZXN1bHRzLmxlbmd0aCA9PT0gMCAmJiBzZWFyY2hRdWVyeSAmJiAoXG4gICAgICAgICAgICAgIDxTdGF0dXNUaXAgc3RhdHVzPVwiZW1wdHlcIiBlbXB0eVRleHQ9e3QoJ3dpa2kuZGV0YWlsLnNlYXJjaC5lbXB0eScpfSAvPlxuICAgICAgICAgICAgKX1cbiAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgPC9UYWJQYW5lbD5cbiAgICAgIDwvVGFicz5cblxuICAgICAgey8qIEFkZCBEb2MgTW9kYWwgKi99XG4gICAgICB7c3RvcmUuc2hvd0FkZERvYyAmJiAoXG4gICAgICAgIDxNb2RhbFxuICAgICAgICAgIHZpc2libGVcbiAgICAgICAgICBjYXB0aW9uPXt0KCd3aWtpLmRldGFpbC5hZGREb2MuY2FwdGlvbicsIHsgbmFtZTogd2lraU5hbWUgfSl9XG4gICAgICAgICAgc2l6ZT1cIm1cIlxuICAgICAgICAgIG9uQ2xvc2U9eygpID0+IHN0b3JlLnNldFNob3dBZGREb2MoZmFsc2UpfVxuICAgICAgICAgIGRpc2FibGVFc2NhcGU9e3N1Ym1pdHRpbmd9XG4gICAgICAgID5cbiAgICAgICAgICA8TW9kYWwuQm9keT5cbiAgICAgICAgICAgIDxBbGVydCB0eXBlPVwiaW5mb1wiPnt0KCd3aWtpLmRldGFpbC5hZGREb2MuaGludCcpfTwvQWxlcnQ+XG4gICAgICAgICAgICA8VGFic1xuICAgICAgICAgICAgICB0YWJzPXtbXG4gICAgICAgICAgICAgICAgeyBpZDogJ2ZpbGUnLCBsYWJlbDogdCgnd2lraS5kZXRhaWwuYWRkRG9jLmZpbGUnKSB9LFxuICAgICAgICAgICAgICAgIHsgaWQ6ICdtYXJrZG93bicsIGxhYmVsOiB0KCd3aWtpLmRldGFpbC5hZGREb2MubWFya2Rvd24nKSB9LFxuICAgICAgICAgICAgICBdfVxuICAgICAgICAgICAgICBhY3RpdmVJZD17c3RvcmUuYWRkRG9jVGFifVxuICAgICAgICAgICAgICBvbkFjdGl2ZT17KHRhYikgPT4gc3RvcmUuc2V0QWRkRG9jVGFiKHRhYi5pZCBhcyAnZmlsZScgfCAnbWFya2Rvd24nKX1cbiAgICAgICAgICAgID5cbiAgICAgICAgICAgICAgPFRhYlBhbmVsIGlkPVwiZmlsZVwiPlxuICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXVwbG9hZC1wYW5lbFwiPlxuICAgICAgICAgICAgICAgICAgPGRpdlxuICAgICAgICAgICAgICAgICAgICBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtZHJvcHpvbmVcIlxuICAgICAgICAgICAgICAgICAgICBvbkNsaWNrPXsoKSA9PiBmaWxlSW5wdXRSZWYuY3VycmVudD8uY2xpY2soKX1cbiAgICAgICAgICAgICAgICAgICAgb25EcmFnT3Zlcj17KGUpID0+IGUucHJldmVudERlZmF1bHQoKX1cbiAgICAgICAgICAgICAgICAgICAgb25Ecm9wPXsoZSkgPT4ge1xuICAgICAgICAgICAgICAgICAgICAgIGUucHJldmVudERlZmF1bHQoKTtcbiAgICAgICAgICAgICAgICAgICAgICBjb25zdCBhbGwgPSBBcnJheS5mcm9tKGUuZGF0YVRyYW5zZmVyLmZpbGVzKTtcbiAgICAgICAgICAgICAgICAgICAgICBjb25zdCBhbGxvd2VkID0gYWxsLmZpbHRlcigoZikgPT4gV0lLSV9BTExPV0VEX0ZJTEVfUkUudGVzdChmLm5hbWUpKTtcbiAgICAgICAgICAgICAgICAgICAgICBjb25zdCByZWplY3RlZCA9IGFsbC5sZW5ndGggLSBhbGxvd2VkLmxlbmd0aDtcbiAgICAgICAgICAgICAgICAgICAgICBpZiAocmVqZWN0ZWQgPiAwKSB7XG4gICAgICAgICAgICAgICAgICAgICAgICB0ZWEubm90aWZ5Lndhcm5pbmcodCgnd2lraS5kZXRhaWwuaWdub3JlZCcsIHsgY291bnQ6IHJlamVjdGVkIH0pKTtcbiAgICAgICAgICAgICAgICAgICAgICB9XG4gICAgICAgICAgICAgICAgICAgICAgaWYgKGFsbG93ZWQubGVuZ3RoID4gMCkgc2V0UGVuZGluZ0ZpbGVzKChwcmV2KSA9PiBbLi4ucHJldiwgLi4uYWxsb3dlZF0pO1xuICAgICAgICAgICAgICAgICAgICB9fVxuICAgICAgICAgICAgICAgICAgPlxuICAgICAgICAgICAgICAgICAgICA8VGV4dCB0aGVtZT1cIndlYWtcIj57dCgnd2lraS5kZXRhaWwuZHJvcHpvbmUnKX08L1RleHQ+XG4gICAgICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgICAgIHtwZW5kaW5nRmlsZXMubGVuZ3RoID4gMCAmJiAoXG4gICAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXVwbG9hZC1maWxlc1wiPlxuICAgICAgICAgICAgICAgICAgICAgIHtwZW5kaW5nRmlsZXMubWFwKChmLCBpKSA9PiAoXG4gICAgICAgICAgICAgICAgICAgICAgICA8ZGl2IGtleT17aX0gY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXVwbG9hZC1maWxlXCI+XG4gICAgICAgICAgICAgICAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC11cGxvYWQtZmlsZS1uYW1lXCI+e2YubmFtZX08L3NwYW4+XG4gICAgICAgICAgICAgICAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC11cGxvYWQtZmlsZS1zaXplXCI+XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgeyhmLnNpemUgLyAxMDI0KS50b0ZpeGVkKDEpfUtcbiAgICAgICAgICAgICAgICAgICAgICAgICAgPC9zcGFuPlxuICAgICAgICAgICAgICAgICAgICAgICAgICB7dXBsb2FkUHJvZ3Jlc3NbZi5uYW1lXSA9PT0gJ2RvbmUnICYmIChcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtdXBsb2FkLWZpbGUtc3VjY2Vzc1wiPlxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPENoZWNrSWNvbiBzaXplPXsxMn0gLz5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L3NwYW4+XG4gICAgICAgICAgICAgICAgICAgICAgICAgICl9XG4gICAgICAgICAgICAgICAgICAgICAgICAgIHt1cGxvYWRQcm9ncmVzc1tmLm5hbWVdID09PSAnZXJyb3InICYmIChcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtdXBsb2FkLWZpbGUtZXJyb3JcIj5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxDbG9zZUljb24gc2l6ZT17MTJ9IC8+XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgPC9zcGFuPlxuICAgICAgICAgICAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgICAgICAgICAgICB7dXBsb2FkUHJvZ3Jlc3NbZi5uYW1lXSA9PT0gJ3BlbmRpbmcnICYmIChcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtdXBsb2FkLWZpbGUtcGVuZGluZ1wiPuKApjwvc3Bhbj5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgKX1cbiAgICAgICAgICAgICAgICAgICAgICAgICAgeyFzdWJtaXR0aW5nICYmIChcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8QnV0dG9uXG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgICB0eXBlPVwidGV4dFwiXG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgICBvbkNsaWNrPXsoKSA9PlxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBzZXRQZW5kaW5nRmlsZXMoKHByZXYpID0+IHByZXYuZmlsdGVyKChfLCBqKSA9PiBqICE9PSBpKSlcbiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIH1cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICA+XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgICB7dCgnY29tbW9uLmRlbGV0ZScpfVxuICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvQnV0dG9uPlxuICAgICAgICAgICAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgICAgICAgICAgPC9kaXY+XG4gICAgICAgICAgICAgICAgICAgICAgKSl9XG4gICAgICAgICAgICAgICAgICAgIDwvZGl2PlxuICAgICAgICAgICAgICAgICAgKX1cbiAgICAgICAgICAgICAgICAgIHtwZW5kaW5nRmlsZXMubGVuZ3RoID4gMCAmJiAoXG4gICAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXVwbG9hZC1mb290ZXJcIj5cbiAgICAgICAgICAgICAgICAgICAgICA8VGV4dCB0aGVtZT1cIndlYWtcIj5cbiAgICAgICAgICAgICAgICAgICAgICAgIHt0KCd3aWtpLmRldGFpbC51cGxvYWQuZm9vdGVyJywgeyBjb3VudDogcGVuZGluZ0ZpbGVzLmxlbmd0aCB9KX1cbiAgICAgICAgICAgICAgICAgICAgICA8L1RleHQ+XG4gICAgICAgICAgICAgICAgICAgICAgPEJ1dHRvblxuICAgICAgICAgICAgICAgICAgICAgICAgdHlwZT1cInByaW1hcnlcIlxuICAgICAgICAgICAgICAgICAgICAgICAgb25DbGljaz17aGFuZGxlQmF0Y2hVcGxvYWR9XG4gICAgICAgICAgICAgICAgICAgICAgICBkaXNhYmxlZD17c3VibWl0dGluZ31cbiAgICAgICAgICAgICAgICAgICAgICAgIGxvYWRpbmc9e3N1Ym1pdHRpbmd9XG4gICAgICAgICAgICAgICAgICAgICAgPlxuICAgICAgICAgICAgICAgICAgICAgICAge3N1Ym1pdHRpbmdcbiAgICAgICAgICAgICAgICAgICAgICAgICAgPyB0KCd3aWtpLmRldGFpbC51cGxvYWQuc3VibWl0dGluZycpXG4gICAgICAgICAgICAgICAgICAgICAgICAgIDogdCgnd2lraS5kZXRhaWwudXBsb2FkLmNvbmZpcm0nKX1cbiAgICAgICAgICAgICAgICAgICAgICA8L0J1dHRvbj5cbiAgICAgICAgICAgICAgICAgICAgPC9kaXY+XG4gICAgICAgICAgICAgICAgICApfVxuICAgICAgICAgICAgICAgIDwvZGl2PlxuICAgICAgICAgICAgICA8L1RhYlBhbmVsPlxuICAgICAgICAgICAgICA8VGFiUGFuZWwgaWQ9XCJtYXJrZG93blwiPlxuICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLXVwbG9hZC1wYW5lbFwiPlxuICAgICAgICAgICAgICAgICAge21kRG9jcy5tYXAoKGRvYywgaSkgPT4gKFxuICAgICAgICAgICAgICAgICAgICA8ZGl2IGtleT17aX0gY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLW1hcmtkb3duLWRvY1wiPlxuICAgICAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiX3dpa2ktZGV0YWlsLW1hcmtkb3duLWRvYy1oZWFkXCI+XG4gICAgICAgICAgICAgICAgICAgICAgICA8SW5wdXRcbiAgICAgICAgICAgICAgICAgICAgICAgICAgc2l6ZT1cImZ1bGxcIlxuICAgICAgICAgICAgICAgICAgICAgICAgICB2YWx1ZT17ZG9jLmZpbGVuYW1lfVxuICAgICAgICAgICAgICAgICAgICAgICAgICBvbkNoYW5nZT17KHYpID0+XG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgc2V0TWREb2NzKChwcmV2KSA9PlxuICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgcHJldi5tYXAoKGQsIGopID0+IChqID09PSBpID8geyAuLi5kLCBmaWxlbmFtZTogdiB9IDogZCkpLFxuICAgICAgICAgICAgICAgICAgICAgICAgICAgIClcbiAgICAgICAgICAgICAgICAgICAgICAgICAgfVxuICAgICAgICAgICAgICAgICAgICAgICAgICB3aWR0aD17MTAwfVxuICAgICAgICAgICAgICAgICAgICAgICAgICBwbGFjZWhvbGRlcj1cImZpbGVuYW1lLm1kXCJcbiAgICAgICAgICAgICAgICAgICAgICAgIC8+XG4gICAgICAgICAgICAgICAgICAgICAgICB7bWREb2NzLmxlbmd0aCA+IDEgJiYgKFxuICAgICAgICAgICAgICAgICAgICAgICAgICA8QnV0dG9uXG4gICAgICAgICAgICAgICAgICAgICAgICAgICAgdHlwZT1cInRleHRcIlxuICAgICAgICAgICAgICAgICAgICAgICAgICAgIG9uQ2xpY2s9eygpID0+IHNldE1kRG9jcygocHJldikgPT4gcHJldi5maWx0ZXIoKF8sIGopID0+IGogIT09IGkpKX1cbiAgICAgICAgICAgICAgICAgICAgICAgICAgPlxuICAgICAgICAgICAgICAgICAgICAgICAgICAgIHt0KCdjb21tb24uZGVsZXRlJyl9XG4gICAgICAgICAgICAgICAgICAgICAgICAgIDwvQnV0dG9uPlxuICAgICAgICAgICAgICAgICAgICAgICAgKX1cbiAgICAgICAgICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgICAgICAgICA8SW5wdXQuVGV4dEFyZWFcbiAgICAgICAgICAgICAgICAgICAgICAgIHNpemU9XCJmdWxsXCJcbiAgICAgICAgICAgICAgICAgICAgICAgIHJvd3M9ezZ9XG4gICAgICAgICAgICAgICAgICAgICAgICB2YWx1ZT17ZG9jLmNvbnRlbnR9XG4gICAgICAgICAgICAgICAgICAgICAgICBvbkNoYW5nZT17KHYpID0+XG4gICAgICAgICAgICAgICAgICAgICAgICAgIHNldE1kRG9jcygocHJldikgPT5cbiAgICAgICAgICAgICAgICAgICAgICAgICAgICBwcmV2Lm1hcCgoZCwgaikgPT4gKGogPT09IGkgPyB7IC4uLmQsIGNvbnRlbnQ6IHYgfSA6IGQpKSxcbiAgICAgICAgICAgICAgICAgICAgICAgICAgKVxuICAgICAgICAgICAgICAgICAgICAgICAgfVxuICAgICAgICAgICAgICAgICAgICAgICAgcGxhY2Vob2xkZXI9e3QoJ3dpa2kuZGV0YWlsLm1kLnBsYWNlaG9sZGVyJyl9XG4gICAgICAgICAgICAgICAgICAgICAgLz5cbiAgICAgICAgICAgICAgICAgICAgPC9kaXY+XG4gICAgICAgICAgICAgICAgICApKX1cbiAgICAgICAgICAgICAgICAgIDxCdXR0b25cbiAgICAgICAgICAgICAgICAgICAgb25DbGljaz17KCkgPT4gc2V0TWREb2NzKChwcmV2KSA9PiBbLi4ucHJldiwgeyBmaWxlbmFtZTogJycsIGNvbnRlbnQ6ICcnIH1dKX1cbiAgICAgICAgICAgICAgICAgID5cbiAgICAgICAgICAgICAgICAgICAge3QoJ3dpa2kuZGV0YWlsLm1kLmFkZCcpfVxuICAgICAgICAgICAgICAgICAgPC9CdXR0b24+XG4gICAgICAgICAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cIl93aWtpLWRldGFpbC11cGxvYWQtZm9vdGVyXCI+XG4gICAgICAgICAgICAgICAgICAgIDxUZXh0IHRoZW1lPVwid2Vha1wiPlxuICAgICAgICAgICAgICAgICAgICAgIHt0KCd3aWtpLmRldGFpbC5tZC5wZW5kaW5nJywge1xuICAgICAgICAgICAgICAgICAgICAgICAgY291bnQ6IG1kRG9jcy5maWx0ZXIoKGQpID0+IGQuZmlsZW5hbWUudHJpbSgpICYmIGQuY29udGVudC50cmltKCkpLmxlbmd0aCxcbiAgICAgICAgICAgICAgICAgICAgICB9KX1cbiAgICAgICAgICAgICAgICAgICAgPC9UZXh0PlxuICAgICAgICAgICAgICAgICAgICA8QnV0dG9uXG4gICAgICAgICAgICAgICAgICAgICAgdHlwZT1cInByaW1hcnlcIlxuICAgICAgICAgICAgICAgICAgICAgIG9uQ2xpY2s9e2hhbmRsZVVwbG9hZE1kQmF0Y2h9XG4gICAgICAgICAgICAgICAgICAgICAgZGlzYWJsZWQ9e1xuICAgICAgICAgICAgICAgICAgICAgICAgc3VibWl0dGluZyB8fCBtZERvY3MuZXZlcnkoKGQpID0+ICFkLmZpbGVuYW1lLnRyaW0oKSB8fCAhZC5jb250ZW50LnRyaW0oKSlcbiAgICAgICAgICAgICAgICAgICAgICB9XG4gICAgICAgICAgICAgICAgICAgICAgbG9hZGluZz17c3VibWl0dGluZ31cbiAgICAgICAgICAgICAgICAgICAgPlxuICAgICAgICAgICAgICAgICAgICAgIHtzdWJtaXR0aW5nXG4gICAgICAgICAgICAgICAgICAgICAgICA/IHQoJ3dpa2kuZGV0YWlsLnVwbG9hZC5zdWJtaXR0aW5nJylcbiAgICAgICAgICAgICAgICAgICAgICAgIDogdCgnd2lraS5kZXRhaWwudXBsb2FkLmNvbmZpcm0nKX1cbiAgICAgICAgICAgICAgICAgICAgPC9CdXR0b24+XG4gICAgICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgICA8L2Rpdj5cbiAgICAgICAgICAgICAgPC9UYWJQYW5lbD5cbiAgICAgICAgICAgIDwvVGFicz5cbiAgICAgICAgICAgIDxpbnB1dFxuICAgICAgICAgICAgICByZWY9e2ZpbGVJbnB1dFJlZn1cbiAgICAgICAgICAgICAgdHlwZT1cImZpbGVcIlxuICAgICAgICAgICAgICBhY2NlcHQ9XCIubWQsLnR4dCwubWFya2Rvd25cIlxuICAgICAgICAgICAgICBtdWx0aXBsZVxuICAgICAgICAgICAgICBjbGFzc05hbWU9XCJfd2lraS1kZXRhaWwtaGlkZGVuLWlucHV0XCJcbiAgICAgICAgICAgICAgb25DaGFuZ2U9eyhlKSA9PiB7XG4gICAgICAgICAgICAgICAgLy8gYWNjZXB0IOWxnuaAp+WPquaYr+a1j+iniOWZqOW7uuiuru+8jOeUqOaIt+WPr+WcqOmAieaLqeWZqOWIh+aNolwi5omA5pyJ5paH5Lu2XCLnu5Xov4fvvIxcbiAgICAgICAgICAgICAgICAvLyDov5nph4zlgZrkuozmrKHmoKHpqozvvIzkuI7mi5bmi73lhaXlj6PkuIDoh7TvvIzpgb/lhY3kuozov5vliLbmlofku7booqvor7vmiJDkubHnoIHkuIrkvKDjgIJcbiAgICAgICAgICAgICAgICBjb25zdCBhbGwgPSBBcnJheS5mcm9tKGUudGFyZ2V0LmZpbGVzID8/IFtdKTtcbiAgICAgICAgICAgICAgICBjb25zdCBhbGxvd2VkID0gYWxsLmZpbHRlcigoZikgPT4gV0lLSV9BTExPV0VEX0ZJTEVfUkUudGVzdChmLm5hbWUpKTtcbiAgICAgICAgICAgICAgICBjb25zdCByZWplY3RlZCA9IGFsbC5sZW5ndGggLSBhbGxvd2VkLmxlbmd0aDtcbiAgICAgICAgICAgICAgICBpZiAocmVqZWN0ZWQgPiAwKSB7XG4gICAgICAgICAgICAgICAgICB0ZWEubm90aWZ5Lndhcm5pbmcodCgnd2lraS5kZXRhaWwuaWdub3JlZCcsIHsgY291bnQ6IHJlamVjdGVkIH0pKTtcbiAgICAgICAgICAgICAgICB9XG4gICAgICAgICAgICAgICAgaWYgKGFsbG93ZWQubGVuZ3RoID4gMCkgc2V0UGVuZGluZ0ZpbGVzKChwcmV2KSA9PiBbLi4ucHJldiwgLi4uYWxsb3dlZF0pO1xuICAgICAgICAgICAgICAgIGUudGFyZ2V0LnZhbHVlID0gJyc7XG4gICAgICAgICAgICAgIH19XG4gICAgICAgICAgICAvPlxuICAgICAgICAgIDwvTW9kYWwuQm9keT5cbiAgICAgICAgPC9Nb2RhbD5cbiAgICAgICl9XG4gICAgPC9kaXY+XG4gICk7XG59XG4iXSwiZmlsZSI6IkQ6L1REQi90ZC1hZ2VtZW0vTWVtb3J5UGFuZWwvd2ViL3NyYy9wYWdlcy9XaWtpUGFnZS9jb21wb25lbnRzL3dpa2ktZGV0YWlsLXZpZXcudHN4In0=

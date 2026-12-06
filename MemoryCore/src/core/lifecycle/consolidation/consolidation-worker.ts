@@ -373,7 +373,7 @@ async function selectGroups(
   const pool = poolRecordsOf(sources);
   const vectors = new Map<string, Float32Array>();
   if (pool.length === 0) {
-    return groupByAttribute(sources, cfg, deps.logger, { minCos: attr.minCos, vectors });
+    return await groupByAttribute(sources, cfg, deps.logger, { minCos: attr.minCos, vectors });
   }
 
   // ① 复用库里已入库向量（关键）：巩固层不得对池内记录重嵌全表——2026-11-02 生产实证：
@@ -417,7 +417,7 @@ async function selectGroups(
       );
     }
   }
-  return groupByAttribute(sources, cfg, deps.logger, { minCos: attr.minCos, vectors });
+  return await groupByAttribute(sources, cfg, deps.logger, { minCos: attr.minCos, vectors });
 }
 
 export async function runConsolidation(deps: ConsolidationWorkerDeps): Promise<ConsolidationRunResult> {

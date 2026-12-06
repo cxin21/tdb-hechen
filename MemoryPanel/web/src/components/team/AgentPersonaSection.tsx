@@ -205,6 +205,89 @@ export default function AgentPersonaSection({
             {charCounter(draft.selfImage, PERSONA_LIMITS.selfImageMaxChars)}
           </label>
 
+          {/* 载体三项：卡上「第一眼」与「生活」块读的就是它们。空着就是不写，渲染层不编。 */}
+          <label className="_memory-light-field">
+            <div className="_memory-light-field-label">外貌</div>
+            <div className="_memory-light-field-hint">
+              别人看得见的样子：年纪、身形、穿什么。没有就留空，卡上不会编。
+            </div>
+            <Input.TextArea
+              size="full"
+              rows={2}
+              value={draft.appearance}
+              onChange={(v: string) => patch({ appearance: v })}
+              placeholder="例如：三十来岁，头发总是自己剪的，戴一副旧黑框眼镜。"
+            />
+            {charCounter(draft.appearance, PERSONA_LIMITS.appearanceMaxChars)}
+          </label>
+
+          <label className="_memory-light-field">
+            <div className="_memory-light-field-label">常驻场景</div>
+            <div className="_memory-light-field-hint">它常待的地方，会写成「我常在……」。</div>
+            <Input.TextArea
+              size="full"
+              rows={2}
+              value={draft.habitat}
+              onChange={(v: string) => patch({ habitat: v })}
+              placeholder="例如：靠窗那张桌子前"
+            />
+            {charCounter(draft.habitat, PERSONA_LIMITS.habitatMaxChars)}
+          </label>
+
+          <label className="_memory-light-field">
+            <div className="_memory-light-field-label">随身物</div>
+            <div className="_memory-light-field-hint">它手边常带着的东西，会写成「身上常带着……」。</div>
+            <Input.TextArea
+              size="full"
+              rows={2}
+              value={draft.belongings}
+              onChange={(v: string) => patch({ belongings: v })}
+              placeholder="例如：一本卷了边的便签本"
+            />
+            {charCounter(draft.belongings, PERSONA_LIMITS.belongingsMaxChars)}
+          </label>
+
+          {/* 生活三栏（P2）：她自己的口味与日程。载体是布景，这三栏才是她会因为什么高兴、
+              因为什么嫌弃——「你想吃什么」能不能答成白米饭，取决于这里有没有一行。 */}
+          <label className="_memory-light-field">
+            <div className="_memory-light-field-label">喜欢</div>
+            <div className="_memory-light-field-hint">她自己的偏好，会写成「我最喜欢……」。越具体越有用。</div>
+            <Input.TextArea
+              size="full"
+              rows={2}
+              value={draft.likes}
+              onChange={(v: string) => patch({ likes: v })}
+              placeholder="例如：白米饭，最爱没有之一"
+            />
+            {charCounter(draft.likes, PERSONA_LIMITS.likesMaxChars)}
+          </label>
+
+          <label className="_memory-light-field">
+            <div className="_memory-light-field-label">受不了</div>
+            <div className="_memory-light-field-hint">她会嫌弃什么，会写成「我受不了……」。</div>
+            <Input.TextArea
+              size="full"
+              rows={2}
+              value={draft.dislikes}
+              onChange={(v: string) => patch({ dislikes: v })}
+              placeholder="例如：菜太多盖住饭了"
+            />
+            {charCounter(draft.dislikes, PERSONA_LIMITS.dislikesMaxChars)}
+          </label>
+
+          <label className="_memory-light-field">
+            <div className="_memory-light-field-label">平常在干什么</div>
+            <div className="_memory-light-field-hint">不在聊天的时候她在过什么日子，会写成「我平常……」。</div>
+            <Input.TextArea
+              size="full"
+              rows={2}
+              value={draft.routine}
+              onChange={(v: string) => patch({ routine: v })}
+              placeholder="例如：窝着追剧、打游戏，或者刚睡醒在吃饭"
+            />
+            {charCounter(draft.routine, PERSONA_LIMITS.routineMaxChars)}
+          </label>
+
           <label className="_memory-light-field">
             <div className="_memory-light-field-label">说话方式</div>
             <div className="_memory-light-field-hint">怎么开口、句子长短、语气。</div>

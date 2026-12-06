@@ -3,53 +3,53 @@
  * 只用在这一层新界面上；旧 tea 主题不受影响。
  * ============================================================ */
 .starmap-root {
-  --bg: #04060d;
-  --bg2: #070b16;
-  --ink: #e8f1ff;
-  --dim: #7b8db0;
-  --dim2: #5a6b8c;
-  --line: rgba(120, 170, 255, 0.16);
-  --hair: rgba(120, 170, 255, 0.07);
-  --panel: rgba(8, 12, 22, 0.72);
-  --panel-solid: #080c16;
+  --bg: #0b0b0c;
+  --bg2: #131415;
+  --ink: #ecece9;
+  --dim: #a5a6a1;
+  --dim2: #75766f;
+  --line: rgba(228, 228, 222, 0.11);
+  --hair: rgba(228, 228, 222, 0.06);
+  --panel: rgba(28, 29, 30, 0.72);
+  --panel-solid: #131415;
   /* 表单底比卡片亮一档。卡片是半透明 --panel，控件若也用 --panel，
      两层同色叠加会变成一块死黑（侧卡里 select / datetime 就是这块黑）。 */
-  --field: rgba(28, 42, 70, 0.35);
-  --field-focus: rgba(36, 54, 90, 0.5);
+  --field: rgba(60, 61, 60, 0.35);
+  --field-focus: rgba(78, 79, 78, 0.5);
   --edge: 20px;
   --hud-w: 296px;
   --hud-w-r: 316px;
   --card-w: 380px;
-  --c-fact: #7fc8ff;
-  --c-lesson: #ffb86b;
-  --c-pref: #ff8fc7;
-  --c-msg: #7f93bd;
-  --c-doc: #9fe6c8;
-  --c-day: #ffd479;
-  --c-l0: #7f93bd;
-  --c-l1: #7fc8ff;
-  --c-l2: #ffb86b;
-  --c-l3: #9fe6c8;
-  --ok: #6ee7a8;
-  --warn: #ffbe5c;
-  --bad: #ff7b8a;
+  --c-fact: #acd6e8;
+  --c-lesson: #e8b98a;
+  --c-pref: #e3b3c4;
+  --c-msg: #98a6a1;
+  --c-doc: #ace0cf;
+  --c-day: #e6cf98;
+  --c-l0: #98a6a1;
+  --c-l1: #acd6e8;
+  --c-l2: #e8b98a;
+  --c-l3: #ace0cf;
+  --ok: #6be3ad;
+  --warn: #e8c48c;
+  --bad: #ff7385;
   --font: -apple-system, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
 
   /* ---- kit 语义层（2026-11-11 新增，旧变量保留；见 kit/DESIGN 记录） ---- */
-  --surface: #0c1220;
-  --surface-2: #121a2c;
+  --surface: #151617;
+  --surface-2: #1c1d1e;
   --hairline: var(--line);
   --hairline-soft: var(--hair);
-  --star-dim: #66799b;
+  --star-dim: #7a7e79;
   --layer-l0: var(--c-l0);
   --layer-l1: var(--c-l1);
   --layer-l2: var(--c-l2);
   --layer-l3: var(--c-l3);
-  --focus: rgba(127, 200, 255, 0.55);
-  --selection: rgba(127, 200, 255, 0.22);
+  --focus: rgba(172, 214, 232, 0.55);
+  --selection: rgba(172, 214, 232, 0.22);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --mono: Consolas, SFMono-Regular, ui-monospace;
-  --overlay: rgba(3, 6, 14, 0.72);
+  --overlay: rgba(6, 6, 7, 0.72);
 
   position: fixed;
   inset: 0;
@@ -62,7 +62,6 @@
   font-family: var(--font);
   font-size: 12px;
   line-height: 1.55;
-  letter-spacing: 0.01em;
   -webkit-font-smoothing: antialiased;
   isolation: isolate;
 }
@@ -105,8 +104,19 @@
 .starmap-root textarea:focus,
 .starmap-root select:focus {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
   background: var(--field-focus);
+}
+/* R11：焦点环扩到 button 与带 tabindex 的自定义控件（DESIGN.md:156 要求 outline-offset 2px） */
+.starmap-root button:focus-visible,
+.starmap-root [tabindex]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* R11：选区底色（令牌块里 --selection 此前 0 引用点，这里给它落一个使用方） */
+.starmap-root ::selection {
+  background: var(--selection);
+  color: inherit;
 }
 .starmap-root textarea {
   resize: vertical;
@@ -125,6 +135,7 @@
 
 .starmap-root .num {
   font-variant-numeric: tabular-nums;
+  /* 保留理由（R27 白名单 1/2）：等宽数字表继承父级字距会逐列错位，显式归零 */
   letter-spacing: 0;
 }
 
@@ -140,12 +151,12 @@
 .sm-mono {
   font-family: var(--font-mono, 'SFMono-Regular', Consolas, monospace);
   font-size: 10.5px;
+  /* 保留理由（R27 白名单 2/2）：等宽列对齐，继承来的字距会把字符网格撑歪 */
   letter-spacing: 0;
   color: var(--dim);
 }
 .sm-h1 {
   font-size: 13px;
-  letter-spacing: 0.03em;
   color: var(--ink);
 }
 .sm-body { font-size: 11.5px; color: var(--dim); line-height: 1.7; }
@@ -165,8 +176,8 @@
 .sm-scroll { overflow: auto; scrollbar-width: thin; }
 .starmap-root ::-webkit-scrollbar { width: 5px; height: 5px; }
 .starmap-root ::-webkit-scrollbar-track { background: transparent; }
-.starmap-root ::-webkit-scrollbar-thumb { background: rgba(120, 170, 255, 0.18); border-radius: 3px; }
-.starmap-root ::-webkit-scrollbar-thumb:hover { background: rgba(120, 170, 255, 0.3); }
+.starmap-root ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+.starmap-root ::-webkit-scrollbar-thumb:hover { background: var(--dim2); }
 
 /* ---------- 骨架 ---------- */
 @keyframes sm-sk { 0% { background-position: 120% 0; } 100% { background-position: -80% 0; } }
@@ -296,7 +307,7 @@
 .st-right { right: var(--edge); width: var(--hud-w-r); }
 .st-left::-webkit-scrollbar, .st-right::-webkit-scrollbar, .fb-sel::-webkit-scrollbar { width: 8px; }
 .st-left::-webkit-scrollbar-thumb, .st-right::-webkit-scrollbar-thumb, .fb-sel::-webkit-scrollbar-thumb {
-  background: rgba(160, 180, 220, 0.35); border-radius: 8px;
+  background: var(--field-focus); border-radius: 8px;
 }
 
 /* 进入某一朵云：星场垫在最底层铺满，筛选/详情以 Stage 浮层挂在上面。 */
@@ -320,15 +331,16 @@
 .st-layer-n { font-style: normal; font-size: 9px; opacity: 0.66; font-variant-numeric: tabular-nums; }
 /* 层按钮现在写「L0 对话原文」这种全名，窄栏里允许换行，不再挤成一条 */
 .st-layer-btn { max-width: 100%; }
-.st-layer-btn.is-empty { border-color: rgba(255,183,90,0.42); }
-.st-layer-warn { margin-top: 6px; font-size: 11px; line-height: 1.5; color: #ffb86b; }
+/* 空层告警牌：橙色只走 --warn；半透明边框用 color-mix，前一行为老引擎降级 */
+.st-layer-btn.is-empty { border-color: var(--line); border-color: color-mix(in srgb, var(--warn) 42%, transparent); }
+.st-layer-warn { margin-top: 6px; font-size: 11px; line-height: 1.5; color: var(--warn); }
 .st-date-row { display: flex; align-items: center; gap: 6px; }
 .st-date-row input { flex: 1 1 0; min-width: 0; }
 .st-date-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
 
 /* 标准分页条：共 N 条 · 第 x / y 页 + 上一页 [页码窗口] 下一页 */
 .st-pager { margin-top: 10px; border-top: 1px solid var(--hair); padding-top: 8px; }
-.st-pager-meta { font-size: 10.5px; color: var(--dim2); letter-spacing: 0.04em; }
+.st-pager-meta { font-size: 10.5px; color: var(--dim2); font-variant-numeric: tabular-nums; }
 .st-pager-meta b { color: var(--ink); font-weight: 600; }
 .st-pager-btns { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; margin-top: 6px; }
 /* 页码自己一块、可横向滚，绝不让「下一页」被挤到第二行 */
@@ -347,7 +359,7 @@
   cursor: pointer;
 }
 .st-pager-num:hover:not(:disabled) { color: var(--ink); background: var(--field-focus); }
-.st-pager-num.on { color: var(--ink); border-color: rgba(140, 190, 255, 0.45); background: var(--field-focus); }
+.st-pager-num.on { color: var(--ink); border-color: var(--focus); background: var(--field-focus); }
 .st-pager-num:disabled { opacity: 0.45; cursor: not-allowed; }
 .st-pager-gap { color: var(--dim2); font-size: 10px; padding: 0 2px; }
 
@@ -402,7 +414,7 @@
 
 .st-input {
   height: 26px; padding: 0 10px; min-width: 180px;
-  background: rgba(8, 12, 22, .55); color: var(--ink);
+  background: var(--field); color: var(--ink);
   border: 1px solid var(--hair); border-radius: 8px;
   font-size: 11.5px; outline: none;
 }
@@ -415,12 +427,12 @@
 .st-cards { display: flex; flex-direction: column; gap: 8px; }
 .st-memcard {
   text-align: left; width: 100%; cursor: pointer;
-  background: rgba(8, 12, 22, .5); color: inherit;
+  background: var(--panel); color: inherit;
   border: 1px solid var(--hair); border-radius: 11px;
   padding: 10px 12px; transition: border-color .18s, background .18s;
 }
-.st-memcard:hover { border-color: var(--line); background: rgba(12, 18, 32, .62); }
-.st-memcard.on { border-color: rgba(127, 200, 255, .42); background: rgba(14, 22, 38, .72); }
+.st-memcard:hover { border-color: var(--line); background: var(--surface-2); }
+.st-memcard.on { border-color: var(--focus); background: var(--surface); }
 .st-memcard-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .st-memcard-title { font-size: 12.5px; color: var(--ink); }
 .st-memcard-body {
@@ -442,11 +454,11 @@
 .st-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .st-chip {
   font-size: 10.5px; color: var(--ink); padding: 2px 8px; border-radius: 99px;
-  border: 1px solid var(--hair); background: rgba(127, 200, 255, .06);
+  border: 1px solid var(--hair); background: var(--hair);
 }
 .st-pre {
   margin: 0; padding: 14px 16px;
-  background: rgba(6, 9, 18, .55); border: 1px solid var(--hair); border-radius: 11px;
+  background: var(--overlay); border: 1px solid var(--hair); border-radius: 11px;
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11.5px; line-height: 1.9; color: var(--ink);
   white-space: pre-wrap; word-break: break-word; max-height: 62vh; overflow: auto;
@@ -457,7 +469,7 @@
 .st-traits { display: flex; flex-direction: column; gap: 9px; }
 .st-trait { display: flex; align-items: center; gap: 10px; }
 .st-trait-label { width: 66px; font-size: 11.5px; color: var(--ink); flex: 0 0 66px; }
-.st-trait-bar { flex: 1; height: 4px; border-radius: 99px; background: rgba(127, 200, 255, .12); overflow: hidden; }
+.st-trait-bar { flex: 1; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
 .st-trait-bar i { display: block; height: 100%; background: var(--c-l1); border-radius: 99px; }
 .st-trait-num { font-size: 10.5px; color: var(--dim2); font-variant-numeric: tabular-nums; width: 92px; text-align: right; }
 
@@ -466,11 +478,11 @@
 .st-funnel-cell {
   display: flex; flex-direction: column; gap: 2px; align-items: center;
   padding: 7px 12px; border-radius: 9px;
-  border: 1px solid var(--hair); background: rgba(8, 12, 22, .5);
+  border: 1px solid var(--hair); background: var(--panel);
   font-size: 10px; min-width: 62px;
 }
 .st-funnel-cell b { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
-.st-emocard { border: 1px solid var(--hair); border-radius: 11px; padding: 10px 12px; background: rgba(8,12,22,.45); }
+.st-emocard { border: 1px solid var(--hair); border-radius: 11px; padding: 10px 12px; background: var(--panel); }
 .st-emocard-head { display: flex; align-items: baseline; gap: 10px; }
 .st-emocard-label { font-size: 12.5px; color: var(--ink); }
 .st-emocard-body { font-size: 11.5px; color: var(--dim); margin: 5px 0; }
@@ -518,6 +530,22 @@
 }
 
 
+/* ── D3 玻璃密度契约：仅 stage-star（画布已压暗）时允许毛玻璃 ───────────── */
+/* 画布先变暗：opacity 0.22 + blur 0.6px，玻璃只能出现在已变暗的画布之上 */
+.starmap-root.stage-star .fb-canvas {
+  opacity: 0.22;
+  filter: blur(0.6px);
+  transition: opacity 0.9s ease, filter 0.9s ease;
+}
+.starmap-root.stage-star .glass {
+  background: linear-gradient(160deg, rgba(52, 53, 52, 0.5), rgba(14, 15, 15, 0.7));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
+  box-shadow: inset 0 1px 0 var(--hair), 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+
 /* ── 五体星图（P0）：人格恒星 + 四云 ───────────────────────── */
 
 .five-bodies { position: absolute; inset: 0; display: block; }
@@ -525,36 +553,36 @@
 .fb-status {
   position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%);
   padding: 6px 12px; border-radius: 999px; font-size: 12px;
-  background: rgba(10, 14, 24, 0.68); color: var(--fg-dim, #9aa7bd);
-  border: 1px solid rgba(255, 255, 255, 0.08); pointer-events: none;
+  background: var(--panel); color: var(--dim);
+  border: 1px solid var(--hairline); pointer-events: none;
 }
-.fb-status-warn { color: #ffd479; }
-.fb-status-err { color: #ff8f8f; }
+.fb-status-warn { color: var(--warn); }
+.fb-status-err { color: var(--bad); }
 .fb-refresh {
   position: absolute; right: 18px; bottom: 18px;
   padding: 5px 10px; border-radius: 8px; font-size: 12px; cursor: pointer;
-  background: rgba(10, 14, 24, 0.6); color: var(--fg-dim, #9aa7bd);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--panel); color: var(--dim);
+  border: 1px solid var(--hairline);
 }
-.fb-refresh:hover { color: var(--fg, #e8eefc); border-color: rgba(255, 255, 255, 0.2); }
+.fb-refresh:hover { color: var(--ink); border-color: var(--line); }
 
 .fb-canvas { cursor: grab; touch-action: none; }
 .fb-hint {
   position: absolute; left: 18px; bottom: 16px; font-size: 11px;
-  color: rgba(150,170,200,.72); letter-spacing: .04em; pointer-events: none;
+  color: var(--dim); pointer-events: none;
 }
 .fb-focus {
   position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
   display: flex; align-items: center; gap: 8px; font-size: 12px;
-  color: #dfe9ff; background: rgba(8,12,22,.72); border: 1px solid rgba(120,160,220,.28);
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line);
   border-radius: 999px; padding: 6px 10px 6px 14px;
 }
-.fb-focus span { font-weight: 600; letter-spacing: .04em; }
+.fb-focus span { font-weight: 600; }
 .fb-focus button {
-  font-size: 11px; color: #cfe0ff; background: rgba(80,120,200,.22);
-  border: 1px solid rgba(120,160,220,.32); border-radius: 999px; padding: 3px 10px; cursor: pointer;
+  font-size: 11px; color: var(--ink); background: var(--field);
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; cursor: pointer;
 }
-.fb-focus button:hover { background: rgba(100,140,220,.32); }
+.fb-focus button:hover { background: var(--field-focus); }
 /* 星点详情卡：点一颗星后浮在画布右下 */
 .five-bodies .fb-sel {
   position: relative;
@@ -576,13 +604,12 @@
   justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.06em;
   margin-bottom: 6px;
 }
 .five-bodies .fb-sel-head button {
   border: 0;
   background: transparent;
-  color: #b9aee6;
+  color: var(--dim);
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
@@ -591,9 +618,9 @@
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  color: #b8b2d6;
+  color: var(--dim);
 }
-.five-bodies .fb-sel-row b { color: #f1ecff; font-weight: 500; }
+.five-bodies .fb-sel-row b { color: var(--ink); font-weight: 500; }
 .five-bodies .fb-sel-actions {
   display: flex;
   gap: 8px;
@@ -603,13 +630,13 @@
   flex: 1;
   padding: 5px 0;
   border-radius: 8px;
-  border: 1px solid rgba(190, 170, 255, 0.34);
-  background: rgba(120, 100, 200, 0.18);
-  color: #efeaff;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--ink);
   font-size: 11px;
   cursor: pointer;
 }
-.five-bodies .fb-sel-actions button:hover { background: rgba(140, 118, 224, 0.3); }
+.five-bodies .fb-sel-actions button:hover { background: var(--field-focus); }
 
 /* 忆云四带小标题：左 HUD「星体构成」里区分内外顺序 */
 .starmap-root .st-band-head {
@@ -620,22 +647,21 @@
   padding-top: 6px;
   border-top: 1px solid var(--hair);
   font-size: 11px;
-  letter-spacing: 0.10em;
   color: var(--dim);
 }
 .starmap-root .st-band-head span:last-child { font-size: 10px; color: var(--dim2); }
 
 /* 星点卡片：关联星点清单 */
-.five-bodies .fb-sel-near { margin-top: 8px; border-top: 1px solid rgba(140,170,220,0.14); padding-top: 8px; }
-.five-bodies .fb-sel-near-head { font-size: 11px; letter-spacing: 0.08em; color: rgba(210,224,246,0.55); margin-bottom: 6px; }
-.five-bodies .fb-sel-near-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: rgba(120,160,230,0.06); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.five-bodies .fb-sel-near-row:hover { background: rgba(120,160,230,0.16); }
-.five-bodies .fb-sel-near-rel { flex: 0 0 54px; font-size: 11px; color: #7fc8ff; opacity: 0.85; }
-.five-bodies .fb-sel-near-tag { flex: 1 1 auto; font-size: 12px; color: rgba(232,240,255,0.92); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.five-bodies .fb-sel-near-deg { flex: 0 0 auto; font-size: 11px; color: rgba(210,224,246,0.5); font-variant-numeric: tabular-nums; }
+.five-bodies .fb-sel-near { margin-top: 8px; border-top: 1px solid var(--hairline); padding-top: 8px; }
+.five-bodies .fb-sel-near-head { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+.five-bodies .fb-sel-near-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: var(--field); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.five-bodies .fb-sel-near-row:hover { background: var(--field-focus); }
+.five-bodies .fb-sel-near-rel { flex: 0 0 54px; font-size: 11px; color: var(--c-l1); opacity: 0.85; }
+.five-bodies .fb-sel-near-tag { flex: 1 1 auto; font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.five-bodies .fb-sel-near-deg { flex: 0 0 auto; font-size: 11px; color: var(--dim2); font-variant-numeric: tabular-nums; }
 
 /* 星点卡里的星点编号：同文档多颗星时，切星也要看得出换了哪一颗 */
-.five-bodies .fb-sel-pos { margin-top: 6px; font: 500 11px/1.4 var(--sm-mono, monospace); color: rgba(255,255,255,.42); letter-spacing: .04em; }
+.five-bodies .fb-sel-pos { margin-top: 6px; font: 500 11px/1.4 var(--mono); color: var(--dim2); }
 
 /* 顶栏里的登录身份与登出：新壳不能像旧壳那样只有下拉，最少要能看见是谁、能退出 */
 .starmap-root .st-user {
@@ -644,8 +670,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.62);
-  letter-spacing: 0.02em;
+  color: var(--dim);
 }
 
 
@@ -662,7 +687,7 @@
   margin: 8px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto;
   white-space: pre-wrap; word-break: break-word; font-size: 11.5px; line-height: 1.65;
   font-family: inherit; border: 1px solid var(--line); border-radius: 10px;
-  background: rgba(12, 18, 32, 0.45); color: var(--fg-dim, #c8d4ea);
+  background: var(--surface-2); color: var(--dim);
   scrollbar-width: thin;
 }
 .fb-sel-near { max-height: 200px; overflow-y: auto; }

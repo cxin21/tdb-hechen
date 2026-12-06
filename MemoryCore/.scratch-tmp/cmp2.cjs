@@ -1,0 +1,12 @@
+const fs=require('node:fs');
+const rd=(p)=>JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/'+p,'utf8'));
+const p=rd('panel-card2.json'), c=rd('core-card-now.json');
+const pd=p.data??p, cd=c.data??c;
+console.log('panel ver',pd.version,'chars',pd.chars,'hash',String(pd.hash).slice(0,12));
+console.log('core  ver',cd.version,'chars',cd.chars,'hash',String(cd.hash).slice(0,12),'textHash',String(cd.textHash).slice(0,12));
+console.log('panel text len',String(pd.text??'').length,'core text len',String(cd.text??'').length);
+console.log('text equal?', pd.text===cd.text);
+console.log('panel blocks', JSON.stringify((pd.blocks??[]).map(b=>b.title+':'+b.chars)));
+const pt=rd('panel-trait2.json'), ct=rd('core-trait-now.json');
+console.log('panel trait', JSON.stringify(pt.data??pt).slice(0,300));
+console.log('core  trait', JSON.stringify(ct.data??ct).slice(0,300));

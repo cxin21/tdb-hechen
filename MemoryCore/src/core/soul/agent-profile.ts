@@ -13,6 +13,12 @@ import {
   NAME_MAX_CHARS,
   PROFILE_NAME_MAX_CHARS,
   PROFILE_PURPOSE_MAX_CHARS,
+  PROFILE_APPEARANCE_MAX_CHARS,
+  PROFILE_BELONGINGS_MAX_CHARS,
+  PROFILE_HABITAT_MAX_CHARS,
+  PROFILE_LIKES_MAX_CHARS,
+  PROFILE_DISLIKES_MAX_CHARS,
+  PROFILE_ROUTINE_MAX_CHARS,
   PROFILE_SELF_IMAGE_MAX_CHARS,
   PROFILE_VOICE_MAX_CHARS,
   REDLINE_LINE_MAX_CHARS,
@@ -49,6 +55,14 @@ export interface AgentProfileLike {
   selfImage?: string;
   voice?: string;
   purpose?: string;
+  /** 载体面（H）：形象、常驻场景、随身物。外部卡把这三样当行为简报的一部分，我们过去一个都没有。 */
+  appearance?: string;
+  habitat?: string;
+  belongings?: string;
+  /** 她自己的生活（P2）：喜欢什么、受不了什么、平常在干什么。载体是布景，这三样才是动因。 */
+  likes?: string;
+  dislikes?: string;
+  routine?: string;
   traits?: AgentProfileTrait[];
   redlines?: Array<{ text: string; active?: boolean; createdAt?: string }>;
 }
@@ -61,6 +75,13 @@ export interface AgentPersonaRow {
   selfImage: string;
   voice: string;
   purpose: string;
+  /** 载体面三列；老库没有这三列时调用方必须补空串（schema 迁移见 sqlite-adapter.migrateCarrierColumns）。 */
+  appearance?: string;
+  habitat?: string;
+  belongings?: string;
+  likes?: string;
+  dislikes?: string;
+  routine?: string;
   traitsJson: string;
   redlinesJson: string;
   schemaVersion: number;
@@ -77,6 +98,12 @@ export interface AgentProfile {
   selfImage: string;
   voice: string;
   purpose: string;
+  appearance: string;
+  habitat: string;
+  belongings: string;
+  likes: string;
+  dislikes: string;
+  routine: string;
   traits: AgentProfileTrait[];
   redlines: AgentRedline[];
   fingerprint: string;
@@ -94,6 +121,12 @@ export interface AgentPersonaInput {
   selfImage?: string;
   voice?: string;
   purpose?: string;
+  appearance?: string;
+  habitat?: string;
+  belongings?: string;
+  likes?: string;
+  dislikes?: string;
+  routine?: string;
   traits?: AgentProfileTrait[];
   redlines?: Array<Pick<AgentRedline, "text"> & Partial<Pick<AgentRedline, "active" | "createdAt" | "source">>>;
 }
@@ -123,6 +156,27 @@ export function validateAgentPersonaInput(input: AgentPersonaInput): ValidationR
   }
   if ((input.purpose ?? "").length > PROFILE_PURPOSE_MAX_CHARS) {
     errors.push(`purpose 超过 ${PROFILE_PURPOSE_MAX_CHARS} 字`);
+  }
+  // 载体面三条：上限管的是「一句话能看见的东西」，不是一段外貌描写。
+  if ((input.appearance ?? "").length > PROFILE_APPEARANCE_MAX_CHARS) {
+    errors.push(`appearance 超过 ${PROFILE_APPEARANCE_MAX_CHARS} 字`);
+  }
+  if ((input.habitat ?? "").length > PROFILE_HABITAT_MAX_CHARS) {
+    errors.push(`habitat 超过 ${PROFILE_HABITAT_MAX_CHARS} 字`);
+  }
+  if ((input.belongings ?? "").length > PROFILE_BELONGINGS_MAX_CHARS) {
+    errors.push(`belongings 超过 ${PROFILE_BELONGINGS_MAX_CHARS} 字`);
+  }
+  // 生活面三条（P2）：写的是偏好与日程，不是一段设定。越界即报错不截断——
+  // 截断会把「最爱白米饭，没有之一」切掉后半句，剩下的半句反而更像通用模板。
+  if ((input.likes ?? "").length > PROFILE_LIKES_MAX_CHARS) {
+    errors.push(`likes 超过 ${PROFILE_LIKES_MAX_CHARS} 字`);
+  }
+  if ((input.dislikes ?? "").length > PROFILE_DISLIKES_MAX_CHARS) {
+    errors.push(`dislikes 超过 ${PROFILE_DISLIKES_MAX_CHARS} 字`);
+  }
+  if ((input.routine ?? "").length > PROFILE_ROUTINE_MAX_CHARS) {
+    errors.push(`routine 超过 ${PROFILE_ROUTINE_MAX_CHARS} 字`);
   }
   const traits = input.traits ?? [];
   if (traits.length > TRAIT_SEEDS_MAX) errors.push(`traits 超过 ${TRAIT_SEEDS_MAX} 个`);
@@ -168,6 +222,14 @@ export function computeProfileFingerprint(p: {
   selfImage: string;
   voice: string;
   purpose: string;
+  /** 载体面也进指纹：改「桌上一杯凉茶」这种设定同样要让卡重建，否则旧卡会一直挂着。 */
+  appearance?: string;
+  habitat?: string;
+  belongings?: string;
+  /** 生活面同样进指纹：改了「最爱白米饭」这张卡就该重建。 */
+  likes?: string;
+  dislikes?: string;
+  routine?: string;
   traits: AgentProfileTrait[];
   redlines: Array<Pick<AgentRedline, "text" | "active">>;
 }): string {
@@ -180,7 +242,21 @@ export function computeProfileFingerprint(p: {
     .map((r) => r.text.trim())
     .filter(Boolean)
     .join("\n");
-  const material = [p.name, p.pronoun, p.selfImage, p.voice, p.purpose, traits, redlines].join("|");
+  const material = [
+    p.name,
+    p.pronoun,
+    p.selfImage,
+    p.voice,
+    p.purpose,
+    p.appearance ?? "",
+    p.habitat ?? "",
+    p.belongings ?? "",
+    p.likes ?? "",
+    p.dislikes ?? "",
+    p.routine ?? "",
+    traits,
+    redlines,
+  ].join("|");
   return createHash("sha256").update(material, "utf8").digest("hex");
 }
 
@@ -226,6 +302,12 @@ export function normalizeAgentPersona(row: AgentPersonaRow): AgentProfile {
     selfImage: row.selfImage ?? "",
     voice: row.voice ?? "",
     purpose: row.purpose ?? "",
+    appearance: row.appearance ?? "",
+    habitat: row.habitat ?? "",
+    belongings: row.belongings ?? "",
+    likes: row.likes ?? "",
+    dislikes: row.dislikes ?? "",
+    routine: row.routine ?? "",
     traits,
     redlines,
     fingerprint,

@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 12045
+Date: Fri, 20 Nov 2026 10:48:09 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+

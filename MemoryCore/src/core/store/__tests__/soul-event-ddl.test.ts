@@ -3,7 +3,7 @@
  *
  * 守七条：
  *  1. 幂等 —— SOUL_EVENT_DDL 与 SOUL_EVENT_MIGRATION_DDL 各跑两遍，表/列/索引不增不减、不报错；
- *  2. 覆盖 —— §4 的 21 张表全部建出，soul_events 的列与 spec §4.1 逐列对齐；
+ *  2. 覆盖 —— §4 的 21 张表 + P2 的 soul_agent_life 全部建出，soul_events 的列与 spec §4.1 逐列对齐；
  *  3. 枚举 —— 类型层常量数组里的每个值都被 CHECK 接受，数组外的值一律被拒（类型与约束不许漂移）；
  *  4. 不信 —— 删父行必须级联掉子表行（且只在 PRAGMA foreign_keys=ON 时成立，这一条要显式钉住）；
  *  5. 去重 —— dedupe_key 非空唯一，NULL 与空串不互撞；
@@ -115,6 +115,8 @@ const EXPECTED_TABLES: readonly string[] = [
   "soul_values",
   "soul_gate_log",
   "soul_dilemma",
+  // P2（2026-11-24）：她自己的生活（观察层），落在 §4.9 之后、§4.10 之前。
+  "soul_agent_life",
   "soul_working_state",
   "soul_schema_migrations",
 ];
@@ -231,7 +233,7 @@ describe("soul_events 底座：建表与幂等", () => {
     const first = tableNames(db);
     expect(() => applyEventSchema(db)).not.toThrow();
     expect(tableNames(db)).toEqual(first);
-    // 建出的 soul_* 表 = §4 的 21 张 + 夹具里的 4 张旧表，一张不多一张不少。
+    // 建出的 soul_* 表 = §4 的 21 张 + P2 的 soul_agent_life + 夹具里的 4 张旧表，一张不多一张不少。
     expect(first.filter((name) => EXPECTED_TABLES.includes(name))).toEqual([...EXPECTED_TABLES].sort());
     expect(first.filter((name) => !EXPECTED_TABLES.includes(name) && !LEGACY_STUB_TABLES.includes(name))).toEqual([]);
     db.close();
@@ -255,6 +257,9 @@ describe("soul_events 底座：建表与幂等", () => {
         "title",
         "user_stance",
         "agent_stance",
+        // B10（2026-11-20）：全文两列紧跟首句列，顺序与 DDL 一致。
+        "agent_stance_full",
+        "outcome_full",
         "cost",
         "valence",
         "arousal",

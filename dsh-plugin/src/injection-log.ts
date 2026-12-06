@@ -71,7 +71,17 @@ export type InjectionEventKind =
    * 宿主的提问服务在 turn 之外能不能弹窗。`reason` 为 'ok' 表示代码走完且
    * 没有抛错（未必取到卡：`chars` 才是结果），'threw:<msg>' 表示宿主拒绝。
    */
-  | 'bind-probe';
+  | 'bind-probe'
+  /**
+   * 2026-11-27（用户 m01704 报障 / m01874 授权）：这一轮**本来该注入却什么都没注入**。
+   *
+   * 此前 volatile 装配的四个失败出口（没有 turnText / 块为空 / 裁完为空 / 抛错超时）
+   * 全部静默 return——不写 turn-append，也不写任何别的行。结果是「根本没走到」和
+   * 「走到了但每次都失败」在日志里长得一模一样，这次故障因此排查了十几轮。
+   * 现在每个出口都落一行 `turn-drop`，`reason` 说清是哪一个：
+   * `no-turn-text` / `empty-block` / `empty-after-clamp` / `threw`。
+   */
+  | 'turn-drop';
 
 export interface InjectionLogEvent {
   event: InjectionEventKind;
@@ -79,8 +89,12 @@ export interface InjectionLogEvent {
    * `section-read` 才有的段标记（P1-2）：人格卡拆成 identity（前置）/ anchor
    * （末尾锚）两个 section，两段各自记一行。`hash` 是该段文本的 SHA-256、`chars`
    * 是该段长度；不带这个字段的旧行 = 拆分前的整卡 section。
+   *
+   * ADR-0030 D7 追加 `contract`：格式契约固定段（不随卡变化、不计入人格字数）。
+   * 它只在 `section-install-failed` 里出现——静态文本不走卡 getter，没有
+   * `section-read` 行；它进了提示词这件事由「注册成功」本身证明。
    */
-  section?: 'identity' | 'anchor';
+  section?: 'prompt' | 'self' | 'identity' | 'anchor' | 'redline' | 'contract';
   /** Session scope (the agentKey the recall/identity calls use). */
   sessionId?: string;
   /** Host turn number when known; null is allowed (Core merges by session key). */
@@ -125,6 +139,19 @@ export interface InjectionLogEvent {
   /** `card-bound-failed` only: HTTP status when the failure was an HTTP response (401/500…), so local logs can tell them apart. */
   failStatus?: number;
   /**
+   * A5（F1）：`card-bound-failed` only: the ORIGINAL failure string, before it was
+   * folded into the four human-facing buckets. `reason` = 'parse' alone cannot tell
+   * "Core returned bad JSON" apart from "the request never arrived"; that distinction
+   * only survives here (bad_json / too_large / transport failure / response was not an
+   * envelope / code 500: ...). Metadata only — never card text.
+   */
+  rawReason?: string;
+  /**
+   * `card-bound-failed` only: 这是第几次取卡尝试（1 = 第一次失败、2 = 重试后仍失败）。
+   * 只重试 parse 这一类桶；不带这个字段的旧行 = 唯一一次尝试。
+   */
+  attempt?: number;
+  /**
    * `section-read` only: where the session key came from — the host's agent
    * context, the last completed bind, or nothing at all (section returned '').
    */
@@ -133,14 +160,32 @@ export interface InjectionLogEvent {
   sidField?: string;
   /** Writer pid — two plugin instances would both write here; this tells them apart. */
   pid?: number;
+  /**
+   * A1：`section-read` miss only: WHY this session still has no card —
+   * `binding` (still being resolved; the normal first-turn window),
+   * `unassociated` (the user chose "don't associate"), `unconfigured` (no
+   * identity available at all), `card-empty` (the agent has no injectable
+   * segment), or `bind-failed:<reason>` (the fetch failed and will retry).
+   *
+   * Without it every miss is one indistinguishable `chars:0 reason:"no-card"`
+   * line: production had 2536 of them across 168 sessions, and telling "user
+   * declined" apart from "subagent never inherited an identity" required
+   * joining a one-shot bind-probe row that long sessions lose.
+   */
+  holdReason?: string;
   /** `section-read` miss only: how many sessions currently hold a card. */
   boundCount?: number;
   /** `section-read` miss only: first few bound session keys, to expose a key mismatch. */
   knownSessions?: string;
   /**
-   * `section-read` only: which path put the card into this assembly. task-34 之后
-   * 只有 `getter` 一种：身份与卡在 `agent/created` 就位，getter 是唯一渲染者。
-   * `assemble-hook` 只出现在 2026-11-08 之前的旧日志里，读历史行时仍要认。
+   * `section-read` only: which path put the card into this assembly.
+   *
+   * - `getter` — the section getter found a bound card when the host evaluated it.
+   * - `assemble-hook` — the getter came up empty (the host assembles BEFORE
+   *   `agent/pre-step` binds the identity, measured 209ms apart on 2026-11-22),
+   *   so `system-prompt/assemble` patched the text in afterwards. It reappeared
+   *   in this round after being retired by task-34: read both spellings as live,
+   *   and `via=assemble-hook` as "the getter missed, the hook recovered it".
    */
   via?: 'getter' | 'assemble-hook';
   /** `bind-probe` only: how long the identity+card attempt took, in ms. */

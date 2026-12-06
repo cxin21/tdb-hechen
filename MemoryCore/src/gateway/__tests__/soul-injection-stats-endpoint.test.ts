@@ -89,6 +89,14 @@ describe("GET /v3/soul/injection/stats（P0-D 注入健康面）", () => {
     const bad = await call(`${SOUL_INJECTION_STATS_PATH}?team=t1&hours=0`);
     expect(bad.sendJson.mock.calls[0]?.[1]).toBe(400);
     expect(bad.sendJson.mock.calls[0]?.[2]).toMatchObject({ message: "bad_hours" });
+
+    // 2026-11-20（A5 复投）：0 < hours < 1 曾被 floor 成 0，200 返回零宽窗口把 window.hours=0
+    // 当正常读数（同族 /v3/soul/scene-ledger 对 <1 直接 400）。现在一律 400，空结果只能来自「没行」。
+    for (const frac of ["0.5", "0.9", "-1", "abc"]) {
+      const r = await call(`${SOUL_INJECTION_STATS_PATH}?team=t1&hours=${frac}`);
+      expect(r.sendJson.mock.calls[0]?.[1], `hours=${frac} 必须 400`).toBe(400);
+      expect(r.sendJson.mock.calls[0]?.[2]).toMatchObject({ message: "bad_hours" });
+    }
   });
 
   it("非 GET → 405（与注入端点同码）", async () => {
@@ -111,7 +119,7 @@ describe("GET /v3/soul/injection/stats（P0-D 注入健康面）", () => {
       lastCard: null,
       lastVolatile: null,
       serverRenderOnly: 0,
-      pairs: { matched: 0, charMismatch: 0 },
+      pairs: { matched: 0, charMismatch: 0, charsVerified: 0, charsUnverified: 0 },
       note: "journal_disabled",
     });
 
@@ -182,7 +190,9 @@ describe("GET /v3/soul/injection/stats（P0-D 注入健康面）", () => {
     expect(d2.failReasons).toEqual({ http_status: 0, timeout: 0, empty: 0, parse: 0, section_install_failed: 1 });
     expect((d2.plugin as { byReason: Record<string, number> }).byReason.other).toBe(0);
     // s1 匹配且卡/turnChars 都对上；s2 对上了但 recall 52 vs 实际 0 → charMismatch；s3 只有召回。
-    expect(data.pairs).toEqual({ matched: 2, charMismatch: 1 });
+    // A5 复核后：对账按**同一轮**、**同定义**（volatile.personaChars vs soul.turnChars）比对。
+    // 这一例的召回行没带 turn，也没有 personaChars，故两条会话只算 matched，不给 chars 结论。
+    expect(data.pairs).toEqual({ matched: 2, charMismatch: 0, charsVerified: 0, charsUnverified: 0 });
     expect(data.serverRenderOnly).toBe(1);
   });
 
@@ -236,10 +246,17 @@ describe("GET /v3/soul/injection/stats（P0-D 注入健康面）", () => {
     const { sendJson } = await call(`${SOUL_INJECTION_STATS_PATH}?team=t1&agent=a1`, "GET", dir);
     const data = (sendJson.mock.calls[0]?.[2] as { data: Record<string, unknown> }).data;
     expect(data.pairStrategy).toBe("hash");
-    expect(data.pairs).toEqual({ matched: 1, charMismatch: 0 });
+    expect(data.pairs).toEqual({ matched: 1, charMismatch: 0, charsVerified: 0, charsUnverified: 0 });
     // Round28（r28c-a4）：proof 不再比「召回 sessionInit.hash」，改比「段行 cardHash vs 绑定行 card.hash」。
     // 这一例没有插件段行，所以是 0——旧断言把两套定义相等当证据，正产也因此结构性恒 0。
-    expect(data.proof).toEqual({ sectionReadCount: 1, textHashMatched: 0, sessionsWithProof: 0, sectionCardHashCount: 0 });
+    expect(data.proof).toEqual({
+      sectionReadCount: 1,
+      textHashMatched: 0,
+      sessionsWithProof: 0,
+      sectionCardHashCount: 0,
+      selfMatched: 0,
+      renders: { ledger: false, rows: 0, hashes: 0, matched: 0 },
+    });
   });
 
   it("真实口径：卡 hash（sha256(text)）与召回 hash（sha256(material)）不同 → pairStrategy=chars，不冒充 hash 证据", async () => {
@@ -256,7 +273,14 @@ describe("GET /v3/soul/injection/stats（P0-D 注入健康面）", () => {
     const data = (sendJson.mock.calls[0]?.[2] as { data: Record<string, unknown> }).data;
     expect(cardHash).not.toBe(recallHash);
     expect(data.pairStrategy).toBe("chars");
-    expect(data.proof).toEqual({ sectionReadCount: 1, textHashMatched: 0, sessionsWithProof: 0, sectionCardHashCount: 0 });
+    expect(data.proof).toEqual({
+      sectionReadCount: 1,
+      textHashMatched: 0,
+      sessionsWithProof: 0,
+      sectionCardHashCount: 0,
+      selfMatched: 0,
+      renders: { ledger: false, rows: 0, hashes: 0, matched: 0 },
+    });
   });
 
   it("旧行不报错：8 hex 或无 hash 的卡行只算 sectionReadCount，不冒充 SHA-256 证据", async () => {
@@ -270,7 +294,14 @@ describe("GET /v3/soul/injection/stats（P0-D 注入健康面）", () => {
     expect(sendJson.mock.calls[0]?.[1]).toBe(200);
     const data = (sendJson.mock.calls[0]?.[2] as { data: Record<string, unknown> }).data;
     expect(data.rows).toBe(3);
-    expect(data.proof).toEqual({ sectionReadCount: 1, textHashMatched: 0, sessionsWithProof: 0, sectionCardHashCount: 0 });
+    expect(data.proof).toEqual({
+      sectionReadCount: 1,
+      textHashMatched: 0,
+      sessionsWithProof: 0,
+      sectionCardHashCount: 0,
+      selfMatched: 0,
+      renders: { ledger: false, rows: 0, hashes: 0, matched: 0 },
+    });
     expect(data.pairStrategy).toBe("chars");
   });
 
@@ -338,6 +369,185 @@ describe("GET /v3/soul/injection/stats（P0-D 注入健康面）", () => {
       lastFailureAt: isoMinutesAgo(3),
       lastFailure: { reason: "http_status", identity: "t1/u1/a1" },
     });
+  });
+
+  it("A5-F2：日志被预算截断时 scanTruncated 必须显式报出，不能把「读不全」显示成「没失败」", async () => {
+    // 旧实现超预算直接停，只在 logger 里 warn 一句，响应体里看不出来。
+    const dir = tmpDir();
+    const pluginPath = path.join(dir, "persona-injection.jsonl");
+    const line = (row: Record<string, unknown>) => JSON.stringify(row);
+    // 7 条正常行 + 一个 17MB 的 .1 文件（超过 16MiB 预算）。
+    fs.writeFileSync(
+      pluginPath,
+      [
+        line({ ts: isoMinutesAgo(5), event: "card-bound", identity: "t1/u1/a1", chars: 600 }),
+        line({ ts: isoMinutesAgo(4), event: "card-bound-failed", identity: "t1/u1/a1", reason: "parse", rawReason: "bad_json" }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(`${pluginPath}.1`, "x".repeat(17 * 1024 * 1024), "utf8");
+
+    const sendJson = vi.fn();
+    await handleSoulInjectionStatsRoute(new URL(`${SOUL_INJECTION_STATS_PATH}?team=t1&user=u1&agent=a1`, "http://localhost"), "GET", sendJson, res, {
+      // 不能走 journal_disabled 那条快捷分支（它只返回 emptyStats），这里要跑完整聚合。
+      journalDir: dir,
+      journalOpts: ENABLED,
+      pluginLogPath: pluginPath,
+      now: () => NOW,
+    });
+    const data = (sendJson.mock.calls[0]?.[2] as {
+      data: { scanTruncated: { journal: boolean; plugin: boolean; pluginBytesSkipped: number }; plugin: { rows: number } };
+    }).data;
+    // 头部文件读到了，但轮转文件整份跳过 —— 计数只是下界，必须显式说明。
+    expect(data.scanTruncated.plugin).toBe(true);
+    expect(data.scanTruncated.pluginBytesSkipped).toBeGreaterThan(16 * 1024 * 1024);
+    expect(data.plugin.rows).toBe(2);
+  });
+
+  it("A5-F1：parse 桶独占时仍能按原始失败串归因（byRawReason + lastFailure.rawReason）", async () => {
+    // 生产实测：47 条 card-bound-failed 里 reason 全是 parse，四个桶看不出根因。
+    // 原始串只活在插件 jsonl 的 rawReason 里，必须单独聚合成 byRawReason。
+    const dir = tmpDir();
+    const pluginPath = path.join(dir, "persona-injection.jsonl");
+    const line = (row: Record<string, unknown>) => JSON.stringify(row);
+    fs.writeFileSync(
+      pluginPath,
+      [
+        line({ ts: isoMinutesAgo(9), event: "card-bound-failed", identity: "t1/u1/a1", reason: "parse", rawReason: "bad_json" }),
+        line({ ts: isoMinutesAgo(8), event: "card-bound-failed", identity: "t1/u1/a1", reason: "parse", rawReason: "bad_json" }),
+        line({ ts: isoMinutesAgo(7), event: "card-bound-failed", identity: "t1/u1/a1", reason: "parse", rawReason: "response was not an envelope" }),
+        line({ ts: isoMinutesAgo(6), event: "card-bound-failed", identity: "t1/u1/a1", reason: "parse", rawReason: "transport failure" }),
+        // 无身份行的原始串进集群级桶，不摊进租户。
+        line({ ts: isoMinutesAgo(5), event: "card-bound-failed", reason: "parse", rawReason: "too_large" }),
+        // 缺 rawReason 的旧行不能丢，落 unknown。
+        line({ ts: isoMinutesAgo(4), event: "card-bound-failed", identity: "t1/u1/a1", reason: "parse" }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    const sendJson = vi.fn();
+    await handleSoulInjectionStatsRoute(new URL(`${SOUL_INJECTION_STATS_PATH}?team=t1&user=u1&agent=a1`, "http://localhost"), "GET", sendJson, res, {
+      journalDir: dir,
+      journalOpts: { ...ENABLED, enabled: false },
+      pluginLogPath: pluginPath,
+      now: () => NOW,
+    });
+    const data = (sendJson.mock.calls[0]?.[2] as {
+      data: {
+        plugin: {
+          cardBoundFailed: number;
+          byReason: Record<string, number>;
+          byRawReason: Record<string, number>;
+          lastFailure: Record<string, unknown> | null;
+          unattributed: { byRawReason: Record<string, number> };
+        };
+      };
+    }).data;
+    // 四桶仍是一桶 parse，说明旧口径确实看不出根因。
+    expect(data.plugin.byReason).toMatchObject({ parse: 5 });
+    expect(data.plugin.cardBoundFailed).toBe(5);
+    // 新口径：同样的 5 条散成 4 个可读原因 + 1 个 unknown。
+    expect(data.plugin.byRawReason).toEqual({
+      bad_json: 2,
+      "response was not an envelope": 1,
+      "transport failure": 1,
+      unknown: 1,
+    });
+    // 最后一次失败（isoMinutesAgo(4)，缺 rawReason）也要显式写 unknown，不能静默省略。
+    expect(data.plugin.lastFailure).toMatchObject({ reason: "parse", rawReason: "unknown" });
+    // 无身份那一条落集群级，不摊进租户。
+    expect(data.plugin.unattributed.byRawReason).toEqual({ too_large: 1 });
+  });
+
+  it("v3（判据6）：proof 用 Core 渲染账本做端到端，账本缺失时自证栏单独给", async () => {
+    const dir = tmpDir();
+    const pluginPath = path.join(dir, "persona-injection.jsonl");
+    const ledgerPath = path.join(dir, "soul-card-renders.jsonl");
+    const CARD_HASH = "c".repeat(64);
+    const OTHER_HASH = "d".repeat(64);
+    const line = (row: Record<string, unknown>) => JSON.stringify(row);
+    writeJournal(dir, "t1", "a1", [
+      injection({ sessionKey: "s1", card: { version: 7, hash: CARD_HASH, chars: 900 } }),
+    ]);
+    fs.writeFileSync(
+      pluginPath,
+      [
+        line({ ts: isoMinutesAgo(5), event: "section-read", identity: "t1/u1/a1", sessionId: "s1", section: "identity", chars: 500, cardHash: CARD_HASH }),
+        line({ ts: isoMinutesAgo(4), event: "section-read", identity: "t1/u1/a1", sessionId: "s1", section: "anchor", chars: 400, cardHash: OTHER_HASH }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    // ① 账本里有这串 hash → 端到端命中（渲染过 + 注入过）。
+    fs.writeFileSync(ledgerPath, line({ ts: isoMinutesAgo(6), textHash: CARD_HASH, version: 7, chars: 900, teamId: "t1", userId: "u1", agentId: "a1" }) + "\n", "utf8");
+    const hit = vi.fn();
+    await handleSoulInjectionStatsRoute(new URL(`${SOUL_INJECTION_STATS_PATH}?team=t1&user=u1&agent=a1`, "http://localhost"), "GET", hit, res, {
+      journalDir: dir,
+      journalOpts: ENABLED,
+      pluginLogPath: pluginPath,
+      cardRenderLogPath: ledgerPath,
+      now: () => NOW,
+    });
+    const hitData = (hit.mock.calls[0]?.[2] as { data: { proof: Record<string, unknown> } }).data;
+    expect(hitData.proof).toMatchObject({
+      sectionReadCount: 1,
+      textHashMatched: 1,
+      sessionsWithProof: 1,
+      sectionCardHashCount: 2,
+      renders: { ledger: true, rows: 1, hashes: 1, matched: 1 },
+    });
+
+    // ② 账本里只有别的卡的 hash（谁都没注入过）→ 端到端 0，但旧口径自证仍是 1，两栏必须分开。
+    const STRANGER_HASH = "e".repeat(64);
+    const miss = vi.fn();
+    fs.writeFileSync(ledgerPath, line({ ts: isoMinutesAgo(6), textHash: STRANGER_HASH, version: 6, chars: 900, teamId: "t1", userId: "u1", agentId: "a1" }) + "\n", "utf8");
+    await handleSoulInjectionStatsRoute(new URL(`${SOUL_INJECTION_STATS_PATH}?team=t1&user=u1&agent=a1`, "http://localhost"), "GET", miss, res, {
+      journalDir: dir,
+      journalOpts: ENABLED,
+      pluginLogPath: pluginPath,
+      cardRenderLogPath: ledgerPath,
+      now: () => NOW,
+    });
+    const missData = (miss.mock.calls[0]?.[2] as { data: { proof: Record<string, unknown> } }).data;
+    expect(missData.proof).toMatchObject({
+      textHashMatched: 0,
+      sessionsWithProof: 0,
+      renders: { ledger: true, rows: 1, hashes: 1, matched: 0 },
+    });
+
+    // ③ 没给账本（旧部署/无卡渲染账本）→ ledger=false，明确是「没开账本」而不是「没证据」。
+    const noLedger = vi.fn();
+    await handleSoulInjectionStatsRoute(new URL(`${SOUL_INJECTION_STATS_PATH}?team=t1&user=u1&agent=a1`, "http://localhost"), "GET", noLedger, res, {
+      journalDir: dir,
+      journalOpts: ENABLED,
+      pluginLogPath: pluginPath,
+      now: () => NOW,
+    });
+    const noLedgerData = (noLedger.mock.calls[0]?.[2] as { data: { proof: Record<string, unknown> } }).data;
+    expect(noLedgerData.proof).toMatchObject({ textHashMatched: 0, renders: { ledger: false, rows: 0, hashes: 0, matched: 0 } });
+
+    // ④ A4（r7a4）：同一个字节串进过两个会话时，两栏必须给出不同的数——
+    // textHashMatched 数「(会话,hash) 对数」(2)，renders.matched 数「去重后的字节串条数」(1)。
+    // 旧实现两栏是同一个变量，恒等（生产 45=45），一个数被当成两条独立证据。
+    fs.writeFileSync(ledgerPath, line({ ts: isoMinutesAgo(6), textHash: CARD_HASH, version: 7, chars: 900, teamId: "t1", userId: "u1", agentId: "a1" }) + "\n", "utf8");
+    fs.writeFileSync(
+      pluginPath,
+      [
+        line({ ts: isoMinutesAgo(5), event: "section-read", identity: "t1/u1/a1", sessionId: "s1", section: "identity", chars: 500, cardHash: CARD_HASH }),
+        line({ ts: isoMinutesAgo(3), event: "section-read", identity: "t1/u1/a1", sessionId: "s2", section: "anchor", chars: 400, cardHash: CARD_HASH }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const dedupe = vi.fn();
+    await handleSoulInjectionStatsRoute(new URL(`${SOUL_INJECTION_STATS_PATH}?team=t1&user=u1&agent=a1`, "http://localhost"), "GET", dedupe, res, {
+      journalDir: dir,
+      journalOpts: ENABLED,
+      pluginLogPath: pluginPath,
+      cardRenderLogPath: ledgerPath,
+      now: () => NOW,
+    });
+    const dedupeProof = (dedupe.mock.calls[0]?.[2] as { data: { proof: { textHashMatched: number; renders: { matched: number } } } }).data.proof;
+    expect(dedupeProof.textHashMatched).toBe(2);
+    expect(dedupeProof.renders.matched).toBe(1);
   });
 
   it("v7：零字节绑定单独计数，无身份行不摊到租户（A4 复核）", async () => {
@@ -692,7 +902,9 @@ it("Round30：includeTest=1 才把测试身份行取回到 testRows，且永不�
     expect(un.cardBound).toBe(1);
     expect(un.other).toBe(1);
     expect(p.noIdentityRows).toBe(un.sectionRead + un.cardBound + un.cardBoundEmpty + un.cardBoundFailed + un.cleared + un.other);
-    expect(data.proof).toMatchObject({ sectionCardHashCount: 1, textHashMatched: 1, sessionsWithProof: 1 });
+    // v3（判据6）：端到端只在 Core 渲染账本命中时成立；这一例没有 ledger，
+    // 段行 hash == 绑定 hash 只能记进对照栏 selfMatched，不冒充交付证明。
+    expect(data.proof).toMatchObject({ sectionCardHashCount: 1, textHashMatched: 0, selfMatched: 1, sessionsWithProof: 0 });
   });
   it("卡 chars 与召回整卡 chars 定义不同：不得记成 charMismatch（A5 复核）", async () => {
     const dir = tmpDir();
@@ -705,6 +917,36 @@ it("Round30：includeTest=1 才把测试身份行取回到 testRows，且永不�
     const { sendJson } = await call(`${SOUL_INJECTION_STATS_PATH}?team=t1&agent=a1`, "GET", dir);
     const data = (sendJson.mock.calls[0]?.[2] as { data: Record<string, unknown> }).data;
     expect(data.pairs).toMatchObject({ charMismatch: 0 });
+  });
+  it("A5 复核：同轮、同定义的尾巴字数相等 → charsVerified 计 1，不记 mismatch", async () => {
+    const dir = tmpDir();
+    writeJournal(dir, "t1", "a1", [
+      // turn=7：插件报「人格尾巴段实际进 prompt 71 字」
+      injection({ ts: isoMinutesAgo(4), turn: 7, volatile: { chars: 1200, personaChars: 71, hash: "v1", skipped: false } }),
+    ]);
+    writeJournal(dir, "t1", "a1", [
+      // 同一轮 turn=7：Core 侧那串尾巴也是 71 字
+      recall({ ts: isoMinutesAgo(5), turn: 7, soul: { turnChars: 71 } }),
+    ], ".1");
+    const { sendJson } = await call(`${SOUL_INJECTION_STATS_PATH}?team=t1&agent=a1`, "GET", dir);
+    const data = (sendJson.mock.calls[0]?.[2] as { data: Record<string, any> }).data;
+    expect(data.pairs).toEqual({ matched: 1, charMismatch: 0, charsVerified: 1, charsUnverified: 0 });
+  });
+  it("A5 复核：同轮字数不等才是真断链 → charMismatch；不同轮不参与比对", async () => {
+    const dir = tmpDir();
+    writeJournal(dir, "t1", "a1", [
+      injection({ ts: isoMinutesAgo(4), turn: 8, sessionKey: "s1", volatile: { chars: 1200, personaChars: 70, hash: "v1", skipped: false } }),
+      // 同一会话但轮次是 9：召回只有 turn=8 的 71 字，轮次对不上 → 这一行不参与比对
+      injection({ ts: isoMinutesAgo(3), turn: 9, sessionKey: "s1", volatile: { chars: 1200, personaChars: 999, hash: "v1", skipped: false } }),
+    ]);
+    writeJournal(dir, "t1", "a1", [
+      recall({ ts: isoMinutesAgo(5), sessionKey: "s1", turn: 8, soul: { turnChars: 71 } }),
+    ], ".1");
+    const { sendJson } = await call(`${SOUL_INJECTION_STATS_PATH}?team=t1&agent=a1`, "GET", dir);
+    const data = (sendJson.mock.calls[0]?.[2] as { data: Record<string, any> }).data;
+    // 只有 turn=8 有同轮样本 → verified=1；70 !== 71 → 这才是真 mismatch。
+    // turn=9 的 999 不能凭空造 mismatch（旧实现会拿它跨轮比）。
+    expect(data.pairs).toEqual({ matched: 1, charMismatch: 1, charsVerified: 1, charsUnverified: 0 });
   });
   it("A4（Round5）：usage 行按会话聚合（rows/sessions/withOverlap/avg/max）", async () => {
     const dir = tmpDir();
@@ -734,7 +976,7 @@ it("Round30：includeTest=1 才把测试身份行取回到 testRows，且永不�
     const { sendJson } = await call(`${SOUL_INJECTION_STATS_PATH}?team=t1&agent=a1`, "GET", dir);
     const data = (sendJson.mock.calls[0]?.[2] as { data: Record<string, any> }).data;
     expect(data.rows).toBe(0);
-    expect(data.pairs).toEqual({ matched: 0, charMismatch: 0 });
+    expect(data.pairs).toEqual({ matched: 0, charMismatch: 0, charsVerified: 0, charsUnverified: 0 });
     expect(data.serverRenderOnly).toBe(1);
     expect(data.usage.rows).toBe(1);
   });

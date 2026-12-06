@@ -561,7 +561,8 @@ export default function TeamStation() {
   }, [loc.pathname]);
 
   const setSection = (next: Section) => {
-    nav(next === 'keys' ? '/team/api-keys' : next === 'agents' ? '/team/agents' : '/team/members');
+    /* 星图壳已在 /starmap 前缀下：这里必须是 /starmap/team/*，否则会被顶层 '*' 兜底转进旧控制台。 */
+    nav(next === 'keys' ? '/starmap/team/api-keys' : next === 'agents' ? '/starmap/team/agents' : '/starmap/team/members');
   };
 
   if (!auth) {

@@ -155,8 +155,8 @@ describe("WP1b 缺省档：validity soft 与 injectWrapper calibrated", () => {
     const res = await runWith(makeCfg(), rows);
     expect(res.res.block).toContain("【币值判定规则（重要）】");
     expect(res.res.block).toContain("【建议类问题口径（重要）】");
-    expect(res.res.block).toContain("只有当记忆里完全没有与该问题相关的内容时才拒答");
-    expect(res.res.block).toContain("有相关记录（哪怕是较早的）就必须给出答案，并注明该记录的时间");
+    expect(res.res.block).toContain("记忆里完全没有相关内容时，说明无法确定");
+    expect(res.res.block).toContain("有相关记录（哪怕是较早的）就据此给出答案，并注明该记录的时间");
   });
 
   it("⑤ 记忆工具指南不再是否决式措辞（P0：工具是补充手段，不是放弃回答的理由）", () => {

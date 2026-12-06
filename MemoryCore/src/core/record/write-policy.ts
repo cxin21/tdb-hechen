@@ -79,32 +79,37 @@ export interface WritePolicy {
 }
 
 /**
- * 缺省策略 = **生产最优档**（用户 2026-10-31 20:06 拍板：缺省不是「最保守档」，
- * 凡有读数的按读数定，负收益项显式关并在此写清原因）：
+ * 缺省策略 = **全开档**（用户 2026-11-21 拍板：修好的能力不再用「缺省关」表达未放量）：
  *
  *  - supersession **开**：long-session-bench 三臂重放（docs/long-session-bench.md §6）实测
  *    B 臂（开）当前命中 100% / 旧值注入 0% / 重复值 1.0，A 臂（关）33.3% / 100% / 7.67
  *    ⇒ 正收益，且「同实体同属性新值取代旧值」是用户点名的记忆管理能力。
  *    注意：该读数来自离线机制冒烟（无 LLM 抽取、读侧为生产实现），命中率不是质量读数
  *    （同文档 §6 警告），所以真正的判据仍以线上桶读数为准，回滚阀门 = enabled:false。
- *  - factKey **关**：#149 LME90 A vs B 实测 −2.2pp（负收益），等 #168 长会话读数再议。
- *  - factRows **关**：#146 事实行粒度目前无正收益读数，显式列出（不再用「键缺失」隐式表达）。
+ *  - factKey **开，形态 = channel**：#149 LME90 的 −2.2pp 是 **replace 档**（事实拼进主索引
+ *    embedding 键、污染原文语义空间）的读数。channel 档把事实写进独立向量表，
+ *    原文主索引逐位不动——那条负读数在缺省档上不成立。要复现 −2.2pp 就显式写
+ *    mode:"replace"；要完全退回 ⊕ 之前的写面就写 enabled:false。
+ *  - includeTriples **开**：事实级失效（factRows）只吃三元组，不开就等于 switch 开着但没数据。
+ *  - factRows **开（#146 事实行粒度）**：有可用三元组时一条事实一行、valid_end 落在
+ *    (实体,属性) 上；没有三元组时 l1-writer 自动退回整行粒度并 warn-once，所以对无三元组的
+ *    记忆是零行为变化。
  *
  * 生产实际生效的是 config.ts 的 write.* 缺省（utils/pipeline-factory.ts 传 cfg.write）；
  * 本对象是「代码缺省」的单一表达，两者必须同档（config.write.test.ts 钉死）。
  */
 export const DEFAULT_WRITE_POLICY: WritePolicy = {
   factKey: {
-    enabled: false,
-    mode: "replace",
+    enabled: true,
+    mode: "channel",
     separator: " | ",
     maxFactChars: 240,
     maxFacts: 5,
-    includeTriples: false,
+    includeTriples: true,
     onlyForTypes: [],
   },
   supersession: { enabled: true },
-  factRows: { enabled: false },
+  factRows: { enabled: true },
 };
 
 /** 事实键配置 → 归一化选项（单点换算，写侧读侧同口径；maxFacts 走全局唯一 clamp）。 */

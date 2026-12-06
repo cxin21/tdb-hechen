@@ -1,0 +1,11 @@
+import { DatabaseSync } from 'node:sqlite';
+const db=new DatabaseSync('D:/TDB/data/vectors.db',{readOnly:true});
+const T=['team-2k12lgb650','usr-2m7b1144d9','agt-2m7buribzz'];
+const row=db.prepare("SELECT id,version,payload_json FROM soul_snapshots WHERE team_id=? AND user_id=? AND agent_id=? ORDER BY id DESC LIMIT 1").get(...T);
+const p=JSON.parse(row.payload_json);
+console.log('ID',row.id,'VER',row.version);
+console.log('TITLES',JSON.stringify((p.blocks||[]).map(b=>({t:b.title,c:b.chars,n:(b.evidence||[]).length}))));
+console.log('SOURCES',JSON.stringify(p.sources));
+console.log('HASH',p.hash,'TEXTLEN',(p.text||'').length);
+console.log('TEXT_HEAD',JSON.stringify((p.text||'').slice(0,600)));
+db.close();

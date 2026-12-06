@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { proofSummary, unattributedRows } from '../soul-injection-summary';
+import { proofSummary, rawReasonRows, truncationSummary, unattributedRows } from '../soul-injection-summary';
 
 describe('unattributedRows', () => {
   it('非零桶按固定顺序列出，0 与缺键都不出现', () => {
@@ -41,3 +41,52 @@ describe('proofSummary', () => {
     expect(proofSummary(undefined)).toBeNull();
   });
 });
+
+describe('rawReasonRows（A5r3）', () => {
+  it('按次数降序，同数按原始串字典序稳定排列（不让刷新时顺序抖动）', () => {
+    expect(rawReasonRows({ bad_json: 9, 'transport failure': 2, too_large: 9 })).toEqual([
+      { raw: 'bad_json', count: 9 },
+      { raw: 'too_large', count: 9 },
+      { raw: 'transport failure', count: 2 },
+    ]);
+  });
+
+  it('缺段与空对象都返回空数组：窗口内没失败 ≠ 没上报', () => {
+    expect(rawReasonRows(undefined)).toEqual([]);
+    expect(rawReasonRows(null)).toEqual([]);
+    expect(rawReasonRows({})).toEqual([]);
+  });
+
+  it('0/负值/NaN 不算计数；超过上限只留前五（其余由调用方交代数量）', () => {
+    expect(rawReasonRows({ zero: 0, neg: -2, nan: Number.NaN, real: 3 })).toEqual([{ raw: 'real', count: 3 }]);
+    const many = { a: 6, b: 5, c: 4, d: 3, e: 2, f: 1 };
+    expect(rawReasonRows(many).map((r) => r.raw)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(rawReasonRows(many, 2)).toEqual([{ raw: 'a', count: 6 }, { raw: 'b', count: 5 }]);
+  });
+});
+
+describe('truncationSummary（A5r3）', () => {
+  it('缺段返回 null：旧 Core 不渲染，绝不冒充「没截断」', () => {
+    expect(truncationSummary(undefined)).toBeNull();
+    expect(truncationSummary(null)).toBeNull();
+  });
+
+  it('任一项为 true 即 truncated=true，并保留字节数与分项', () => {
+    expect(truncationSummary({ journal: false, plugin: true, pluginBytesSkipped: 17000000 })).toEqual({
+      truncated: true, journal: false, plugin: true, pluginBytesSkipped: 17000000,
+    });
+  });
+
+  it('全 false 时 truncated=false（有段但没截断是可断言的读数，不是 null）', () => {
+    expect(truncationSummary({ journal: false, plugin: false, pluginBytesSkipped: 0 })).toEqual({
+      truncated: false, journal: false, plugin: false, pluginBytesSkipped: 0,
+    });
+  });
+
+  it('非布尔真值不算截断（字符串 true 不冒充布尔）；负字节数归 0', () => {
+    expect(truncationSummary({ journal: 'yes' as unknown as boolean, plugin: undefined, pluginBytesSkipped: -5 })).toEqual({
+      truncated: false, journal: false, plugin: false, pluginBytesSkipped: 0,
+    });
+  });
+});
+

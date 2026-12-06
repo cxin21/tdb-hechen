@@ -1,0 +1,264 @@
+{
+ "sameTextNewVersionCount": 0,
+ "sameTextNewVersion": [],
+ "flipBackCount": 867,
+ "flipBack": [
+  {
+   "v": 19,
+   "ts": "2026-11-10T13:03:27.562Z",
+   "pattern": "A->B->A"
+  },
+  {
+   "v": 41,
+   "ts": "2026-11-10T16:29:25.829Z",
+   "pattern": "A->B->A"
+  },
+  {
+   "v": 48,
+   "ts": "2026-11-10T22:10:41.004Z",
+   "pattern": "A->B->A"
+  },
+  {
+   "v": 53,
+   "ts": "2026-11-10T23:00:23.288Z",
+   "pattern": "A->B->A"
+  },
+  {
+   "v": 54,
+   "ts": "2026-11-10T23:10:21.762Z",
+   "pattern": "A->B->A"
+  },
+  {
+   "v": 55,
+   "ts": "2026-11-10T23:20:47.111Z",
+   "pattern": "A->B->A"
+  },
+  {
+   "v": 60,
+   "ts": "2026-11-11T00:10:43.828Z",
+   "pattern": "A->B->A"
+  },
+  {
+   "v": 61,
+   "ts": "2026-11-11T00:20:47.176Z",
+   "pattern": "A->B->A"
+  }
+ ],
+ "lastFlipDiff": [],
+ "lastFlipDiffBetweenB": [
+  {
+   "i": 32,
+   "a": "心里那点平静还在。",
+   "b": ""
+  },
+  {
+   "i": 33,
+   "a": "",
+   "b": "记得"
+  },
+  {
+   "i": 34,
+   "a": "记得",
+   "b": "在run_code上，我给自己九成把握，816 次里成了 225 次、没成 591 次。报得比实际高约 0.62。"
+  },
+  {
+   "i": 35,
+   "a": "在run_code上，我给自己九成把握，816 次里成了 225 次、没成 591 次。报得比实际高约 0.62。",
+   "b": "在测试上，我给自己八成把握，745 次里成了 430 次、没成 315 次。报得比实际高约 0.31。"
+  },
+  {
+   "i": 36,
+   "a": "在测试上，我给自己八成把握，745 次里成了 430 次、没成 315 次。报得比实际高约 0.31。",
+   "b": "在配置这类活上我容易没成（3 次）"
+  },
+  {
+   "i": 37,
+   "a": "在配置这类活上我容易没成（3 次）",
+   "b": "在read这类活上我容易没成（3 次）"
+  }
+ ],
+ "badDetail": [
+  {
+   "id": 2045,
+   "version": 2,
+   "ts": "2026-11-07T07:54:18.283Z",
+   "len": 53,
+   "hash": "71f79aeb",
+   "head": "<soul-feeling>\n## 当下的状态\n近期心境：底子偏积极。\n</soul-feeling>\n\n",
+   "tail": "<soul-feeling>\n## 当下的状态\n近期心境：底子偏积极。\n</soul-feeling>\n\n",
+   "err": "Unexpected token '<', \"<soul-feel\"... is not valid JSON"
+  },
+  {
+   "id": 2047,
+   "version": 4,
+   "ts": "2026-11-07T08:03:11.998Z",
+   "len": 95,
+   "hash": "574803b7",
+   "head": "<soul-feeling>\n## 当下的状态\n近期心境：比基线偏沉，因为「我在本次实施中按用户门禁跑出最终门禁数据」正在消退。按现在的节奏继续，不加速。\n</soul-feeling>\n\n",
+   "tail": "<soul-feeling>\n## 当下的状态\n近期心境：比基线偏沉，因为「我在本次实施中按用户门禁跑出最终门禁数据」正在消退。按现在的节奏继续，不加速。\n</soul-feeling>\n\n",
+   "err": "Unexpected token '<', \"<soul-feel\"... is not valid JSON"
+  },
+  {
+   "id": 2049,
+   "version": 6,
+   "ts": "2026-11-07T08:10:54.860Z",
+   "len": 80,
+   "hash": "ca400875",
+   "head": "<soul-feeling>\n## 当下的状态\n近期心境：比基线偏沉，因为「AI 在本轮验收中确立并执行复核口径」正在消退。\n</soul-feeling>\n\n",
+   "tail": "<soul-feeling>\n## 当下的状态\n近期心境：比基线偏沉，因为「AI 在本轮验收中确立并执行复核口径」正在消退。\n</soul-feeling>\n\n",
+   "err": "Unexpected token '<', \"<soul-feel\"... is not valid JSON"
+  }
+ ],
+ "personaByLayerState": {
+  "boundary/active": 2,
+  "boundary/frozen": 2,
+  "human/active": 8,
+  "human/degraded": 6,
+  "identity/active": 21,
+  "narrative/active": 2,
+  "narrative/frozen": 4,
+  "relationship/active": 35,
+  "relationship/degraded": 4,
+  "relationship/frozen": 2,
+  "self/active": 17,
+  "self/degraded": 9,
+  "values/active": 1,
+  "values/frozen": 17,
+  "voice/degraded": 3
+ },
+ "personaInCard": {
+  "total": 133,
+  "inCard": 10,
+  "byLayer": {
+   "boundary": {
+    "in": 3,
+    "out": 1
+   },
+   "human": {
+    "in": 0,
+    "out": 14
+   },
+   "identity": {
+    "in": 0,
+    "out": 21
+   },
+   "narrative": {
+    "in": 1,
+    "out": 5
+   },
+   "relationship": {
+    "in": 2,
+    "out": 39
+   },
+   "self": {
+    "in": 0,
+    "out": 26
+   },
+   "values": {
+    "in": 2,
+    "out": 16
+   },
+   "voice": {
+    "in": 2,
+    "out": 1
+   }
+  }
+ },
+ "personaNotInCardExamples": [
+  {
+   "id": "boundary:9b9ae2b2df78d6d6",
+   "layer": "boundary",
+   "state": "frozen",
+   "validTo": "2026-11-17T11:02:45.319Z"
+  },
+  {
+   "id": "human:pp-bbe0a2efa9af",
+   "layer": "human",
+   "state": "active",
+   "validTo": null
+  },
+  {
+   "id": "human:pp-2717f18fed4f",
+   "layer": "human",
+   "state": "active",
+   "validTo": "2026-11-11T09:11:00.570Z"
+  },
+  {
+   "id": "human:pp-c4fccd880964",
+   "layer": "human",
+   "state": "active",
+   "validTo": null
+  },
+  {
+   "id": "human:pp-6c7aba3ebbc6",
+   "layer": "human",
+   "state": "active",
+   "validTo": null
+  },
+  {
+   "id": "human:pp-0a9ee8daa417-3d5121da",
+   "layer": "human",
+   "state": "active",
+   "validTo": "2026-11-12T04:09:54.297Z"
+  },
+  {
+   "id": "human:pp-2717f18fed4f-0b09d392",
+   "layer": "human",
+   "state": "active",
+   "validTo": null
+  },
+  {
+   "id": "human:pp-0a9ee8daa417-7869daa7",
+   "layer": "human",
+   "state": "active",
+   "validTo": "2026-11-16T08:14:30.341Z"
+  },
+  {
+   "id": "human:pp-0a9ee8daa417-ed900275",
+   "layer": "human",
+   "state": "active",
+   "validTo": null
+  },
+  {
+   "id": "human:pp-0a9ee8daa417",
+   "layer": "human",
+   "state": "degraded",
+   "validTo": "2026-11-18T07:33:11.967Z"
+  },
+  {
+   "id": "human:pp-d6e720f9200b",
+   "layer": "human",
+   "state": "degraded",
+   "validTo": null
+  },
+  {
+   "id": "human:pp-5477fd685be8",
+   "layer": "human",
+   "state": "degraded",
+   "validTo": "2026-11-18T07:33:11.967Z"
+  }
+ ],
+ "validToInCard": [
+  {
+   "itemId": "boundary:b3072daf195b39c0",
+   "layer": "boundary",
+   "state": "frozen",
+   "validTo": "2026-11-18T01:02:15.019Z",
+   "inCard": true
+  },
+  {
+   "itemId": "values:3ca255b80a5c58df",
+   "layer": "values",
+   "state": "frozen",
+   "validTo": "2026-11-16T12:43:48.262Z",
+   "inCard": true
+  },
+  {
+   "itemId": "values:a10d9188ab79f9a8",
+   "layer": "values",
+   "state": "frozen",
+   "validTo": "2026-11-18T10:02:24.009Z",
+   "inCard": true
+  }
+ ]
+}

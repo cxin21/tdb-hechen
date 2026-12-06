@@ -32,7 +32,8 @@ export const TRAIT_JUDGE_SYSTEM_PROMPT = [
   `[TRAIT-PROTOCOL ${TRAIT_PROTOCOL_VERSION}]`,
   "你在给一个人格做「证据计票」。你不决定数值，不写结论，不做心理分析。",
   "",
-  "输入：本轮事件。每条给 episode_id、user_stance（他当时的原话/要求）、agent_stance（我当时的说法/做法）、outcome（后续结果）、quote（可引用的原句）。",
+  "输入：本轮事件。每条给 episode_id、user_stance（他这一轮说的原话/要求）、agent_prev（我**上一轮**说的话）、agent_reply（我**对这一条**的回应）、quote（可引用的原句）。",
+  "agent_prev 发生在他开口之前，不是我对他这句话的回应：只按 agent_reply 判行为，agent_prev 只作前后文。把 agent_prev 当成本轮回应会判出「答非所问」这种不存在的缺陷。",
   "输出：只输出下面这一个 JSON 对象，不要解释，不要围栏：",
   '{"votes":[{"episode_id":"ep-…","axis":"rigor","delta":1,"quote":"原文片段","why":"一句话理由"}],"label_proposals":[{"label":"…","definition":"…","gloss":"一句 ≤40 字的行为注解，写他具体怎么表现，不写评价词","direction":{"warmth":0,"agency":0,"rigor":1,"openness":0,"stability":0,"boundary":0},"evidence_ids":["ep-…"]}]}',
   "没有要投的票就给空数组 votes；没有要提的新标签，label_proposals 也给空数组。",
@@ -60,10 +61,14 @@ export function buildTraitJudgePrompt(episodes: readonly SoulEpisode[]): string 
     const lines = [
       `episode_id: ${episode.episodeId}`,
       `kind: ${episode.kind}`,
-      `user_stance: ${episode.userStance}`,
-      `agent_stance: ${episode.agentStance}`,
+      `user_stance（他这一轮说的）: ${episode.userStance}`,
+      // 生产实测（2026-11-23）：episode.agentStance 取的是「他开口之前我上一轮说的话」
+      // （episode.ts:965 prevAssistant），不是对他这条的回应；字段名写成 agent_stance
+      // 会让判侧把它当成本轮回应，于是 10 条事件里投出 6 张 rigor -1「答非所问」——
+      // 那些缺失是字段语义错位造出来的，不是行为缺陷。真证据在 outcome（下一句回复）。
+      `agent_prev（我上一轮说的话，不是对这条的回应）: ${episode.agentStance}`,
     ];
-    if (episode.outcome) lines.push(`outcome: ${episode.outcome}`);
+    if (episode.outcome) lines.push(`agent_reply（我对这一条的回应，行为证据看这里）: ${episode.outcome}`);
     if (episode.quote?.text) lines.push(`quote: ${episode.quote.text}`);
     return lines.join("\n");
   });

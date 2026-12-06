@@ -46,29 +46,37 @@ const SINGLE_CUES: readonly string[] = [
   "职位", "职业", "学校", "大学", "专业", "学历", "状态", "最喜欢", "最爱",
 ];
 
-/** 多值 / 模态：值之间不互斥，新值不取代旧值。 */
+/**
+ * 多值 / 模态：**同一时刻可以并存多个值**的属性，新值不取代旧值。
+ *
+ * 判据是「能否同时为真」，不是「是不是动词」：
+ *   - 「在考虑 A」与「在考虑 B」可以同时成立 → multi
+ *   - 「用仓库 A」与「用仓库 B」不能同时成立 → single（该失效就失效）
+ *
+ * Round42（r7a3 F2）删掉了原来那一大块泛化动词/系动词线索
+ * （has/have/is/are/feels/uses/made/found/ready/recall/plan… 共 60 余条）：
+ * 它们描述的是**当前状态谓词**，天然是「此刻只有一个值」的函数依赖，把它们的命中
+ * 当 multi = 让「用户用 A 仓库」永远不被「用户用 B 仓库」取代。生产实测的代价是
+ * 全活行 multi 率 12.8% vs merge 边 source 的 32.4%（2.5 倍），62 对 cos≥0.95 的
+ * 双活孪生记录里 dedup 已判 merge 却因这条门全部保活；cue 直方图 recall 23 /
+ * ready 22 / found 5 / plan 9 —— 全是技术语料里的普通动词，不是并列事实。
+ *
+ * 代价不对称也支持这个方向：读侧 supersession 走 soft 模式（selectByValidity soft
+ * 会降权保留被取代行），误判 single 的代价是「历史被降权」而不是「历史被删」；
+ * 误判 multi 的代价是「矛盾事实两条都算现行」。所以写侧只在有**并存证据**时收手。
+ */
 const MULTI_CUES: readonly string[] = [
   // 模态/意愿（含屈折变体——英文 cue 走词边界，不做词干化）
   "consider", "considers", "considering", "want", "wants", "wanting", "wanted", "want to",
   "plan", "plans", "planned", "planning", "intend", "intends", "intended", "hope", "hopes",
   "hope to", "try", "tries", "tried", "trying", "try to", "interested",
-  // 偏好/情感（可并存多值）
+  // 偏好/情感/占有/归属（都可并存多值）
   "like", "likes", "liked", "love", "loves", "loved", "enjoy", "enjoys", "enjoyed",
   "prefer", "prefers", "preferred", "own", "owns", "owned", "member", "members",
   "belong", "belongs", "belonged",
-  // 泛化谓词（不是函数依赖：一次陈述 ≠ 唯一属性）
-  "has a", "have a", "had a", "is a",
-  // 泛化动词/系动词（#136 实测残留的误失效谓词：feels/is seeking/has made/uses/replaced…）
-  // 词边界匹配，不会误伤 "account"/"language" 等单值词表命中。
-  "has", "have", "had", "is", "are", "was", "were", "been", "be",
-  "feels", "feel", "felt", "seeks", "seek", "seeking", "uses", "use", "used",
-  "made", "make", "makes", "received", "receive", "found", "find", "looking",
-  "reading", "watching", "listening", "experimenting", "excited", "ready", "recall",
-  "played", "ends", "end", "lived", "met", "bought", "purchased", "ordered",
-  "visited", "traveled", "travelled", "joined", "started", "stopped",
-  "replaced", "replacing", "changed", "switched", "saw", "seen",
-  "knows", "thinks", "believes", "unsure", "attended", "attend",
-  // 中文
+  // 观点/信念（可同时持多种看法，且常是推断而非事实）
+  "knows", "thinks", "believes", "unsure",
+  // 中文：模态/意愿/偏好
   "想", "想要", "打算", "计划", "考虑", "希望", "喜欢", "爱好", "感兴趣", "参与",
 ];
 

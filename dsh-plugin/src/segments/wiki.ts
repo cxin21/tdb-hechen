@@ -5,31 +5,45 @@
  * module that measured it); this file only adapts it to the volatile seam:
  * turn text in, characters out, zero characters on every failure.
  *
- * Default is OFF (`config.volatile.wiki.enabled = false`): `/v3/wiki/search`
- * has never answered on the 8420 build, so an enabled-by-default segment would
- * buy one 404 per turn. Fail-open is total — see `fail=http_404` in the debug
- * line when an operator flips it on before the core ships the route.
+ * Default is now ON (`config.volatile.wiki.enabled = true`, 2026-11-26): the
+ * core answers `/v3/wiki/search`, so the 404-per-turn reason for the old OFF
+ * default no longer holds. Fail-open is total — one failed turn costs a debug
+ * line, never the block.
  */
 import { registerVolatileSegment, type SegmentDeps, type SegmentResult } from './registry.js';
 import { createSegmentHealth } from '../segment-health.js';
 import { registerVolatileWikiSegment, type WikiSegmentHandle } from '../wiki-segment.js';
 
-let cached: { key: string; handle: WikiSegmentHandle } | undefined;
+let cached: { key: string; deps: SegmentDeps; handle: WikiSegmentHandle } | undefined;
 
 /**
- * One handle per (config, identity) pair: the handle owns the breaker state
+ * One handle per (config, deps) pair: the handle owns the breaker state
  * (task-98), which is worthless if it is rebuilt every turn.
+ *
+ * The key used to carry `config.server.teamId/userId`, which was wrong in two
+ * ways after 2026-11-27: those fields are no longer the identity source (the
+ * handle now reads `deps.identity` on every call), and keying on mount config
+ * let two sessions share a handle whose identity was baked in. The deps
+ * reference is compared directly instead, so a test's fresh deps never reuses
+ * another one's closure.
  */
 function handleFor(deps: SegmentDeps): WikiSegmentHandle {
-  const key = JSON.stringify([
-    deps.config.volatile.wiki,
-    deps.config.server.teamId,
-    deps.config.server.userId,
-  ]);
-  if (cached !== undefined && cached.key === key) return cached.handle;
+  const key = JSON.stringify([deps.config.volatile.wiki]);
+  if (cached !== undefined && cached.key === key && cached.deps === deps) return cached.handle;
   const handle = registerVolatileWikiSegment({
     call: (path, body, options) => deps.client.v3(path, body, options),
-    identity: () => ({ teamId: deps.config.server.teamId, userId: deps.config.server.userId }),
+    // 身份必须跟会话走（2026-11-27 用户 m01874）：原来这里是
+    // `() => ({ teamId: deps.config.server.teamId, ... })` —— 只认挂载配置，
+    // 会话已经绑到 team-2k12lgb650 时它返回空串，wiki 搜的是「无租户」。
+    // 现在统一走 SegmentDeps.identity（= index.ts 的 identityOf）。
+    identity: () => {
+      const live = deps.identity?.(deps.sessionId?.());
+      const teamId = typeof live?.teamId === 'string' ? live.teamId.trim() : '';
+      // 拿不到租户就明说「没有身份」，段会按 no_identity 跳过（而不是拿空串去搜）。
+      if (teamId === '') return undefined;
+      const userId = typeof live?.userId === 'string' ? live.userId.trim() : '';
+      return { teamId, ...(userId !== '' ? { userId } : {}) };
+    },
     config: deps.config.volatile.wiki,
     ...(deps.log !== undefined ? { logger: deps.log } : {}),
     // Breaker belongs to the handle, so it must live as long as the memoized
@@ -39,7 +53,7 @@ function handleFor(deps: SegmentDeps): WikiSegmentHandle {
       ...(deps.log !== undefined ? { logger: deps.log } : {}),
     }),
   });
-  cached = { key, handle };
+  cached = { key, deps, handle };
   return handle;
 }
 

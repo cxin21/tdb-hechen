@@ -18,6 +18,7 @@ import {
   buildGuidance,
 } from '../src/guidance.js';
 import { apply } from '../src/index.js';
+import { PERSONA_PROMPT_SECTION_NAME } from '../src/persona-card.js';
 import { createFakeContext, runPreStep } from './helpers/fake-ctx.js';
 import { userMessage } from './helpers/messages.js';
 
@@ -71,7 +72,7 @@ describe('guidance: 内容与版本', () => {
 
   it('反拒答纪律在场：有相关记录必须作答、工具不是放弃理由、只有完全无线索才说无法确定', () => {
     expect(ANSWER_CURRENCY_RULES[2]).toBe(
-      '3. 只有当记忆里完全没有与该问题相关的内容时才拒答；有相关记录（哪怕是较早的）就必须给出答案，并注明该记录的时间。',
+      '3. 记忆里有相关记录（哪怕是较早的）就据此给出答案，并注明该记录的时间；记忆里完全没有相关内容时，说明无法确定。',
     );
     expect(MEMORY_TOOLS_GUIDE).toContain('不要因为记忆不完整而拒答');
     expect(MEMORY_TOOLS_GUIDE).toContain('只有已注入的记忆也完全没有相关线索时才说明无法确定');
@@ -142,33 +143,35 @@ describe('guidance: 与 MemoryCore 单一源逐字对拍', () => {
 });
 
 describe('guidance: 注入位置（system prompt section，不是 volatile user 消息）', () => {
-  it('注册为独立 section：order 紧跟 head pack 之后、静态文本、fail-open', async () => {
+  it('P7：注入面只剩一段（persona-prompt），口径段与 head pack 段都已退场', async () => {
     vi.stubGlobal('fetch', fetchMock);
     const fake = createFakeContext();
     await apply(fake.ctx, {});
 
-    const guidance = fake.sections.find((section) => section.name === 'tdb-agemem:answer-guidance');
-    expect(guidance).toBeDefined();
-    expect(guidance?.order).toBe(10301); // 10200 + headPack.orderOffset(100) + 1
-    expect(guidance?.interpolate).toBe(false);
-    expect(guidance?.text).toBe(GUIDANCE_TEXT);
-    // 渲染顺序由 order 决定（host 排序），与注册顺序无关；head pack 仍是最后注册的段。
-    // S2：人格卡段也注册进同一前缀（order = head pack + 2），所以这里有第三段；
-    // P1-2：人格卡拆成两段两个 section —— 身份段固定 order 1（紧跟 harness:identity 与 persona-prefix）、末尾锚
-    // 仍是 head pack + 2，故一共四段。断言按 order 排序，仍与注册顺序无关。
-    expect(fake.sections.map((section) => section.order).sort((a, b) => a - b)).toEqual([1, 10300, 10301, 10302]);
-    expect(fake.sections[fake.sections.length - 1]?.name).toBe('tdb-agemem:head-pack');
+    // 2026-11-25（P7）：四段并成一段。口径段的内容并入 Core 渲染的人格段——币值判定
+    // 与建议类口径整块删掉，memory_recall 纪律落进【记忆】节；head pack 的两节
+    // （【关于对面】【工具注入】）由插件补在同一段的段尾，不再单独注册。
+    expect(fake.sections.find((section) => section.name === 'tdb-agemem:answer-guidance')).toBeUndefined();
+    expect(fake.sections.find((section) => section.name === 'tdb-agemem:head-pack')).toBeUndefined();
+    expect(fake.sections.find((section) => section.name === 'tdb-agemem:format-contract')).toBeUndefined();
+
+    const persona = fake.sections.find((section) => section.name === PERSONA_PROMPT_SECTION_NAME);
+    expect(persona).toBeDefined();
+    // 固定 order 1：紧跟 harness:identity(−1000) 与 deployment:persona-prefix(0)，
+    // 早于 WORKING_DIRECTORY=100 / SANDBOX_POLICY=110 / PLAN_POLICY=500。
+    expect(persona?.order).toBe(1);
+    expect(persona?.interpolate).toBe(false);
+    expect(fake.sections).toHaveLength(1);
+    expect(fake.sections[0]?.name).toBe(PERSONA_PROMPT_SECTION_NAME);
   });
 
-  it('head pack 不可达时口径照旧注入（不依赖取数成功）', async () => {
+  it('尾段取数不可达时人格段照旧注册（不依赖取数成功）', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new Error('ECONNREFUSED');
     }));
     const fake = createFakeContext();
     await expect(apply(fake.ctx, {})).resolves.toBeUndefined();
-    const guidance = fake.sections.find((section) => section.name === 'tdb-agemem:answer-guidance');
-    expect(guidance).toBeDefined();
-    expect(String(guidance?.text)).toContain(ANSWER_CURRENCY_HEADER);
+    expect(fake.sections.map((section) => section.name)).toEqual([PERSONA_PROMPT_SECTION_NAME]);
   });
 
   it('volatile 追加的 user 消息里没有口径段（系统级规范不落成用户输入历史）', async () => {

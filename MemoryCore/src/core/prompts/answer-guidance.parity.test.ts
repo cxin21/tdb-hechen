@@ -69,7 +69,7 @@ describe("answer-guidance: 与 bench tuned 口径逐字一致（单一源）", (
       expect(all).not.toContain(banned);
     }
     // 允许拒答的唯一条件必须显式写出，否则「有旧值也必须答」的纪律会被模型自由裁量掉
-    expect(ANSWER_CURRENCY_RULES.join("\n")).toContain("只有当记忆里完全没有与该问题相关的内容时才拒答");
+    expect(ANSWER_CURRENCY_RULES.join("\n")).toContain("记忆里完全没有相关内容时，说明无法确定");
   });
 });
 

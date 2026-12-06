@@ -1,0 +1,20 @@
+
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+const live = JSON.parse(readFileSync("D:/TDB/td-agemem/MemoryCore/.scratch-tmp/r7a1-live.json","utf8"));
+const d = live.data ?? live;
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true });
+const T = { team: "team-2k12lgb650", user: "usr-2m7b1144d9", agent: "agt-2m7buribzz" };
+const snap = db.prepare("SELECT id, ts, version, payload_json FROM soul_snapshots WHERE team_id=? AND user_id=? AND agent_id=? ORDER BY ts DESC, id DESC LIMIT 1").get(T.team,T.user,T.agent);
+const p = JSON.parse(snap.payload_json);
+const h = s => createHash("sha256").update(s).digest("hex");
+console.log("LIVE version", d.version, "chars", d.chars, "dirty", d.dirty, "seeded", d.seeded);
+console.log("LIVE textHash", String(d.textHash).slice(0,16), "hash", String(d.hash).slice(0,16));
+console.log("SNAP id", snap.id, "ts", snap.ts, "version", snap.version, "chars", p.chars, "hash", String(p.hash).slice(0,16));
+console.log("SNAP textHash(sha256 payload.text)", h(p.text).slice(0,16));
+console.log("TEXT_EQUAL", d.text === p.text);
+const l1 = String(d.text).split("\n"), l2 = String(p.text).split("\n");
+console.log("LINES", l1.length, l2.length);
+for (let i=0;i<Math.max(l1.length,l2.length);i++) if (l1[i] !== l2[i]) console.log("DIFF@"+i+"\n  LIVE: "+String(l1[i]).slice(0,100)+"\n  SNAP: "+String(l2[i]).slice(0,100));
+db.close();

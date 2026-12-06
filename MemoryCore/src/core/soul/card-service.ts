@@ -2,21 +2,47 @@ import type { CoreTenant, IMemoryStore, SoulPersonRelationRow, SoulSnapshotRow }
 import type { AgentProfileLike } from "./agent-profile.js";
 import { clampRedlines, type CardRedline, type CardSegment } from "./card.js";
 import {
+  CARD_V13_BLOCK_MAX_CHARS,
   CARD_V13_SCHEMA_VERSION,
   buildCardSegmentsV13,
   renderPersonaCardV13,
+  type CardSegmentCoverage,
   type CardV13BlockMeta,
   type CardV13Line,
   type CardV13Mood,
+  personStateLines,
   type CardV13PersonState,
   type CardV13Source,
   type CardV13Structured,
   type SoulCardV13Input,
 } from "./card-v13.js";
-import { isStoredEmotionExpired, renderMoodLine, type SoulMoodState } from "./emotion.js";
+import { DECLARED_LAYERS } from "./drift.js";
+import {
+  baselineToneOf,
+  decayedStoredIntensity,
+  isStoredEmotionExpired,
+  renderMoodLine,
+  type SoulMoodState,
+} from "./emotion.js";
+// P7（2026-11-25）：注入面收成一段九节 MD（soul-prompt.ts）。它是提示词里唯一的人格段，
+// self/anchor/redline 三段保留只为口径兼容与诊断（插件 P7 起只读 prompt）。
+import {
+  renderSoulLiveCharacter,
+  renderSoulLiveEmotion,
+  renderSoulPromptV1,
+  type SoulPromptAppraisal,
+  type SoulPromptCounterpart,
+  type SoulPromptExtras,
+} from "./soul-prompt.js";
+import { reactionLinesFromEpisodes } from "./reaction.js";
 import { selfModelCardLines } from "./self-model.js";
 import { renderSoulTurnState } from "./turn-state.js";
-import { NARRATIVE_INJECT_MAX_LINES, NARRATIVE_MAX_EVIDENCE, narrativeInjectionLines } from "./narrative.js";
+import { moodTrendCardLine, moodTrendFromEvents } from "./mood-trend.js";
+// A2（r7a2 P1-4）：卡侧原先照抄 soul_mood_state.label（= 上一轮 appraisal 的 top 情绪名，如「意外」），
+// 而尾巴侧走 reconcileMoodLabel 按 (valence - baseline) 复核同向。于是同一秒里卡说「心里那点意外还在」、
+// 尾巴说「平静」。reconcileMoodLabel 是纯函数（turn-state-assembler.ts 无任何 import，不会成环）。
+import { reconcileMoodLabel } from "./turn-state-assembler.js";
+import { NARRATIVE_INJECT_MAX_LINES, NARRATIVE_LINE_MAX_CHARS, NARRATIVE_MAX_EVIDENCE, narrativeInjectionLines } from "./narrative.js";
 import type { TraitLabelRow } from "./trait-drift.js";
 import {
   HUMAN_MAX_LINES,
@@ -29,8 +55,19 @@ import {
   type AxisVector,
   type TraitLabelView,
 } from "./traits.js";
+// 阶段 1（本轮 P0）：六轴 → 行为参数。卡面「说话」块与违约检测共用这一份参数，不各写一套阈值。
+import { moodToneFromMood, temperamentFromState } from "./temperament.js";
 import type { PersonaItem, SoulLayer } from "./types.js";
-import { PROFILE_SOURCE, isProfileFieldStale, isPersonProfileField } from "../person/profile.js";
+import {
+  PERSON_PROFILE_FIELDS,
+  PERSON_PROFILE_FIELD_ORDER,
+  PROFILE_SOURCE,
+  isProfileFieldStale,
+  isPersonProfileField,
+  normalizeWhitespace,
+  relationObjectIsNonPerson,
+  stripProfileLabel,
+} from "../person/profile.js";
 
 /**
  * 卡组装（S2）：把「表单设定 + 层条目 + 特质投影 + 心境/未完的事」拼成两通道的文本。
@@ -49,17 +86,40 @@ export interface SoulCardAssembly {
   text: string;
   chars: number;
   /**
-   * 身份段（注入在最前面的稳定段）：读法常量 + 第一眼/性格/说话/边界，≤1000 字。
-   * 超限先丢说话再丢性格；红线逐条 verbatim，永不因这段的预算被删。
-   * 与 `text` 的关系：`text` 是整卡，identity 是它的**投影**，不是切下来的一段——
-   * 生活/我们/现在/记得/最近的变化只存在于 `text` 里。
+   * 身份段（注入在最前面的稳定段）：她是谁 + 关系两段，P5 起不含读法常量。
+   * 与 `text` 的关系：`text` 是卡面，identity 是它的正文；红线自 P5 起单独成段。
+   * 生活/现在/记得/最近的变化只存在于 `text` 与块元数据里，从不进注入面。
    */
   identity: CardSegment;
   /**
-   * 末尾锚（每轮末尾的极短复述）：第一眼前 2 行 + 红线最后 ≤2 条 + 现在第 1 行，≤460 字。
+   * 末尾锚（每轮末尾的极短复述）：六轴句 + 收尾句「照这张卡来 / 用你自称」，≤460 字。
    * 空时 `text:"" / chars:0 / hash:""`，原因见其 warnings（不塞占位标题）。
    */
   anchor: CardSegment;
+  /**
+   * 红线段（P5）：声明层安全红线，随卡变化，注册在锚之后、固定契约段之前。
+   * 它必须留在注入面（红线是逐条不可协商的东西），但不能再占卡面字数——
+   * 卡面禁令字占比 ≤10%（L6.5）与「who 120 + relation 80」在算术上容不下它。
+   */
+  redline: CardSegment;
+  /**
+   * self 段（P6）：第一人称的她自己 —— 她是谁 / 她怎么说话 / 她怎么选 / 她和他之间 / 她正在过的日子。
+   * 它是 identity 的长版，只进提示词、不印在卡面上（卡面 text 仍只有两段）。
+   * 声明层有红线时，这一段的末尾补一句第一人称的身份陈述，红线段不再单独念「不承认自己是 AI」。
+   */
+  self: CardSegment;
+  /**
+   * P7（2026-11-25）：注入面的唯一人格段 —— 九节 MD（身份/样子/性格/说话习惯/
+   * 绝对禁止/情绪是活的/生活/记忆/最后自检）。插件只注册这一段，self/anchor/
+   * redline 三段从此只作诊断与口径兼容，不再单独注册。
+   */
+  prompt: CardSegment;
+  /**
+   * 段覆盖率（A4r2 环2）：证明「chars 是卡面大小，不是注入量」。
+   * 卡面只有她是谁 + 关系两段，其余九块都不进提示词；读者注（读法）自 P5 起已移出卡面与注入面，readerNoteChars 恒为 0
+   * （读法常量已移出卡面与注入面），保留字段只为口径兼容。
+   */
+  coverage: CardSegmentCoverage;
   labels: Array<{ label: string; act: number; gloss?: string }>;
   warnings: string[];
   /** 块 id → 来源。九块（省略的块记 "absent"）。 */
@@ -90,6 +150,11 @@ export type SoulCardNameSource = "declared" | "skeleton";
 export interface SoulTurnAssembly {
   text: string;
   openLoops: string[];
+  /**
+   * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段由尾巴每轮现渲染，与 text 分开给。
+   * 插件按段的形态注入（各带 ## 【…】 头），旧调用方不读这个字段就逐字不变。
+   */
+  sections?: { character: string; emotion: string };
 }
 
 export interface SoulCardStorePort {
@@ -106,8 +171,15 @@ export interface SoulCardStorePort {
   listSoulPromises?: IMemoryStore["listSoulPromises"];
   /** P5：慢心境当前行；缺实现时「现在」回退 soul_state 的即时读数（标 derived）。 */
   readSoulMoodState?: IMemoryStore["readSoulMoodState"];
+  /** P5：心境三账（appraisal/regulation/decay）。尾巴的跨轮方向只从这里读——soul_state 每租户一行，读不出前几轮。 */
+  listSoulMoodEvents?: IMemoryStore["listSoulMoodEvents"];
   /** P2：连续关系状态（信任/亲近/尊重/亏欠）；只写有行的轴，缺行不补默认值。 */
   listSoulPersonStates?: IMemoryStore["listSoulPersonStates"];
+  /**
+   * P7（2026-11-26）：情绪的原始行。注入面的「五维 + 综合情绪分析」只从这里取——
+   * soul_state 每租户一行，只留最后一条的标签和强度，取不到 appraisal 四维与对象。
+   */
+  listSoulEmotions?: IMemoryStore["listSoulEmotions"];
   /** P3：本轮工作锚；读侧按 now 过滤过期行。 */
   getSoulWorkingState?: IMemoryStore["getSoulWorkingState"];
   /** P3：目标层；卡只接 active/blocked，终态不复活。 */
@@ -122,6 +194,17 @@ export interface SoulCardStorePort {
   listSoulNarrativeEvidence?: IMemoryStore["listSoulNarrativeEvidence"];
   /** P6：注入记账（只在 persist 的 tick 路径调用，GET 卡无副作用）。 */
   touchSoulNarrativeAccess?: IMemoryStore["touchSoulNarrativeAccess"];
+  /**
+   * B1/B4（2026-11-23）：事件层读面。「性格」块里的反应规则（「被追责的时候，我先说清改到哪一步」）
+   * 只能由事件聚合出来——人格行池里没有这种形态（生产 104 条 active 行里条件-反应对 0 条）。
+   * 缺实现 = 不聚反应规则，卡上不写这一种句子（不拿旧数据编）。
+   */
+  listSoulEpisodes?: IMemoryStore["listSoulEpisodes"];
+  /**
+   * P2（2026-11-24）：她自己的生活观察行（soul_agent_life）。
+   * 缺实现 = 生活块只用设定层（旧行为，逐字节不变），绝不拿推断冒充自述。
+   */
+  listSoulAgentLife?: IMemoryStore["listSoulAgentLife"];
 }
 
 export interface AssembleSoulCardOptions {
@@ -197,6 +280,73 @@ export function nearDuplicateText(a: string, b: string, threshold = 0.72): boole
   return lcs(shorter, longer) / shorter.length >= 0.6;
 }
 
+/**
+ * voice 层条目 → 卡行（2026-11-23）：与 cardLinesFromItems 同一条筛选与排序，只是不把
+ * meta.fewShot 丢掉。上一版这里返回 string[]，抽取时过闸门的逐字原话（persona.ts:115 落库）
+ * 就在装配这一步被类型抹掉，卡上一条原话都没有——「说话」块只剩形容词。
+ * 只对 voice 层开这个口子：别的层没有 fewShot 语义。
+ */
+export function cardLinesFromVoiceItems(
+  items: ReadonlyArray<PersonaItem>,
+  maxLines = HUMAN_MAX_LINES,
+): CardV13Line[] {
+  const picked = cardLinesFromItems(items, ["voice"], maxLines);
+  if (picked.length === 0) return [];
+  const shots = new Map<string, string[]>();
+  for (const item of items) {
+    if (item.layer !== "voice") continue;
+    const raw = (item.meta ?? {}).fewShot;
+    if (!Array.isArray(raw)) continue;
+    const quotes: string[] = [];
+    for (const q of raw) {
+      const text =
+        typeof q === "string"
+          ? q
+          : typeof (q as { quote?: unknown })?.quote === "string"
+            ? String((q as { quote: string }).quote)
+            : "";
+      const clean = text.replace(/\s+/gu, " ").trim();
+      if (clean !== "") quotes.push(clean);
+    }
+    if (quotes.length > 0) shots.set(String(item.text ?? "").replace(/\s+/gu, " ").trim(), quotes);
+  }
+  return picked.map((text) => {
+    const quotes = shots.get(text);
+    return quotes && quotes.length > 0 ? { text, fewShot: quotes } : { text };
+  });
+}
+
+/**
+ * voice 层全部条目上的逐字原话（不限于最后进卡的那几行）。
+ *
+ * C3（2026-11-23 复核）：原话是语体证物，不该被「这句话本身有没有进卡」牵连。
+ * 生产 voice 层 3 行各带 2 条逐字原话，其中两行因近同义被判重掉，
+ * 它们身上的 4 条原话跟着一起消失——而这几条恰恰是「他真这么说话」的唯一硬证据。
+ * 这里把所有 voice 条目的原话按出现顺序摊平、去重，交给卡的说话块按名额取用。
+ */
+export function voiceQuoteCorpus(items: ReadonlyArray<PersonaItem>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.layer !== "voice") continue;
+    const raw = (item.meta ?? {}).fewShot;
+    if (!Array.isArray(raw)) continue;
+    for (const q of raw) {
+      const text =
+        typeof q === "string"
+          ? q
+          : typeof (q as { quote?: unknown })?.quote === "string"
+            ? String((q as { quote: string }).quote)
+            : "";
+      const clean = text.replace(/\s+/gu, " ").trim();
+      if (clean === "" || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 /** 层条目 → 卡行：只取还能进注入的状态，最近的在前，去重、截断、单行化。 */
 export function cardLinesFromItems(
   items: ReadonlyArray<PersonaItem>,
@@ -206,19 +356,28 @@ export function cardLinesFromItems(
   const wanted = new Set<string>(layers);
   const rows = items
     .filter((i) => wanted.has(i.layer))
-    // 边界层是红线声明，仅仅是"冻住不再刷新"也照常注入：冻结（persona.ts 的 freezeItem）会顺手写
-    // validTo=此刻，若只按 validTo 拦，boundary 4 行全被拦掉、卡上只剩 block_omitted:边界（A1 Round7 起多次复现，
-    // R32 实测定论：库里 4 行 frozen 且 validTo 均为冻结时刻、无 supersededBy）。
-    .filter((i) => i.state === "active" || i.state === "degraded" || (i.state === "frozen" && i.layer === "boundary" && typeof i.supersededBy !== "string"))
+    // 声明层（boundary/values/narrative）的 frozen 只是「漂移记账留下的痕迹」，不是「判定失效」：
+    // persona.ts 的 freezeItem 顺手写 validTo=此刻，若只按 validTo 拦，boundary 4 行全被拦掉、
+    // values 18 行整层消失、卡上只剩 block_omitted（A1 Round7 起多次复现，R32 实测定论：库里这三层
+    // 带 validTo 的行 supersededBy 命中 0 条，全是漂移冻结顺手写的，没有一条是被结论合并取代的）。
+    .filter((i) => i.state === "active" || i.state === "degraded" || (i.state === "frozen" && DECLARED_LAYERS.has(i.layer) && typeof i.supersededBy !== "string"))
     // A1 Round20/21：validTo 是「判定失效的时刻」，读侧 soul-person-endpoint.ts 已跳过它；
     // 卡侧过去只按 state 注入（2026-11-19 复核 human active 5 条里 0 条带 validTo，此过滤是防回归）。
     // 空白/空串视为没有失效期（复活分支 delete 字段，历史行可能留空），与读侧 trim 后同判。
-    // 边界例外只放行"仅冻结"（无 supersededBy）：被结论合并/超量取代的红线有替补，必须继续按失效期出局。
-    .filter((i) => typeof i.validTo !== "string" || i.validTo.trim() === "" || (i.layer === "boundary" && i.state === "frozen" && typeof i.supersededBy !== "string"))
+    // 例外只放行「声明层的纯冻结」（无 supersededBy）：被结论合并/超量取代的行有替补，必须继续按失效期出局；
+    // identity/self/voice/human 这些「挣来的」层被冻就是真失效，不放行。
+    .filter((i) => typeof i.validTo !== "string" || i.validTo.trim() === "" || (DECLARED_LAYERS.has(i.layer) && i.state === "frozen" && typeof i.supersededBy !== "string"))
     // A1 Round7：原来纯按 lastEvidenceAt 排序，一条新铸的 identity 句（1 条证据）会把 4 条证据的
     // 老准则挤出 300 字窗口——71 分钟里「性格」三行整窗换了两套。改成「证据条数 → 权重 → 最近」，
     // 新句要攒够证据才能进窗（stickiness 优先于 novelty）。
+    // A1（r7a1）：active 必须先于 degraded。degraded 是「正在退场」的行，却天然攒了更多证据
+    // （一条关系聊六轮就是 6 条），旧实现只看证据条数 → 刚长出来的 active 结论结构上永远追不上。
+    // 生产实测：卡里「后来补上了」全程不出现，两条 11-09 的 degraded 老行在 1271 版快照里各出镜 104/102 次，
+    // 而 11-20 新长出的三条 active（带修复结论）0 次。sticky 是「别被新句挤掉」，不是「让退场的压住现行的」。
     .sort((a, b) => {
+      const da = a.state === "active" ? 1 : 0;
+      const db = b.state === "active" ? 1 : 0;
+      if (da !== db) return db - da;
       const ea = a.evidenceIds?.length ?? 0;
       const eb = b.evidenceIds?.length ?? 0;
       if (ea !== eb) return eb - ea;
@@ -239,6 +398,74 @@ export function cardLinesFromItems(
     if (out.length >= maxLines) break;
   }
   return out;
+}
+
+/**
+ * 「最近的变化」块的预算仲裁（2026-11-20，判据3 的观测补口）。
+ *
+ * 章节行排在 persona narrative 层之前是设计（章节比旧自述行更贴近「最近」），但两边的上限
+ * 撞在一起：`narrativeInjectionLines` 最多 2 条（narrative.ts 的 NARRATIVE_INJECT_MAX_LINES），
+ * 而 `recentBlock` 只取前 2 行（card-v13.ts），于是章节一旦满额，persona narrative 层
+ * **永远轮不到**——生产实测 narrative 5 行 0 行进卡，卡上「最近的变化」全是章节。
+ *
+ * 这里给 persona narrative 保底 1 行，并且**按块预算反推章节行长度**：章节行自身 140 字上限 +
+ * persona 行 120~150 字，加起来早就超过「最近的变化」块的 230 字，只换名额不压长度的话
+ * capBlockLines 会从尾部删行，删的正是刚保进来的 persona 行（2026-11-20 生产实测就是这么被吃掉的）。
+ * 所以：保留最新一章（超预算就压短），后面接 persona 首行；预算连一章都放不下就只留 persona 行。
+ * 纯函数，不改其余顺序，没有 persona 行时原样返回（不为保底而造行）。
+ */
+/** 章节行保底进卡时可压缩到的最短长度：再短就只剩省略号，宁可不留这一行。 */
+const NARRATIVE_RESERVE_MIN_CHAPTER_CHARS = 16;
+
+export function withNarrativeReserve(
+  lines: ReadonlyArray<{ text: string; evidenceIds?: string[] }>,
+  chapterCount: number,
+  limits: { blockMaxChars: number; chapterMaxChars: number },
+): Array<{ text: string; evidenceIds?: string[] }> {
+  const out = lines.map((entry) => ({ ...entry }));
+  const chapters = Math.min(2, Math.max(0, Math.trunc(chapterCount)));
+  if (chapters === 0) return out;
+  const personaLine = out[chapters];
+  if (!personaLine) return out;
+  const newest = out[0] as { text: string; evidenceIds?: string[] };
+  // 只让出名额是不够的：章节行本身就有 140 字上限，两条加起来常常超过「最近的变化」块的 230 字，
+  // 直接换人会让 capBlockLines 把排在后面的那一行（也就是刚保进来的人格行）再截掉——等于没保。
+  // 所以按块预算反推章节行可用长度，超了就把最新一章压短，两边都留在块内。
+  const roomForChapter = limits.blockMaxChars - personaLine.text.length - 1;
+  const allowed = Math.min(limits.chapterMaxChars, roomForChapter);
+  if (allowed < NARRATIVE_RESERVE_MIN_CHAPTER_CHARS) return [personaLine];
+  if (newest.text.length <= allowed) return [newest, personaLine];
+  const cut = `${newest.text.slice(0, allowed - 1).trimEnd()}…`;
+  return [{ ...newest, text: cut }, personaLine];
+}
+
+/**
+ * 层级静默丢弃的告警（2026-11-20，判据1/判据3 观测补口）。
+ *
+ * 生产实测：values 层 19 行（1 active + 18 frozen），唯一 active 行带 validTo（被结论合并取代），
+ * 于是 `cardLinesFromItems` 把它整层过滤干净——卡上八层实际只渲染七层，而 `block_omitted`
+ * 只在「整块连一条来源都没有」时才触发，卡面上**零痕迹**。表现与「这一层本来就没内容」
+ * 完全同形，属观测盲区（A1 攻击2 的复现路径）。
+ *
+ * 这里按「层有候选行、但一行都没进卡」出告警，带各状态计数，让卡自身说明白
+ * 「这层是被谁挡下的」而不是悄悄消失。纯函数、不改注入内容。
+ */
+export function layerSuppressionNotices(
+  items: ReadonlyArray<PersonaItem>,
+  layers: ReadonlyArray<SoulLayer>,
+): string[] {
+  const notices: string[] = [];
+  for (const layer of layers) {
+    const rows = items.filter((i) => i.layer === layer);
+    if (rows.length === 0) continue;
+    if (cardLinesFromItems(items, [layer]).length > 0) continue;
+    const byState = new Map<string, number>();
+    for (const r of rows) byState.set(r.state, (byState.get(r.state) ?? 0) + 1);
+    const withValidTo = rows.filter((r) => typeof r.validTo === "string" && r.validTo !== "").length;
+    const states = [...byState.entries()].map(([s, n]) => `${s}=${n}`).join(",");
+    notices.push(`layer_suppressed:${layer}(rows=${rows.length} states=${states} validTo=${withValidTo})`);
+  }
+  return notices;
 }
 
 function toLabelViews(
@@ -339,9 +566,22 @@ export interface CardInput {
     selfImage?: string;
     voice?: string;
     purpose?: string;
+    /** 载体面（H）：形象/常驻场景/随身物 —— 设定里唯一能看到「长什么样、待在哪儿、带着什么」的字段。 */
+    appearance?: string;
+    habitat?: string;
+    belongings?: string;
+    /** 生活面（P2）：喜欢/受不了/平常在干什么。 */
+    likes?: string;
+    dislikes?: string;
+    routine?: string;
     redlines?: CardRedline[];
   };
   labels: ReturnType<typeof projectLabels>;
+  /**
+   * E3/E4：正文专用的一阶证物（不过 act 门槛，只要有 gloss 且没 dormant）。
+   * labels 是面板口径 top-5，「例外」那条 act 天生最低，永远进不了 labels；见 card-v13 的 traitLines。
+   */
+  traitEvidence?: ReturnType<typeof projectLabels>;
   human?: string[];
   relationship?: string[];
   selfHistory?: string[];
@@ -355,6 +595,8 @@ export interface CardInput {
 export function buildCardInput(args: {
   profile: AgentProfileLike | null;
   labels: ReturnType<typeof projectLabels>;
+  /** E3/E4：正文专用的一阶特质证物（不过 act 门槛）；缺省回落 labels。 */
+  traitEvidence?: ReturnType<typeof projectLabels>;
   items: ReadonlyArray<PersonaItem>;
   version: number;
   state?: AxisVector;
@@ -370,7 +612,7 @@ export function buildCardInput(args: {
   /** A7：判定档案行 TTL 的「现在」；缺省取当前时间。 */
   now?: string;
 }): CardInput {
-  const { profile, labels, items, version, state, persons } = args;
+  const { profile, labels, traitEvidence, items, version, state, persons } = args;
   const nowIso = args.now ?? new Date().toISOString();
   const narrative = cardLinesFromItems(items, ["narrative"], HUMAN_MAX_LINES);
   // per-person 过滤（P2-A，2026-11-18 收敛为 fail-closed）：
@@ -388,6 +630,10 @@ export function buildCardInput(args: {
   // A7：人物档案行按字段 TTL 判过期——过期不渲染（不是删行：库里留着做审计与「后来又被提到」的复活），
   // 过期字段名以 `profile_stale:<field>` 进 warnings，让调用方看得出「档案里少了哪一栏、为什么少」。
   const staleFields = new Set<string>();
+  // A4r4 缺陷 C：同一 person 的同一栏并行两行时，先按确定性规则收敛成一条再渲染。
+  const deduped = dedupeProfileFields(items);
+  const fieldConflicts = deduped.conflicts;
+  const cardItems = deduped.items;
   const freshFilter = (it: PersonaItem): boolean => {
     const meta = it.meta as { source?: unknown; profileField?: unknown; evidence?: unknown } | undefined;
     if (!meta || meta.source !== PROFILE_SOURCE) return true;
@@ -411,12 +657,19 @@ export function buildCardInput(args: {
       ...(profile?.selfImage ? { selfImage: profile.selfImage } : {}),
       ...(profile?.voice ? { voice: profile.voice } : {}),
       ...(profile?.purpose ? { purpose: profile.purpose } : {}),
+      ...(profile?.appearance ? { appearance: profile.appearance } : {}),
+      ...(profile?.habitat ? { habitat: profile.habitat } : {}),
+      ...(profile?.belongings ? { belongings: profile.belongings } : {}),
+      ...(profile?.likes ? { likes: profile.likes } : {}),
+      ...(profile?.dislikes ? { dislikes: profile.dislikes } : {}),
+      ...(profile?.routine ? { routine: profile.routine } : {}),
       // 红线在 v13 的边界块里 clamp（≤30 行/单行≤120/总≤2600），这里只透传 active。
       ...(profile?.redlines?.length ? { redlines: profile.redlines.filter((r) => r.active) } : {}),
     },
     labels,
+    ...(traitEvidence ? { traitEvidence } : {}),
     human: cardLinesFromItems(
-      filterPersonaItems(items, ["human"], (it) => personFilter(it) && freshFilter(it)),
+      filterPersonaItems(cardItems, ["human"], (it) => personFilter(it) && freshFilter(it)),
       ["human"],
       HUMAN_MAX_LINES,
     ),
@@ -435,6 +688,8 @@ export function buildCardInput(args: {
   };
   const profileWarnings = [
     ...Array.from(staleFields).sort().map((f) => `profile_stale:${f}`),
+    // A4r4 缺陷 C：库里同一栏有多行时自陈，不静默挑一条。
+    ...fieldConflicts.map((f) => `profile_field_conflict:${f}`),
     ...(args.structuredWarnings ?? []),
   ];
   return profileWarnings.length > 0 ? { ...input, profileWarnings } : input;
@@ -461,6 +716,9 @@ function driftProvenance(it: PersonaItem): Record<string, unknown> | undefined {
     const v = raw[key];
     if (typeof v === "string" || typeof v === "number") out[key] = v;
   }
+  // A1（2026-11-20）：migrated = 这次投票是否真落了一条 drift 账本行。
+  // 账本只记迁移、lastDrift 每次投票都写，缺这个标记读的人无法区分「漂移过并落账」与「只是被投票过」。
+  if (typeof raw.migrated === "boolean") out.migrated = raw.migrated;
   const ids = raw.anchorIds;
   if (Array.isArray(ids)) {
     const kept = ids.filter((x): x is string => typeof x === "string" && x !== "").slice(0, 8);
@@ -484,6 +742,51 @@ const PROVENANCE_LAYERS = new Set<SoulLayer>([
 const PROVENANCE_EVIDENCE_MAX = 5;
 
 const PROVENANCE_MAX_ITEMS = 60;
+
+/**
+ * 2026-11-27（用户 m01230「要每轮实时」）：标签面板的视图与六轴投影原来只长在 assembleSoulCard 里，
+ * 现在 /v3/soul/turn 每轮也要印「我的性格」节，两边必须是同一份投影——抽成两个纯函数，
+ * 卡与尾巴共用，杜绝「卡说严谨 0.61、尾巴说 0.50」这种对同一件事两个答案。
+ */
+function traitViewsOf(
+  profile: AgentProfileLike | null,
+  labelRows: ReadonlyArray<TraitLabelRow>,
+): TraitLabelView[] {
+  const declared = new Set((profile?.traits ?? []).map((t) => t.label));
+  const declaredWeights = new Map((profile?.traits ?? []).map((t) => [t.label, t.weight] as const));
+  const rowLabels = new Set(labelRows.map((r) => r.label));
+  return [
+    ...toLabelViews(labelRows, declared, declaredWeights),
+    ...SEED_LABELS.filter((s) => declared.has(s.label) && !rowLabels.has(s.label)).map((s) => ({
+      label: s.label,
+      direction: s.direction,
+      act: 0,
+      evidence: 0,
+      status: "seed",
+      declared: true,
+      ...(declaredWeights.has(s.label) ? { declaredWeight: declaredWeights.get(s.label) as number } : {}),
+      gloss: s.gloss,
+    })),
+  ];
+}
+
+/** 投影层：E3/E4 的 gloss 回填 + top-N 正文取料（两路：卡用 top-N，正文取料用 showThreshold 0）。 */
+function traitSurfaceOf(
+  state: AxisVector,
+  views: ReadonlyArray<TraitLabelView>,
+): { projected: ReturnType<typeof projectLabels>; traitEvidence: ReturnType<typeof projectLabels> } {
+  // E3/E4（2026-11-23）：投影层只算 act，gloss 在 projectLabels 的返回里会被丢掉——
+  // 而 gloss 是标签唯一的一阶证物，卡上要落「底子上，我…」与「但也有例外：…」两行就只能这里补回来。
+  const glossOf = new Map(
+    views.filter((v) => (v.gloss ?? "") !== "").map((v) => [v.label, v.gloss as string] as const),
+  );
+  const withGloss = (rows: ReturnType<typeof projectLabels>) =>
+    rows.map((label) => (glossOf.has(label.label) ? { ...label, gloss: glossOf.get(label.label) as string } : label));
+  const projected = withGloss(projectLabels(state, views).slice(0, TRAIT_TOP_N));
+  // E3/E4：正文取料换一路——不 slice 到 top-5、也不要求 act 过 show 门槛，只要求「有 gloss」。
+  const traitEvidence = withGloss(projectLabels(state, views, { showThreshold: 0 }));
+  return { projected, traitEvidence };
+}
 
 export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<SoulCardAssembly> {
   const { store, tenant, readAgentProfile, now = new Date().toISOString(), persist = false, persons } = opts;
@@ -524,24 +827,10 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
 
   // 底色仍按 v12 的口径投影（声明标签豁免证据门 + 种子兜底）：v13 正文不写数值，
   // 但 labels/seeded 还要如实上报给面板与 trait-state 屏。
-  const declared = new Set((profile?.traits ?? []).map((t) => t.label));
-  const declaredWeights = new Map((profile?.traits ?? []).map((t) => [t.label, t.weight] as const));
-  const rowLabels = new Set(labelRows.map((r) => r.label));
-  const views: TraitLabelView[] = [
-    ...toLabelViews(labelRows, declared, declaredWeights),
-    ...SEED_LABELS.filter((s) => declared.has(s.label) && !rowLabels.has(s.label)).map((s) => ({
-      label: s.label,
-      direction: s.direction,
-      act: 0,
-      evidence: 0,
-      status: "seed",
-      declared: true,
-      ...(declaredWeights.has(s.label) ? { declaredWeight: declaredWeights.get(s.label) as number } : {}),
-      gloss: s.gloss,
-    })),
-  ];
+  // 2026-11-27：视图与投影抽成 traitViewsOf/traitSurfaceOf，与 /v3/soul/turn 的实时性格节共用同一份。
+  const views: TraitLabelView[] = traitViewsOf(profile, labelRows);
   const state = traitState?.state ?? seedStateFromSeeds(profile?.traits ?? []);
-  const projected = projectLabels(state, views).slice(0, TRAIT_TOP_N);
+  const { projected, traitEvidence } = traitSurfaceOf(state, views);
 
   const structured = await readStructuredRelationship(store, tenant, persons);
   // P6 §4.8：自传章节进「最近」块。只取 active 且过显著度门的章（遗忘 = 衰减到门以下停止注入，
@@ -578,6 +867,7 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
   const input = buildCardInput({
     profile,
     labels: projected,
+    traitEvidence,
     items,
     version: persistedVersion,
     state,
@@ -597,15 +887,51 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
     const ids = (it.evidenceIds ?? []).slice(0, 3);
     if (ids.length > 0) evidenceIndex.set(text, ids);
   }
-  const line = (text: string): CardV13Line => {
+  const line = (text: string, fewShot?: string[]): CardV13Line => {
     const ids = evidenceIndex.get(text) ?? [];
-    return ids.length > 0 ? { text, evidenceIds: ids } : { text };
+    return {
+      text,
+      ...(ids.length > 0 ? { evidenceIds: ids } : {}),
+      ...(fewShot && fewShot.length > 0 ? { fewShot } : {}),
+    };
   };
 
-  // 心境：soul_state 的现值与基线（sampleCount=0 视为还没有状态，不写「还算稳」这种没依据的话）。
+  // 心境：与尾巴同源（A2 D2）。soul_state.valence/arousal 与 soul_mood_state 是两条通道：
+  // 前者由 worker 的心境积分写，后者是同一积分的落地行；一旦两者分叉（实测同刻差 0.59、
+  // 符号相反），卡和尾巴就会对同一心境给出两个答案——A2 复投把这条列为 FAIL 依据。
+  // 这里按 turn-state-assembler.ts:239-257 同口径：有 mood 行就用它按半衰期衰减到 now，
+  // 没有则退回 soul_state 现值；基线只认 soul_state（mood 行没有基线列）。
   const stateRow =
     typeof store.readSoulState === "function" ? await Promise.resolve(store.readSoulState(tenant)) : null;
   const sampleCount = Number(stateRow?.sampleCount ?? 0);
+  const moodRow =
+    typeof store.readSoulMoodState === "function" ? await Promise.resolve(store.readSoulMoodState(tenant)) : null;
+  const baselineValence = Number(stateRow?.baselineValence ?? 0);
+  const baselineArousal = Number(stateRow?.baselineArousal ?? 0.3);
+  const moodNowMs = Date.parse(now);
+  const moodUpdatedMs = Date.parse(String(moodRow?.updated_at ?? ""));
+  const moodDtHours =
+    Number.isFinite(moodUpdatedMs) && Number.isFinite(moodNowMs)
+      ? Math.max(0, (moodNowMs - moodUpdatedMs) / 3600000)
+      : 0;
+  const moodHalfLifeRaw = Number(moodRow?.half_life_hours ?? 0);
+  const moodHalfLife = moodHalfLifeRaw > 0 ? moodHalfLifeRaw : 48;
+  // 与 emotion.ts「2 指数 + 6 个半衰期即过期」同口径：过期只给基线底色，不把旧情绪装成现在。
+  const moodStale = moodRow !== null && moodDtHours > 6 * moodHalfLife;
+  const moodDecay = Math.pow(2, -moodDtHours / moodHalfLife);
+  // 过期（>6 个半衰期）只给基线底色，不把旧心境装成「现在」；无 mood 行才退回 soul_state 现值。
+  const curValence =
+    moodRow === null
+      ? Number(stateRow?.valence ?? 0)
+      : moodStale
+        ? baselineValence
+        : baselineValence + (Number(moodRow.valence ?? baselineValence) - baselineValence) * moodDecay;
+  const curArousal =
+    moodRow === null
+      ? Number(stateRow?.arousal ?? 0.3)
+      : moodStale
+        ? baselineArousal
+        : baselineArousal + (Number(moodRow.arousal ?? baselineArousal) - baselineArousal) * moodDecay;
   // A2（2026-11-18 复核）：过期情绪 ≠「还在」。worker 在 top 过期时只把 intensity 清空、
   // 保留 label/object（worker.ts:2695-2698）；读面若照样渲染，10-20 的「不安」衰减到 1e-71
   // 仍会永久写成「心里那点不安还在」。这里要求「有强度 + 未过期」才让 label/object 进卡。
@@ -627,10 +953,10 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
   const mood: CardV13Mood | null =
     stateRow && sampleCount > 0
       ? {
-          valence: Number(stateRow.valence ?? 0),
-          arousal: Number(stateRow.arousal ?? 0.3),
-          baselineValence: Number(stateRow.baselineValence ?? 0),
-          baselineArousal: Number(stateRow.baselineArousal ?? 0.3),
+          valence: curValence,
+          arousal: curArousal,
+          baselineValence,
+          baselineArousal,
           ...(cardEmotionLive
             ? {
                 emotionLabel: cardEmotion!.label,
@@ -645,8 +971,6 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
 
   // 阶段 2：结构化层。缺实现/缺行就省略，绝不补默认值或占位文本。
   const structuredFacts = persons === undefined ? null : await readStructuredCardFacts(store, tenant, persons);
-  const moodRow =
-    typeof store.readSoulMoodState === "function" ? await Promise.resolve(store.readSoulMoodState(tenant)) : null;
   const workingRow =
     typeof store.getSoulWorkingState === "function"
       ? await Promise.resolve(store.getSoulWorkingState(tenant, { now }))
@@ -684,19 +1008,54 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
         }
       : null;
 
+  // A2r5/D3：心境的行为落点。用与上面同一条衰减后的现值（curValence/curArousal）与同一份基线，
+  // 翻成「这会儿话怎么收」；没有样本（sampleCount=0）时 mood 为 null，这一档也返回 null，不写空壳。
+  const moodTone = mood === null ? null : moodToneFromMood(mood);
+
   // A2 Round25（r25b-a2 CP4）：结构化心境也要吃「样本数为 0 就不造句」这条门。
   // 尾巴侧（下方 mood）早有该门，卡侧 structured mood 却没有，于是同一轮里
   // 卡说「比基线还算稳」、尾巴说「还没有形成可说的底子」——两条通道互相打脸。
   const moodState = moodRow && sampleCount > 0
     ? {
-        label: String(moodRow.label ?? ""),
-        valence: Number(moodRow.valence ?? 0),
-        arousal: Number(moodRow.arousal ?? 0.3),
+        // A2（r7a2 P1-4）：与尾巴同源——名必须与「衰减后的偏离」同向，否则用派生档位。
+        // 旧实现直接照抄 appraisal 当轮的 top 情绪名，衰减到中性后它会和新数值打架。
+        label: reconcileMoodLabel(String(moodRow.label ?? ""), curValence - baselineValence),
+        // 与尾巴同源：这里给的是「衰减到现在」的现值，不是落库那一刻的读数
+        //（旧实现直接把 moodRow.valence 塞进 structured.mood，卡上的「现在」段
+        // 就永不衰减，与尾巴的 48h 半衰期对不上）。
+        valence: curValence,
+        arousal: curArousal,
         intensity: Number(moodRow.intensity ?? 0),
         causeEventIds: parseIdList(moodRow.cause_event_ids_json),
         ...(moodRow.updated_at ? { updatedAt: String(moodRow.updated_at) } : {}),
       }
     : null;
+
+  // DD4（2026-11-23）：稳定卡也要能看出「这几轮往哪走」。方向只从账本读（soul_state 每租户一行，
+  // 读不出前几轮），且卡面上写的是不带数字的版本——次数与净和留给每轮尾巴。
+  let cardTrendLine: string | null = null;
+  if (typeof store.listSoulMoodEvents === "function") {
+    try {
+      const moodEvents =
+        (await Promise.resolve(store.listSoulMoodEvents(tenant, { limit: 12, kind: "appraisal" }))) ?? [];
+      // DD4 生产实测（2026-11-23）：这里只取 12 行，而 moodTrendFromEvents 的缺省 maxEvents 是 8，
+      // 于是最近 8 行的净和 -0.0314 没过 ±0.05 的门，卡上根本没有趋势句——探针按 9 行算却能得出
+      // 「这几轮净往下，还没回头。」。取多少行就要按多少行判，否则「窗口」被悄悄截短一半。
+      cardTrendLine = moodTrendCardLine(
+        moodTrendFromEvents(
+          moodEvents.map((row) => ({
+            at: String(row.at ?? ""),
+            kind: String(row.kind ?? ""),
+            deltaValence: Number(row.delta_valence ?? 0),
+            label: row.label ?? null,
+          })),
+          { maxEvents: 12 },
+        ),
+      );
+    } catch {
+      cardTrendLine = null;
+    }
+  }
 
   const structuredInput: CardV13Structured = {
     ...(persons === undefined ? {} : { personScoped: true }),
@@ -730,6 +1089,34 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
     typeof store.listSoulCalibration === "function"
       ? ((await Promise.resolve(store.listSoulCalibration(tenant, { limit: 5000 }))) ?? [])
       : [];
+  // B1/B4：把事件层聚成「什么情形 → 我一贯怎么应」。只读、纯函数聚合（reaction.ts），
+  // 不到跨会话稳定（cases>=2 且跨>=2 个会话）就不出句——一次是偶然，两次跨会话才是习惯。
+  const reactions =
+    typeof store.listSoulEpisodes === "function"
+      ? reactionLinesFromEpisodes((await Promise.resolve(store.listSoulEpisodes(tenant, { limit: 500 }))) ?? [])
+      : [];
+  // C3：原话证物独立于「哪几行句子活下来」，见 voiceQuoteCorpus 注释。
+  const voiceQuotes = voiceQuoteCorpus(items);
+
+  // P2（2026-11-24）：她自己的生活观察行（soul_agent_life）。
+  // 只在设定栏为空时由 lifeBlock 使用；这里按栏预分组，只留 active，每栏最多 3 条
+  // （渲染侧只取第一条，多取的留给后续轮次替换，不在渲染里做选择）。
+  // 读失败当作没有：生活块是锦上添花，不该因为一张新表读不到就让整卡组装失败。
+  const lifeRows =
+    typeof store.listSoulAgentLife === "function"
+      ? await Promise.resolve(store.listSoulAgentLife(tenant, { status: "active", limit: 60 })).catch(() => [])
+      : [];
+  const lifeObserved =
+    lifeRows.length === 0
+      ? undefined
+      : {
+          likes: lifeRows.filter((r) => r.field === "likes").slice(0, 3).map((r) => r.statement),
+          dislikes: lifeRows.filter((r) => r.field === "dislikes").slice(0, 3).map((r) => r.statement),
+          routine: lifeRows.filter((r) => r.field === "routine").slice(0, 3).map((r) => r.statement),
+          // P6（2026-11-25）：第四栏「这两天在弄什么」。前三栏是她不变的属性，
+          // 这一栏是她正在过的日子——卡上「我这两天…」那一行只从这里来。
+          doings: lifeRows.filter((r) => r.field === "doings").slice(0, 3).map((r) => r.statement),
+        };
 
   const v13Input: SoulCardV13Input = {
     profile: {
@@ -739,36 +1126,119 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
       ...(profile?.selfImage ? { selfImage: profile.selfImage } : {}),
       ...(profile?.voice ? { voice: profile.voice } : {}),
       ...(profile?.purpose ? { purpose: profile.purpose } : {}),
+      ...(profile?.appearance ? { appearance: profile.appearance } : {}),
+      ...(profile?.habitat ? { habitat: profile.habitat } : {}),
+      ...(profile?.belongings ? { belongings: profile.belongings } : {}),
+      ...(profile?.likes ? { likes: profile.likes } : {}),
+      ...(profile?.dislikes ? { dislikes: profile.dislikes } : {}),
+      ...(profile?.routine ? { routine: profile.routine } : {}),
+      // P2（2026-11-24）：观察层生活事实。渲染侧只在设定栏为空时才用它（见 lifeBlock）。
+      ...(lifeObserved ? { lifeObserved } : {}),
       ...(profile?.redlines?.length ? { redlines: profile.redlines.filter((r) => r.active) } : {}),
     },
     lines: {
-      human: (input.human ?? []).map(line),
+      human: (input.human ?? []).map((text) => line(text)),
       // 关系行本阶段仍不过滤 person_key（meta.object 存的是展示名，不是 person_key，见 buildCardInput 注释）。
-      relationship: (input.relationship ?? []).map(line),
-      identity: cardLinesFromItems(items, ["identity"]).map(line),
-      values: cardLinesFromItems(items, ["values"]).map(line),
-      boundary: cardLinesFromItems(items, ["boundary"]).map(line),
-      voice: cardLinesFromItems(items, ["voice"]).map(line),
-      self: [...selfModelLines, ...cardLinesFromItems(items, ["self"]).map(line)],
+      relationship: (input.relationship ?? []).map((text) => line(text)),
+      identity: cardLinesFromItems(items, ["identity"]).map((text) => line(text)),
+      values: cardLinesFromItems(items, ["values"]).map((text) => line(text)),
+      boundary: cardLinesFromItems(items, ["boundary"]).map((text) => line(text)),
+      // voice 保留 meta.fewShot：卡的「说话」块要靠逐字原话承载语体（见 cardLinesFromVoiceItems 注释）。
+      voice: cardLinesFromVoiceItems(items).map((entry) => line(entry.text, entry.fewShot)),
+      self: [...selfModelLines, ...cardLinesFromItems(items, ["self"]).map((text) => line(text))],
       // 章节行排在人格层 narrative 之前：「最近」块只取前 2 行，章节比旧的自述行更贴近「最近的变化」。
-      narrative: [
-        ...narrativeLines.map((entry) => {
-          const ids = chapterEvidence.get(entry.chapterId) ?? [];
-          return ids.length > 0 ? { text: entry.text, evidenceIds: ids } : { text: entry.text };
-        }),
-        ...cardLinesFromItems(items, ["narrative"]).map(line),
-      ],
+      // 但章节满 2 条时人格层永远轮不到（2026-11-20 实测 narrative 5 行 0 行进卡），所以过一道
+      // withNarrativeReserve：章节占满时让出第 2 个名额给人格层首行，两边都不整层消失。
+      narrative: withNarrativeReserve(
+        [
+          ...narrativeLines.map((entry) => {
+            const ids = chapterEvidence.get(entry.chapterId) ?? [];
+            return ids.length > 0 ? { text: entry.text, evidenceIds: ids } : { text: entry.text };
+          }),
+          ...cardLinesFromItems(items, ["narrative"]).map((text) => line(text)),
+        ],
+        narrativeLines.length,
+        { blockMaxChars: CARD_V13_BLOCK_MAX_CHARS.recent, chapterMaxChars: NARRATIVE_LINE_MAX_CHARS },
+      ),
     },
     mood,
     structured: structuredInput,
     labels: projected,
+    traitEvidence: input.traitEvidence ?? projected,
+    ...(reactions.length > 0 ? { reactions } : {}),
+    // C3：语体证物取全部 voice 条目的原话（见 voiceQuoteCorpus 注释），不是只取进卡那几行的。
+    ...(voiceQuotes.length > 0 ? { voiceQuotes } : {}),
     calibration: calibrationRows,
+    // 六轴 → 行为参数。真源是上面那行 state（soul_trait_state 当前值优先，没有行才用 traits 种子态）。
+    // P6（2026-11-25）：这组参数不再写成卡上那句话（轴漂移改由账本读数承担），
+    // 只留给判侧用：sentenceMax 判句长、temperamentViolations 判「说的和卡上声明相抵」。
+    temperament: temperamentFromState(state),
+    // A2r5/D3：与 temperament 并列的第二类行为输入——一个是「平时」，一个是「这会儿」。
+    moodTone,
+    ...(cardTrendLine !== null ? { moodTrendLine: cardTrendLine } : {}),
     version: persistedVersion,
     now,
   };
 
   const rendered = renderPersonaCardV13(v13Input);
-  const warnings = [...rendered.warnings, ...(input.profileWarnings ?? []), ...(structuredFacts?.warnings ?? [])];
+  // A1r5（2026-11-23）：段级丢弃过去只挂在 identity.warnings / anchor.warnings 里，顶层 warnings 展开的是
+  // rendered.warnings（= 块级 + 整卡预算），于是「身份段超过 1000 字，丢掉块：说话」这类事在 /v3/soul/card 上
+  // 完全看不见（生产实测 5 张卡如此，其中 3 张读法要求「说话方式必须遵守」而该块已被裁掉）。
+  const segments = buildCardSegmentsV13(v13Input);
+
+  // P7（2026-11-25）：注入面唯一的人格段。素材全部来自上面同一份输入，不再各取一套：
+  //  六轴 → state（现值优先）；情绪三维 → curValence/curArousal + stateRow.dominance；
+  //  综合情绪 → moodState（已按偏离复核过的 label 与衰减后强度）；底子 → baselineToneOf。
+  // 「之前在做的事情」取工作锚 + doings + 进行中目标，按这个顺序排（越靠前越近）。
+  const recentWorkSeen = new Set<string>();
+  const recentWork: string[] = [];
+  for (const row of [
+    working?.currentFocus ?? "",
+    ...(lifeObserved?.doings ?? []),
+    ...structuredGoals.map((goal) => goal.title),
+  ]) {
+    const t = String(row).trim();
+    if (t === "" || recentWorkSeen.has(t)) continue;
+    recentWorkSeen.add(t);
+    recentWork.push(t);
+  }
+  // P7 再修（2026-11-26，用户 m04005）：情绪节要「五维及其分数 + 一条综合情绪分析」。
+  // 五维只能从 soul_emotions 的原始行读（soul_state 每租户一行，只剩最后一条的标签与强度）；
+  // 【关于对面】要讲真正坐对面的人，素材是 soul_person + 关系边 + 四轴状态 + human 档案行。
+  const currentEmotion = await readCurrentEmotion(store, tenant, now);
+  const counterpart = await readCounterpartFacts(store, tenant, persons, structuredFacts);
+  const promptExtras: SoulPromptExtras = {
+    axes: state,
+    moodDominance: stateRow?.dominance ?? null,
+    baselineTone:
+      stateRow === null || sampleCount <= 0
+        ? null
+        : baselineToneOf({ valence: curValence, baselineValence, sampleCount }).text,
+    recentWork,
+    ...(currentEmotion === null
+      ? {}
+      : {
+          appraisal: currentEmotion.appraisal,
+          emotionLabel: currentEmotion.label,
+          ...(currentEmotion.object !== "" ? { emotionObject: currentEmotion.object } : {}),
+          emotionIntensity: currentEmotion.intensity,
+        }),
+    ...(counterpart === null ? {} : { counterpart }),
+  };
+  const promptSegment = renderSoulPromptV1(v13Input, promptExtras);
+
+  const warnings = [
+    ...rendered.warnings,
+    ...segments.identity.warnings,
+    ...segments.anchor.warnings,
+    ...segments.redline.warnings,
+    ...segments.self.warnings,
+    ...promptSegment.warnings,
+    ...(input.profileWarnings ?? []),
+    ...(structuredFacts?.warnings ?? []),
+    // 观测补口：有候选行却没进卡的层，必须在卡自己的 warnings 里留名（见 layerSuppressionNotices）。
+    ...layerSuppressionNotices(items, ["identity", "values", "boundary", "voice", "narrative", "human"]),
+  ];
   if (persons !== undefined && persons.length > 0) {
     const scoped = filterPersonaItems(items, ["human"], (it) => {
       const key = personKeyOfItem(it);
@@ -780,7 +1250,6 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
     }
   }
 
-  const segments = buildCardSegmentsV13(v13Input);
   const dirty = previous ? previous.hash !== rendered.hash || previous.text !== rendered.text : true;
   const version = persistedVersion + (persist && dirty ? 1 : 0);
 
@@ -798,6 +1267,10 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
       sources: rendered.sources,
       identity: segments.identity,
       anchor: segments.anchor,
+      redline: segments.redline,
+      self: segments.self,
+      prompt: promptSegment,
+      coverage: segments.coverage,
       meta: { nameSource },
       // 版本链要能归因到「哪次漂移/哪条输入」：6 轴当前值与本轮投影标签必须落盘。
       traits: state,
@@ -858,6 +1331,12 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
     chars: rendered.chars,
     identity: segments.identity,
     anchor: segments.anchor,
+    redline: segments.redline,
+    self: segments.self,
+    prompt: promptSegment,
+    // 覆盖率自陈（a4r2 环2）：卡响应里的 chars 是卡面，不是注入量。调用方要判「有多少字真进了
+    // 提示词」只能读这一项；缺了它，任何人都只能拿 chars 当注入量并高估一倍。
+    coverage: segments.coverage,
     labels: projected,
     warnings: [...new Set(warnings)],
     sources: rendered.sources,
@@ -875,10 +1354,54 @@ export async function assembleSoulTurn(opts: {
   tenant: CoreTenant;
   /** 观测时钟（缺省读真实时钟）：过期判据要用「此刻」，不能用行上的旧时间。 */
   now?: string;
+  /**
+   * 2026-11-27（用户 m01230「要每轮实时」）：实时性格节要读声明标签（profile.traits）才能把
+   * 种子态与投影标签对齐；不给就只按库里的标签面板与六轴现值出，不编种子。
+   */
+  readAgentProfile?: (agentId: string) => Promise<AgentProfileLike | null>;
 }): Promise<SoulTurnAssembly> {
   const { store, tenant } = opts;
   const row =
     typeof store.readSoulState === "function" ? await Promise.resolve(store.readSoulState(tenant)) : null;
+
+  // A2 Round32 复核（攻击A3）：尾巴的心境曾只读 soul_state——那是 L1 rollup 写的「最后一轮读数」，
+  // 不带任何时间项；同一响应里 state.mood 走 soul_mood_state + 半衰期衰减、文本走 soul_state，
+  // 两条通道对同一心境给出两个答案（实测 0.199977 vs -0.3658）。这里改为同源：
+  // 有慢心境行时用它的衰减值（与 turn-state-assembler.ts:194-211 同口径），没有行才回退 soul_state。
+  const turnNow = typeof opts.now === "string" && opts.now !== "" ? opts.now : new Date().toISOString();
+  let moodRow: { valence: number; arousal: number; half_life_hours: number; updated_at: string } | null = null;
+  if (typeof store.readSoulMoodState === "function") {
+    try {
+      moodRow = (await Promise.resolve(store.readSoulMoodState(tenant))) ?? null;
+    } catch {
+      // 读失败按「没有慢心境行」处理：回退 soul_state，不编造心境。
+      moodRow = null;
+    }
+  }
+  const baselineValence = Number(row?.baselineValence ?? 0);
+  const baselineArousal = Number(row?.baselineArousal ?? 0.3);
+  let curValence = Number(row?.valence ?? 0);
+  let curArousal = Number(row?.arousal ?? 0.3);
+  let curUpdatedAt = String(row?.updatedAt ?? new Date(0).toISOString());
+  if (moodRow) {
+    const halfLifeRaw = Number(moodRow.half_life_hours);
+    const halfLife = Number.isFinite(halfLifeRaw) && halfLifeRaw > 0 ? halfLifeRaw : 36;
+    const updatedMs = Date.parse(String(moodRow.updated_at ?? ""));
+    const nowMs = Date.parse(turnNow);
+    const dtHours = Number.isFinite(updatedMs) && Number.isFinite(nowMs) ? Math.max(0, (nowMs - updatedMs) / 3600000) : 0;
+    if (dtHours > 6 * halfLife) {
+      // 六个半衰期之后只留中性底色：旧心境不冒充「现在」。
+      curValence = baselineValence;
+      curArousal = baselineArousal;
+    } else {
+      const decay = Math.pow(2, -dtHours / halfLife);
+      const mv = Number(moodRow.valence);
+      const ma = Number(moodRow.arousal);
+      curValence = baselineValence + ((Number.isFinite(mv) ? mv : baselineValence) - baselineValence) * decay;
+      curArousal = baselineArousal + ((Number.isFinite(ma) ? ma : baselineArousal) - baselineArousal) * decay;
+    }
+    curUpdatedAt = String(moodRow.updated_at ?? curUpdatedAt);
+  }
 
   // A2（2026-11-18 复核）：与卡片侧同一条判据——强度归零/过了 6 个半衰期的情绪不再进尾巴，
   // 否则「因为「X」正在消退」会永久挂在每轮注入里。
@@ -887,7 +1410,6 @@ export async function assembleSoulTurn(opts: {
   // （A2 Round7 复核 CP5 残留）。
   const at = String(row?.emotionAt ?? row?.updatedAt ?? "");
   const asOf = String(row?.updatedAt ?? row?.emotionAt ?? "");
-  const turnNow = typeof opts.now === "string" && opts.now !== "" ? opts.now : new Date().toISOString();
   const emotionLive =
     row?.emotionLabel &&
     Number(row?.emotionIntensity ?? 0) > 0.01 &&
@@ -896,11 +1418,11 @@ export async function assembleSoulTurn(opts: {
       turnNow,
     );
   const mood: SoulMoodState = {
-    valence: Number(row?.valence ?? 0),
-    arousal: Number(row?.arousal ?? 0.3),
-    baselineValence: Number(row?.baselineValence ?? 0),
-    baselineArousal: Number(row?.baselineArousal ?? 0.3),
-    updatedAt: row?.updatedAt ?? new Date(0).toISOString(),
+    valence: curValence,
+    arousal: curArousal,
+    baselineValence,
+    baselineArousal,
+    updatedAt: curUpdatedAt,
     sampleCount: Number(row?.sampleCount ?? 0),
     ...(emotionLive
       ? {
@@ -929,12 +1451,156 @@ export async function assembleSoulTurn(opts: {
       ? ((await Promise.resolve(store.listSoulCalibration(tenant, { limit: 5000 }))) ?? [])
       : [];
 
-  return renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows });
+  // 判据 2 前半句（A2 Round：2026-11-23）：「每轮不同且与前几轮相关」。
+  // 生产实测连续 4 次 GET /v3/soul/turn 文本逐字相同（hash b3efe8751f65eb35），因为
+  // renderMoodLine 全是确定性映射、一个跨轮项都没有。方向只从账本读（soul_state 每租户一行，
+  // 读不出「前几轮」），读失败就当没有——不编趋势。
+  let trendLine = "";
+  if (typeof store.listSoulMoodEvents === "function") {
+    try {
+      const moodEvents =
+        (await Promise.resolve(store.listSoulMoodEvents(tenant, { limit: 12, kind: "appraisal" }))) ?? [];
+      // 存储行是 snake_case（delta_valence），趋势层只认 camelCase 最小三元组：
+      // 在这里换一次，不让 mood-trend 依赖 store 的完整行类型（便于单测直接造事件）。
+      // DD4 同因：读了 12 行却按缺省 8 行判，尾巴与卡两侧一起说不出方向。窗口读多少就判多少。
+      trendLine =
+        moodTrendFromEvents(
+          moodEvents.map((row) => ({
+            at: String(row.at ?? ""),
+            kind: String(row.kind ?? ""),
+            deltaValence: Number(row.delta_valence ?? 0),
+            label: row.label ?? null,
+          })),
+          { maxEvents: 12 },
+        ).line ?? "";
+    } catch {
+      trendLine = "";
+    }
+  }
+
+  // 2026-11-27（用户 m01230「要每轮实时」）：第四、五段（我的性格 / 我当前的情绪）从冻结的卡里
+  // 挪到尾巴，每轮按当前读数重渲染。素材与卡同源：六轴走 soul_trait_state、标签投影走
+  // traitViewsOf/traitSurfaceOf（与卡同一份），情绪五维走 readCurrentEmotion，心境读数直接用
+  // 上面刚算好的衰减值。任何一步读失败都按「没有」处理——这两节是锦上添花，不能让一次
+  // SQLite 抖动把整条注入打掉（与 turn 其余部分同为 fail-open）。
+  let sections: { character: string; emotion: string } | undefined;
+  try {
+    let liveProfile: AgentProfileLike | null = null;
+    if (opts.readAgentProfile) {
+      try {
+        liveProfile = (await opts.readAgentProfile(tenant.agentId)) ?? null;
+      } catch {
+        liveProfile = null;
+      }
+    }
+    let liveTraitState: Awaited<ReturnType<NonNullable<typeof store.readSoulTraitState>>> | null = null;
+    if (typeof store.readSoulTraitState === "function") {
+      try {
+        liveTraitState = (await Promise.resolve(store.readSoulTraitState(tenant))) ?? null;
+      } catch {
+        liveTraitState = null;
+      }
+    }
+    let liveLabelRows: ReadonlyArray<TraitLabelRow> = [];
+    if (typeof store.listSoulTraitLabels === "function") {
+      try {
+        liveLabelRows = ((await Promise.resolve(store.listSoulTraitLabels(tenant))) ??
+          []) as ReadonlyArray<TraitLabelRow>;
+      } catch {
+        liveLabelRows = [];
+      }
+    }
+    const liveState = liveTraitState?.state ?? seedStateFromSeeds(liveProfile?.traits ?? []);
+    const { projected: liveLabels } = traitSurfaceOf(liveState, traitViewsOf(liveProfile, liveLabelRows));
+    const character = renderSoulLiveCharacter({
+      axes: liveState,
+      labels: liveLabels.map((label) => ({ label: label.label, gloss: label.gloss ?? null })),
+    });
+
+    const liveEmotionRow = await readCurrentEmotion(store, tenant, turnNow);
+    const liveSampleCount = Number(row?.sampleCount ?? 0);
+    const dominance = Number(row?.dominance ?? Number.NaN);
+    const emotion = renderSoulLiveEmotion({
+      mood: {
+        valence: curValence,
+        arousal: curArousal,
+        baselineValence,
+        baselineArousal,
+      },
+      extras: {
+        moodDominance: Number.isFinite(dominance) ? dominance : null,
+        baselineTone:
+          liveSampleCount > 0
+            ? baselineToneOf({ valence: curValence, baselineValence, sampleCount: liveSampleCount }).text
+            : null,
+        ...(liveEmotionRow === null
+          ? {}
+          : {
+              appraisal: liveEmotionRow.appraisal,
+              emotionLabel: liveEmotionRow.label,
+              ...(liveEmotionRow.object !== "" ? { emotionObject: liveEmotionRow.object } : {}),
+              emotionIntensity: liveEmotionRow.intensity,
+            }),
+      },
+    });
+    sections = { character, emotion };
+  } catch {
+    sections = undefined;
+  }
+
+  return { ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine }), ...(sections === undefined ? {} : { sections }) };
 }
 
 /** 供观测日志/接口复述的卡标识（判据 14：注入端能报出用了哪版）。 */
 export function describeCard(card: SoulCardAssembly): { version: number; hash: string; chars: number; schema: string } {
   return { version: card.version, hash: card.hash, chars: card.chars, schema: card.schema ?? CARD_V13_SCHEMA_VERSION };
+}
+
+/**
+ * A4r4 缺陷 C（2026-11-23）：同一 person 的同一 profileField 并行两行时，卡片选哪条是偶然的。
+ * 生产实测：focus 同刻两条并存（「近况：…FAIL…」与另一条），role 两条同 updatedAt=2026-11-21T18:26Z
+ * 且都未过期；cardLinesFromItems 的排序是同分退化成「最近更新相等」，nearDuplicateText 又放行
+ * 语义冲突但字面不同的行 —— 于是「卡面上这一栏写哪句」由传入顺序决定。
+ * 档案字段的语义是「一栏一个现行值」，所以进卡前按 (person_key, profileField) 收敛：
+ * 先比 updatedAt，再比 validFrom，最后比 itemId（字典序，确定性，不靠传入顺序）。
+ * 被收敛掉的行不删库（库里留着做审计与复活），只在本轮渲染里出局，并以
+ * profile_field_conflict:<field> 进 warnings，让调用方看得出「这一栏库里有冲突」。
+ */
+export function dedupeProfileFields(items: ReadonlyArray<PersonaItem>): {
+  items: PersonaItem[];
+  conflicts: string[];
+} {
+  const best = new Map<string, PersonaItem>();
+  const conflicts = new Set<string>();
+  const out: PersonaItem[] = [];
+  for (const it of items) {
+    const meta = it.meta as { source?: unknown; profileField?: unknown } | undefined;
+    const field = meta?.profileField;
+    // 非档案行（事件史/漂移长出的 human 行）没有 profileField，不参与收敛，原样保留。
+    if (!isPersonProfileField(field)) {
+      out.push(it);
+      continue;
+    }
+    const key = personKeyOfItem(it) + "\u0000" + field;
+    const cur = best.get(key);
+    if (cur === undefined) {
+      best.set(key, it);
+      out.push(it);
+      continue;
+    }
+    conflicts.add(field);
+    const better =
+      it.updatedAt > cur.updatedAt ||
+      (it.updatedAt === cur.updatedAt && (it.validFrom ?? "") > (cur.validFrom ?? "")) ||
+      (it.updatedAt === cur.updatedAt &&
+        (it.validFrom ?? "") === (cur.validFrom ?? "") &&
+        it.itemId < cur.itemId);
+    if (!better) continue;
+    const at = out.indexOf(cur);
+    if (at >= 0) out[at] = it;
+    best.set(key, it);
+  }
+  return { items: out, conflicts: Array.from(conflicts).sort() };
 }
 
 /**
@@ -1015,6 +1681,13 @@ export function buildStructuredRelationshipFacts(args: StructuredRelationshipArg
     if ((rel.status ?? "active") !== "active") continue;
     const pred = String(rel.pred ?? "").replace(/\s+/gu, " ").trim();
     if (pred === "") continue;
+    // 缺陷 a（2026-11-24）：谓词说的是宠物/植物，宾语就不是人。库里已有的脏边
+    //（生产实测 `你与团子：曾养的猫`）不删数据，只在渲染口挡住——写侧已在
+    // profile.ts 的校验与 profile-distiller 的 resolveRelationObjects 两处拦住新建。
+    if (relationObjectIsNonPerson(pred)) {
+      warnings.push("obj_not_person:" + String(rel.relId ?? ""));
+      continue;
+    }
     const objKey = String(rel.objKey ?? "").trim();
     // 没有 person_key 的边只存在于旧数据/未回填；卡上不猜对象是谁。
     if (objKey === "") {
@@ -1131,4 +1804,164 @@ export async function readStructuredCardFacts(
       evidenceIds: parseIdList(row.evidence_event_ids_json),
     }));
   return { relations: built.facts, personStates, warnings: built.warnings };
+}
+
+/**
+ * P7（2026-11-26，用户 m04005 问题 2）：把「对面这个人」拼成【关于对面】的素材。
+ *
+ * 原来这一节由插件拿「长期记忆 · 场景索引（L2）」顶上去——L2 自带二级标题，
+ * 于是提示词里出现一个空的「## 【关于对面】」下面挂着场景索引。真正讲人的数据
+ * （soul_person 的展示名 / soul_person_relation 的关系原话 / soul_person_state 的
+ * 连续关系 / human 层 8 条档案字段）一直都在库里，从来没接到这一节。
+ *
+ * 行序：连续关系状态（怎么相处）→ 现行关系边（谁是他）→ 档案字段（他是个什么人）。
+ * 只有展示名解析得到才出这一节：名字是「这是谁」的唯一凭据，编不出名字就不该印人。
+ */
+export async function readCounterpartFacts(
+  store: SoulCardStorePort,
+  tenant: CoreTenant,
+  persons: string[] | undefined,
+  structured: { relations: StructuredRelationshipFact[]; personStates: CardV13PersonState[]; warnings: string[] } | null,
+): Promise<SoulPromptCounterpart | null> {
+  if (persons === undefined || persons.length === 0) return null;
+  const people =
+    typeof store.listSoulPersons === "function" ? ((await Promise.resolve(store.listSoulPersons(tenant))) ?? []) : [];
+  const names = new Map(
+    people.filter((p) => !p.mergedInto).map((p) => [p.personKey, String(p.displayName ?? "").trim()] as const),
+  );
+  // 主视角取第一个解析得到名字的人；其余在场的人名字也印出来，免得「对面有两个人」被读成一个。
+  const named = persons.map((key) => ({ key, name: names.get(key) ?? "" })).filter((p) => p.name !== "");
+  if (named.length === 0) return null;
+  const primary = named[0]!.name;
+
+  const lines: string[] = [];
+  const own = (structured?.personStates ?? []).filter((s) => s.personKey === persons[0]);
+  for (const state of own) {
+    const stateWarnings: string[] = [];
+    for (const row of personStateLines(state, stateWarnings)) {
+      const text = row.text.trim();
+      if (text !== "") lines.push(text);
+    }
+  }
+  for (const fact of structured?.relations ?? []) {
+    const text = fact.text.trim();
+    if (text !== "") lines.push(text);
+  }
+  const fields = await readPersonProfileLines(store, tenant, persons, names);
+  lines.push(...fields);
+
+  const others = named.slice(1).map((p) => p.name);
+  if (others.length > 0) lines.unshift(`这会儿还有 ${others.join("、")} 在场。`);
+  const seen = new Set<string>();
+  const unique = lines.filter((line) => {
+    if (line === "" || seen.has(line)) return false;
+    seen.add(line);
+    return true;
+  });
+  return unique.length === 0 ? { name: primary, lines: [] } : { name: primary, lines: unique };
+}
+
+/**
+ * human 层的档案字段（soul_persona layer='human'，meta.source='person-profile'）。
+ *
+ * 与 /v3/soul/persons 同一把尺子：只认未退场、未过期、字段名合法的行；
+ * 字段顺序按 PERSON_PROFILE_FIELD_ORDER（称呼→身份→说话方式→…），不按入库时间——
+ * 按时间排会读成流水账，按字段排才像在讲一个人。
+ */
+async function readPersonProfileLines(
+  store: SoulCardStorePort,
+  tenant: CoreTenant,
+  persons: string[],
+  names: Map<string, string>,
+): Promise<string[]> {
+  if (typeof store.listSoulPersona !== "function") return [];
+  const items = (await Promise.resolve(store.listSoulPersona(tenant))) ?? [];
+  const wanted = new Set(persons);
+  const nowIso = new Date().toISOString();
+  const byField = new Map<string, string>();
+  for (const item of items) {
+    if (item.layer !== "human") continue;
+    if (typeof item.validTo === "string" && item.validTo.trim() !== "") continue;
+    const meta = item.meta ?? {};
+    if (meta.source !== PROFILE_SOURCE) continue;
+    const field = meta.profileField;
+    if (!isPersonProfileField(field)) continue;
+    const key = typeof meta.person === "object" && meta.person !== null ? String((meta.person as { key?: unknown }).key ?? "") : "";
+    if (key === "" || !wanted.has(key)) continue;
+    if (byField.has(key + "\u0000" + field)) continue;
+    const evidenceAt = String(item.lastEvidenceAt ?? item.updatedAt ?? "");
+    if (isProfileFieldStale({ field, evidenceAt, nowIso })) continue;
+    const text = stripProfileLabel(field, normalizeWhitespace(String(item.text ?? "")));
+    if (text === "") continue;
+    // 只会有一个 key 命中（对面就是一个人）；多人时按传入顺序先到先得。
+    byField.set(key + "\u0000" + field, normalizeWhitespace(`${PERSON_PROFILE_FIELDS[field].label}：${text}`));
+  }
+  const out: string[] = [];
+  for (const key of persons) {
+    for (const field of PERSON_PROFILE_FIELD_ORDER) {
+      const text = byField.get(key + "\u0000" + field);
+      if (text !== undefined) out.push(text);
+    }
+  }
+  return out;
+}
+
+/**
+ * P7（2026-11-26，用户 m04005 问题 1）：此刻那条真情绪的五维读数。
+ *
+ * 只从 soul_emotions 取：soul_state 每租户一行，只留最后一条的标签与强度，
+ * 取不到 appraisal 四维、对象和归因。取最近一条「衰减后仍有强度」的——
+ * 半衰期过了就整条丢掉，宁可不写也不拿三天前的情绪冒充此刻。
+ */
+export async function readCurrentEmotion(
+  store: SoulCardStorePort,
+  tenant: CoreTenant,
+  now: string,
+): Promise<{ label: string; object: string; intensity: number; appraisal: SoulPromptAppraisal } | null> {
+  if (typeof store.listSoulEmotions !== "function") return null;
+  let rows: Awaited<ReturnType<NonNullable<IMemoryStore["listSoulEmotions"]>>> = [];
+  try {
+    rows = (await Promise.resolve(store.listSoulEmotions(tenant, { limit: 8 }))) ?? [];
+  } catch {
+    return null;
+  }
+  for (const row of rows) {
+    const label = String(row.label ?? "").trim();
+    if (label === "") continue;
+    const at = String(row.appraisedAt ?? row.at ?? "");
+    if (at === "") continue;
+    const intensity = decayedStoredIntensity({ label, intensity: Number(row.intensity ?? 0), asOf: at }, now);
+    if (!(intensity > 0)) continue;
+    const raw = (row.dimensions ?? row.appraisal ?? null) as unknown;
+    const appraisal = appraisalOf(raw);
+    return {
+      label,
+      object: String(row.object ?? "").trim(),
+      intensity,
+      appraisal,
+    };
+  }
+  return null;
+}
+
+/** dimensions_json / appraisal_json 的现成形状直接收；字段逐个校验，脏值当没给。 */
+function appraisalOf(raw: unknown): SoulPromptAppraisal {
+  if (typeof raw !== "object" || raw === null) return {};
+  const src = raw as Record<string, unknown>;
+  const out: SoulPromptAppraisal = {};
+  const numeric = (value: unknown): number | null => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const goal = numeric(src.goalRelevance);
+  if (goal !== null) out.goalRelevance = goal;
+  const violated = numeric(src.expectationViolation);
+  if (violated !== null) out.expectationViolation = violated;
+  const control = numeric(src.control);
+  if (control !== null) out.control = control;
+  const norm = numeric(src.normCompatibility);
+  if (norm !== null) out.normCompatibility = norm;
+  const agency = typeof src.agency === "string" ? src.agency.trim() : "";
+  if (agency !== "") out.agency = agency;
+  return out;
 }

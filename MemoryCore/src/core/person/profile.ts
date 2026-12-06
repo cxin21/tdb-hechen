@@ -159,6 +159,28 @@ export const PERSON_RELATION_PRED_EXAMPLES = [
  * 归一化谓词：去掉首尾空白与包裹的引号/括号，码点长度 ≤ {@link PERSON_RELATION_PRED_MAX} 才算合法。
  * 返回 `null` = 这条边的谓词不可用（空串、超长、纯标点）。
  */
+/**
+ * 关系对象「是不是人」的判据（2026-11-24，缺陷 a）。
+ *
+ * 生产实测：一句「我小时候也养过一只 好像叫团子」被提炼成关系边
+ * `subj=老何 pred=曾养的猫 obj=团子`，于是 `resolvePerson` 给猫建了一行 `soul_person`，
+ * 卡面「我们」块印出 `你与团子：曾养的猫` —— 猫不是人，不该有档案、不该进关系图。
+ *
+ * 判据只看**谓词与逆词**：宾语的名字（团子/小白）本身不带物种信息，谓词才带。
+ * 只在谓词/逆词里出现这类词时才判「物」——宁可漏一条真人的边（比如外号带「猫」的人），
+ * 也不让动物/植物进关系层。这类边的正确去处是 episode 的 object，不是 soul_person_relation。
+ */
+export const NON_PERSON_OBJECT_RE = /(?:猫|狗|仓鼠|兔|鸟|鱼|龟|宠物|盆栽|花草)/u;
+
+/** 这条关系边的宾语是物（宠物/植物）而不是人？true = 不该建人、不该上卡。 */
+export function relationObjectIsNonPerson(
+  pred: string | null | undefined,
+  inverse?: string | null,
+): boolean {
+  const text = `${pred ?? ""} ${inverse ?? ""}`;
+  return NON_PERSON_OBJECT_RE.test(text);
+}
+
 export function normalizeRelationPred(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value
@@ -398,6 +420,8 @@ export type ProfileDropReason =
   | "not_speaker_self"
   | "obj_unresolved"
   | "self_loop"
+  // 缺陷 a（2026-11-24）：谓词说的是宠物/植物，宾语不是人（生产实测「你与团子：曾养的猫」）。
+  | "obj_not_person"
   | "duplicate_field"
   | "duplicate_relation"
   | "target_missing"
@@ -447,6 +471,7 @@ function schemaDoc(): string {
     "relations 的 subj 恒为当前这个人，不要输出；obj.key 只能取「本租户已知人物」里的 key。",
     `pred 由你按这段关系的实际叫法起名，不要往固定几个词上凑；例词仅供体会用词粒度，不是白名单：${PERSON_RELATION_PRED_EXAMPLES.join("、")}。`,
     "op=update/outdated 需要旧行的 rowId/relId；与旧档案冲突时旧条目 op=outdated，新条目 op=add，不删旧行。",
+    "关系终止（和字段冲突同等重要）：一条旧关系边不再成立（换人、离职、分手、对质后确认记错）时，除了给新边 op=add，还要把「## 现有关系边」里那条旧边单独列出一条 op=outdated 并给 targetRelId=旧 relId；不要静默让旧边继续活着，也不要改写旧边的正文。",
     "没有依据的字段/关系直接省略（宁缺勿滥）；拿不准就什么都不输出也是允许的。",
   ].join("\n");
 }
@@ -461,7 +486,7 @@ export const PROFILE_SYSTEM_PROMPT = [
   "4. 第三方转述不进档案（例如「他说老张是他领导」→ 只能作为记忆，不进老张或他的档案）。",
   "5. 负向字段（dislikes）必须逐字引原话，且至少两条独立记录支撑；不足就不填。",
   "6. 拿不准的日期不要填，也不要为推测补日期；相对时间按原话换算。",
-  "7. 与旧档案冲突时：旧条目 op=\"outdated\" 并给 targetRowId，新条目 op=\"add\"；不删旧行。",
+  "7. 与旧档案冲突时：旧条目 op=\"outdated\" 并给 targetRowId，新条目 op=\"add\"；不删旧行。关系边同理：旧边不再成立时，旧边 op=\"outdated\" 并给 targetRelId（必须是「## 现有关系边」里出现过的 relId），新边 op=\"add\"；两者可以同批输出。",
   "8. 不写权限、密钥、口令、证件号、住址门牌、完整手机号。",
   "9. 主语判据（最容易写错的一条）：每条档案必须能读成「他 <做了什么/是什么/在意什么>」，主语得是他这个人。",
   "   反例（这些话他确实说过，但都不是他的档案）：",
@@ -726,6 +751,12 @@ export function validatePersonProfileOutput(input: {
     const inverse = normalizeRelationPred(raw.inverse);
     if (relations.length >= PROFILE_MAX_RELATIONS_PER_PERSON) {
       dropped.push({ kind: "relation", name: pred, reason: "relation_cap" });
+      continue;
+    }
+    // 缺陷 a（2026-11-24）：谓词说的是宠物/植物 ⇒ 宾语不是人。先判，避免被 obj_unresolved 遮住。
+    const inverseRaw = typeof raw.inverse === "string" ? raw.inverse.trim() : null;
+    if (relationObjectIsNonPerson(pred, inverseRaw)) {
+      dropped.push({ kind: "relation", name: pred, reason: "obj_not_person" });
       continue;
     }
     const objRaw = raw.obj;

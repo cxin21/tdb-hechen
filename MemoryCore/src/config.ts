@@ -117,6 +117,18 @@ export interface ExtractionConfig {
     minCos: number;
   };
   /**
+   * r7a3 F1 批内近重复预筛（config-first，**缺省开**——这是缺陷修复，不是实验开关）。
+   * 病灶：候选召回在向量侧与 FTS 侧都主动排除本批 record_id，prompt 也没有「新记忆之间
+   * 互比」段 → 同批两条近重复谁也看不到谁，双双落库且彼此零边（生产 4624 批里同批
+   * cos≥0.95 双活 5 组、≥0.90 9 组、≥0.82 21 组）。开启后先用批内 embedding 余弦两两比较，
+   * 近重复成组只留「内容更长」的一条，其余标 skip。关闭 = 逐位退回旧行为（排障/回滚用）。
+   */
+  intraBatch: {
+    enabled: boolean;
+    /** 判为同批近重复的最小余弦（缺省 0.95；clamp 0..1）。比 dedupPrefilter.minCos 高，因为被 skip 的内容没有第二次机会补回。 */
+    minCos: number;
+  };
+  /**
    * 毒批超时（L1-OUTAGE-20261015 定罪修复）：单次提取 LLM 调用超时 ms。
    * 思考型端点延迟∝prompt 体积（生产实测 13K≈298s 贴线、20K>300s 恒超时）→
    * 大批恒超时 → 游标不推进（F-EV12-1）→ 毒批 5min 死循环。缺省 300_000=逐位现状；
@@ -1864,7 +1876,9 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
       atomicityRewrite: bool(extractionGroup, "atomicityRewrite") ?? false,
       // A3（P2）写侧主语标注：缺省 false = 逐位现状。
       actorTagging: bool(extractionGroup, "actorTagging") ?? false,
-      // B4 dedup 前置门槛：缺省 false = 逐位现状（每批先 LLM 判重）。
+      // B4 dedup 前置门槛：缺省**开**（用户 2026-11-21 指令：修好即开，不以「缺省关」表达未放量）。
+      // 语义是「值不值得问 LLM」而非「丢不丢数据」：被门槛拦下的候选仍走 attachTopCandidates
+      // 挂相似边，所以开启只省 LLM 调用，不会让近重复无痕消失。
       // 2026-11-03 minCos 缺省 0.9 → 0.82：0.9 落在"应合并对 0.8587~0.9918"与"硬负例 0.5670~0.8568"
       // 之间的高侧，只开 enabled 不配 minCos 会把真重复放过去（≠ 逐位现状，而是门恒空转）。
       // 0.82 与 DEFAULT_PREFILTER_MIN_COS（core/record/l1-dedup.ts:74）同值，单一事实源由
@@ -1874,30 +1888,44 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
         const dg = obj(extractionGroup, "dedupPrefilter");
         const minRaw = num(dg, "minCos");
         return {
-          enabled: bool(dg, "enabled") ?? false,
+          enabled: bool(dg, "enabled") ?? true,
           minCos: Math.min(1, Math.max(0, minRaw ?? 0.82)),
+        };
+      })(),
+      // r7a3 F1：批内近重复预筛。缺省**开**（修的是「同批近重复结构上永不判重」这个缺陷，
+      // 不是可选项）；minCos 缺省 0.95，与 core/record/l1-dedup.ts 的
+      // DEFAULT_INTRA_BATCH_SIM 同值，单一事实源由 config-intra-batch-parity.test.ts 钉住。
+      intraBatch: (() => {
+        const ig = obj(extractionGroup, "intraBatch");
+        const minRaw = num(ig, "minCos");
+        return {
+          enabled: bool(ig, "enabled") ?? true,
+          minCos: Math.min(1, Math.max(0, minRaw ?? 0.95)),
         };
       })(),
       facts: (() => {
         const fg = obj(extractionGroup, "facts");
         return {
-          enabled: bool(fg, "enabled") ?? false,
+          enabled: bool(fg, "enabled") ?? true,
           maxFacts: clampMaxFacts(num(fg, "maxFacts") ?? DEFAULT_MAX_FACTS),
-          includeTriples: bool(fg, "includeTriples") ?? false,
+          includeTriples: bool(fg, "includeTriples") ?? true,
         };
       })(),
     },
-    // #134（写面策略）：缺省=生产最优档（supersession 开 / factKey 关 / factRows 关，
-    // 依据 docs/long-session-bench.md §6 与 #149）；separator 空串回落默认，maxFactChars clamp ≥0
+    // #134（写面策略）：缺省=**全开档**（supersession / factKey(channel) / factRows 全开；
+    // 用户 2026-11-21 指令：修好即开，不以「缺省关」表达未放量）；separator 空串回落默认，maxFactChars clamp ≥0
     write: (() => {
       const writeGroup = obj(c, "write");
       const factKeyGroup = obj(writeGroup, "factKey");
       return {
         factKey: {
-          // 缺省关：#149 LME90 实测 −2.2pp（A vs B），等 #168 长会话读数再议（开=负收益）。
-          enabled: bool(factKeyGroup, "enabled") ?? false,
-          // #137：缺省 replace = W1 旧形态（本票不静默改语义）；channel = 平行通道
-          mode: str(factKeyGroup, "mode") === "channel" ? ("channel" as const) : ("replace" as const),
+          // 缺省**开**（用户 2026-11-21 指令：所有设置打开，不以缺省关表达未放量）。
+          // #149 的 −2.2pp 是 **replace 档**（把事实拼进主索引 embedding 键）的读数；
+          // 缺省形态因此改为 channel（平行通道）——主索引逐位不动，事实走独立向量表，
+          // 那条负读数在缺省档上不成立。要复现 −2.2pp 就显式写 mode: "replace"。
+          enabled: bool(factKeyGroup, "enabled") ?? true,
+          // #137：channel = 平行通道（缺省）；replace = W1 旧形态（显式才用）
+          mode: str(factKeyGroup, "mode") === "replace" ? ("replace" as const) : ("channel" as const),
           // separator 保原样（不 trim）：" | " 的前后空格是键格式的一部分，与 bench 口径一致；
           // 空白串/null → 回落默认分隔符。
           separator: (() => {
@@ -1906,7 +1934,7 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
           })(),
           maxFactChars: Math.max(0, num(factKeyGroup, "maxFactChars") ?? 240),
           maxFacts: clampMaxFacts(num(factKeyGroup, "maxFacts") ?? DEFAULT_MAX_FACTS),
-          includeTriples: bool(factKeyGroup, "includeTriples") ?? false,
+          includeTriples: bool(factKeyGroup, "includeTriples") ?? true,
           onlyForTypes: strArray(factKeyGroup, "onlyForTypes") ?? [],
         },
         supersession: (() => {
@@ -1922,14 +1950,16 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
             cardinalityDefault: defaultRaw === "multi" ? ("multi" as const) : ("single" as const),
           };
         })(),
-        // #146（事实行粒度）：缺省关 = 整行失效语义逐位不变；
+        // #146（事实行粒度）：缺省**开**（用户 2026-11-21 指令）。有可用三元组时一条事实一行、
+        // 事实级双时态（valid_end 落在 (实体,属性) 上而不是整行），无三元组时自动退回整行粒度
+        // （l1-writer 的 [W2b-fact-rows] warn-once），所以开启对没有三元组的记忆是零行为变化。
         // maxFacts 未显式配置就不发（写侧 factRowOptionsOf 回落 factKey.maxFacts），
         // 显式给则走与 extraction.facts/factKey.maxFacts 同一套 clamp（0/负/非法 → 5，上界 12）。
         factRows: (() => {
           const frGroup = obj(writeGroup, "factRows");
           const maxRaw = num(frGroup, "maxFacts");
           return {
-            enabled: bool(frGroup, "enabled") ?? false,
+            enabled: bool(frGroup, "enabled") ?? true,
             maxFacts: maxRaw === undefined ? undefined : clampMaxFacts(maxRaw),
           };
         })(),
@@ -2016,16 +2046,17 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
           recencyHalfLifeDays: num(fg, "recencyHalfLifeDays"),
         };
       })(),
-      // #137（W1 双通道）：事实键平行召回通道（缺省 undefined = 通道退出；权重 clamp [0,1]）
+      // #137（W1 双通道）：事实键平行召回通道（缺省**开**，与写侧 factKey.enabled=true / mode=channel 成组；
+      // 权重 clamp [0,1]）。缺省不再 return undefined —— 写侧既然缺省建索引，读侧缺省就得能查，
+      // 否则命中 pipeline-factory 的 [fact-channel] 开关不一致告警（索引空转）。
       factChannel: (() => {
         const fc = obj(recallGroup, "factChannel");
-        if (Object.keys(fc).length === 0) return undefined;
         const weight = num(fc, "weight");
         const fk = num(fc, "candidateK");
         const fm = num(fc, "minScore");
         const only = strArray(fc, "onlyForTypes");
         return {
-          enabled: bool(fc, "enabled") ?? false,
+          enabled: bool(fc, "enabled") ?? true,
           weight: typeof weight === "number" && weight >= 0 ? Math.min(weight, 1) : 0.6,
           ...(typeof fk === "number" && fk >= 1 ? { candidateK: Math.floor(fk) } : {}),
           ...(typeof fm === "number" && Number.isFinite(fm) ? { minScore: fm } : {}),
@@ -2139,7 +2170,14 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
           maxTerms: Math.max(1, Math.floor(recallSignalBoost(qe, "maxTerms", 8, 32))),
           ttlMs: recallSignalBoost(qe, "ttlMs", 600_000),
           timeoutMs: Math.max(1000, recallSignalBoost(qe, "timeoutMs", 8000)),
-          hotPathTimeoutMs: Math.max(0, Math.floor(recallSignalBoost(qe, "hotPathTimeoutMs", 1500))),
+          // 2026-11-27：1500 → 300。依据是当前代际 recall journal 的 expand 分档
+          // （82 轮）：{0:8, 1-50:0, 50-300:0, 300-1200:0, 1200-1600:60, >1600:0}。
+          // 即扩展只有两个模态——缓存命中（≈0ms，正常拿到词）与顶满帽（60 轮，
+          // 73%，等满 1.5s 之后拿到的仍是 []）。**中间带一个样本都没有**，所以把
+          // 帽降到 300ms 不会损失任何「本来能拿到」的扩展词，却每轮省约 1.2s
+          // （journal total p50 1787ms，其中这 1.5s 是 l1 里串行等待的死时间）。
+          // 注意 0 不等于「不等」——0 是旧行为全额等待，所以这里用 300 而不是 0。
+          hotPathTimeoutMs: Math.max(0, Math.floor(recallSignalBoost(qe, "hotPathTimeoutMs", 300))),
           negativeTtlMs: Math.max(0, Math.floor(recallSignalBoost(qe, "negativeTtlMs", 30_000))),
         };
       })(),

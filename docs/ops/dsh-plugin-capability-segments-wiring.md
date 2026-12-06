@@ -1,7 +1,10 @@
-# 能力段接线（wiki / knowledge 进 volatile 块）
+# 能力段接线（wiki 进 volatile 块）
 
 任务：把 `src/wiki-segment.ts`（task-74）、`src/knowledge-segment.ts`（task-97）两个已测模块接到
 `agent/pre-step` 的 volatile 块里。**两个模块归 bench-metrics，本轮一行未改**；本报告只记接线层。
+
+> **2026-11-26 更新**：knowledge 注入段已整块撤出（`src/segments/knowledge.ts` 删除，`knowledge-segment.ts` 只留工具侧载荷与传输）。
+> 知识资源改为宿主 skill catalog 里的 `kb-<type>-<name>` 候选。下文的 knowledge 段内容属于历史记录，只剩 wiki 段还在生效。
 
 ## 1. 落点（谁注册、注册到哪）
 
@@ -9,8 +12,8 @@
 | --- | --- |
 | `dsh-plugin/src/segments/registry.ts` | 段缝本体：`registerVolatileSegment` / `runVolatileSegments`；本轮给 `SegmentDeps` 加 `query?: string`、给 `VolatileSegmentSpec` 加 `cap?: number` |
 | `dsh-plugin/src/segments/wiki.ts` | `name:'wiki'`, `order:50`, `cap:800`，把本轮用户原文交给 `registerVolatileWikiSegment` 的 handle |
-| `dsh-plugin/src/segments/knowledge.ts` | `name:'knowledge'`, `order:60`, `cap:3000`，调 handle 的 `retrieve({maxChars})` |
-| `dsh-plugin/src/segments/index.ts` | barrel 两行 `import './wiki.js'; import './knowledge.js';`（在 `markBuiltins()` 之前） |
+| ~~`dsh-plugin/src/segments/knowledge.ts`~~ | **已删除（2026-11-26）**：knowledge 注入段撤出，工具仍在 |
+| `dsh-plugin/src/segments/index.ts` | barrel 一行 `import './wiki.js';`（在 `markBuiltins()` 之前） |
 | `dsh-plugin/src/index.ts` | `appendCapabilitySegments()`：记忆块渲染完后，用剩余预算 + 剩余时限跑这两个段，再拼到块尾 |
 | `dsh-plugin/src/tools/index.ts` | barrel 一行 `import './knowledge.js'`：`knowledge_search` / `knowledge_read` 自注册 |
 
@@ -35,9 +38,9 @@ remaining = volatile.maxChars - 记忆块字数 - (记忆块非空 ? 2 : 0)
 | 段 | 缺省 | 理由 |
 | --- | --- | --- |
 | `volatile.wiki.enabled` | **false** | 8420 的 `/v3/wiki/search` 从未答过（探针每次 404）。开着 = 每轮一个必然失败的请求；fail-open 只保证不出错，不保证不浪费 |
-| `volatile.knowledge.enabled` | **true** | 2026-11-01 02:05 实测 `POST /v3/knowledge/list` 200 / 651 字节 / 7ms / 1 条资源（`wiki-m6c41uvc`, `service_url=http://127.0.0.1:8421/v3`）。空团队也只是一次廉价 list |
+| ~~`volatile.knowledge.enabled`~~ | **已删除** | 注入段撤出（2026-11-26），这个键连同 knowledge 子段一起从配置面移除 |
 
-四个开关/上限（`enabled` + `maxChars` 各两个）都进了设置页：`VOLATILE_PATHS` 21 → 25。
+开关/上限进了设置页：`VOLATILE_PATHS` 现在 19 条（knowledge 两条删除后从 22 降到 19）。
 
 ## 4. 失败语义（fail-open，逐段隔离）
 

@@ -35,12 +35,21 @@ export interface SoulGateReportPayload {
   stage: 'output';
   /**
    * 会话标识。同一值也走 x-tdai-session-id 头（Core 的会话口径就是那个头），
-   * body 里再带一份是为了让「这条判定属于哪一轮」在审计侧自解释——
-   * Core 的 gate 路由目前不读它，多一个未知字段不影响解析。
+   * body 里再带一份是为了让「这条判定属于哪一轮」在审计侧自解释。
+   * A4r7 起 Core 的 gate 路由**会读它**：优先 body.sessionId、回退 x-tdai-session-id，
+   * 并写进 soul_gate_log 的 reason（形如 session=<id>）—— soul_gate_log 没有 session 列。
    */
   sessionId?: string;
   /** 这条输出依附的真实 soul 事件 id；拿不到就省略，绝不伪造一个。 */
   eventId?: string;
+  /**
+   * 本回合用户说的最后一句原话（P5 第三层 no_restate 的对照物）。
+   *
+   * 由 writeback 收好的 messages 里取 —— 那是**这一轮真实发生过的**用户输入，
+   * 不是插件重建的。拿不到就整个键不出现：没有原话时「有没有复述」判不了，
+   * 猜一个「没有」会让这条判据在生产上永远是零命中。
+   */
+  previousUserText?: string;
 }
 
 /** plugin 侧从应答里取出的最小事实（decision 一律不可用于改写输出）。 */
@@ -88,6 +97,25 @@ function nonEmpty(value: unknown): string | undefined {
  *  - 没有助手正文：没有可判的东西，空 text 会被 Core 直接 400；
  *  - 正文纯空白：同上。
  */
+/**
+ * 本回合用户最后一句原话。
+ *
+ * 只取 messages 里 role === 'user' 的最后一条，且不取插件自己注入的那块
+ * （注入块由 writeback 侧按 source.kind 过滤掉了，到这里已经是干净的用户话）。
+ * 超长按 Core 上限截断：复述判据只看开头 60 字，尾部无关。
+ */
+function lastUserText(messages: TurnEndPayload['messages'] | undefined): string | undefined {
+  if (!Array.isArray(messages)) return undefined;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message === undefined || message === null) continue;
+    if (message.role !== 'user') continue;
+    const text = typeof message.content === 'string' ? message.content.trim() : '';
+    if (text !== '') return text.slice(0, SOUL_GATE_MAX_TEXT_CHARS);
+  }
+  return undefined;
+}
+
 export function toSoulGateReport(
   payload: TurnEndPayload | undefined,
   options: { eventId?: string } = {},
@@ -99,11 +127,13 @@ export function toSoulGateReport(
   const text = assistantText.slice(0, SOUL_GATE_MAX_TEXT_CHARS);
   const sessionId = nonEmpty(payload.sessionId);
   const eventId = nonEmpty(options.eventId);
+  const previousUserText = lastUserText(payload.messages);
   return {
     text,
     stage: 'output',
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(eventId === undefined ? {} : { eventId }),
+    ...(previousUserText === undefined ? {} : { previousUserText }),
   };
 }
 

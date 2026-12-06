@@ -54,17 +54,17 @@ export const DISCOVERY_SYSTEM_PROMPT = [
   "- rationale: 提炼理由",
   "",
   "硬约束：",
-  "1. 只提炼身份层面的持续事实（我是谁/我信什么/我绝不做什么），不提一次性任务或事件。",
+  "1. 只提炼身份层面的持续事实（我是谁/我信什么/我拒绝什么），一次性任务或事件属于事件层。",
   // Round31（R31-1）：准入判据要求 identity 带第一人称立场/取舍（gates.ts:745-751 hasStance），
   // 而旧 prompt 只要「描述类」，生产实测 2026-11-19 stance_missing 761 + dilemma_missing 763 + episode_missing 522
   // 三码近乎相等——同一批描述句被三个门连续拒。这里只改产出形态，不放宽任何门。
-  "1b. 【形态】身份事实必须带取舍或立场（我宁可X也不Y / 我拒绝… / 我坚持…，并给出代价或例外）；纯职务描述（「我是某角色」「我负责某模块」）没有立场，不要提案。",
-  "2. 【身份判据】会随任务完成/阶段推进而过时的内容（项目进度、阶段状态、当前待办）不是身份——不要写入 identity；",
-  "   只提炼跨状态持续的事实（角色、职责、关系、工作纪律）。",
-  "3. 已有身份事实如果仍然准确，不要重复提交；如果已经过时/不准确/有重要更新（如角色演化、关系变化），提出修订版——",
+  "1b. 【形态】身份事实必须带取舍或立场（我宁可X也不Y / 我拒绝… / 我坚持…，并给出代价或例外）；纯职务描述（「我是某角色」「我负责某模块」）没有立场，构不成提案（提案须同时给出代价或例外）。",
+  "2. 【身份判据】会随任务完成/阶段推进而过时的内容（项目进度、阶段状态、当前待办）归事件层，不进 identity；",
+  "   身份层只收跨状态持续的事实（角色、职责、关系、工作纪律）。",
+  "3. 已有身份事实仍然准确的，本轮跳过、不必再提；已经过时/不准确/有重要更新（如角色演化、关系变化）的，提出修订版——",
   "   content 给出修订后全文，rationale 说明变化原因。修订会以新版本替换旧内容（旧版本留痕）。",
-  "3. 宁缺毋滥：证据不足的主题不要提。",
-  "4. 只输出一个 JSON 数组：[{\"slot\":\"identity\",\"content\":\"…\",\"rationale\":\"…\"}]，无提议输出 []。",
+  "4. 宁缺毋滥：证据不足的主题留到有证据的那一轮。",
+  "5. 只输出一个 JSON 数组：[{\"slot\":\"identity\",\"content\":\"…\",\"rationale\":\"…\"}]，无提议输出 []。",
 ].join("\n");
 
 // DS-SOUL-MEMORY-002 P1 双视角：user prompt 主语修正（O15：「他是谁」）+ agent 自我层
@@ -81,12 +81,12 @@ const DISCOVERY_SYSTEM_PROMPT_DUAL = [
   "- rationale: 提炼理由",
   "",
   "硬约束：",
-  "1. identity 只提炼用户身份层面的持续事实（他是谁/他信什么/他的纪律）；self_identity 只提炼 agent 自我的持续事实，第一人称产出（我……），且必须能在样本中找到 agent 侧行为或对话文本支撑——纯用户侧事实不要写成 self_identity。",
-  "1b. 【形态】self_identity 必须写成带取舍或立场的自我约束（我宁可X也不Y / 我拒绝… / 我坚持…，并给出代价或例外）；纯职务描述没有立场，不要提案。identity 槽只写用户身份描述，不要把 agent 自我写进去。",
-  "2. 【身份判据】会随任务完成/阶段推进而过时的内容（项目进度、阶段状态、当前待办）不是身份——不要写入；只提炼跨状态持续的事实（角色、职责、关系、工作纪律）。",
-  "3. 已有身份事实如果仍然准确，不要重复提交；如果已经过时/不准确/有重要更新（如角色演化、关系变化），提出修订版——content 给出修订后全文，rationale 说明变化原因。修订会以新版本替换旧内容（旧版本留痕）。",
-  "4. 宁缺毋滥：证据不足的主题不要提。",
-  "5. 只输出一个 JSON 数组：[{\"slot\":\"identity\",\"content\":\"…\",\"rationale\":\"…\"}]（slot 取 identity/self_identity），无提议输出 []。",
+  "1. identity 只提炼用户身份层面的持续事实（他是谁/他信什么/他的纪律）；self_identity 只提炼 agent 自我的持续事实，第一人称产出（我……），且必须能在样本中找到 agent 侧行为或对话文本支撑——纯用户侧事实留在 identity 槽。",
+  "1b. 【形态】self_identity 必须写成带取舍或立场的自我约束（我宁可X也不Y / 我拒绝… / 我坚持…，并给出代价或例外）；纯职务描述没有立场，构不成提案。identity 槽只写用户身份描述，agent 自我留在 self_identity。",
+  "2. 【身份判据】会随任务完成/阶段推进而过时的内容（项目进度、阶段状态、当前待办）归事件层，不进身份层；只提炼跨状态持续的事实（角色、职责、关系、工作纪律）。",
+  "3. 已有身份事实仍然准确的，本轮跳过、不必再提；如果已经过时/不准确/有重要更新（如角色演化、关系变化），提出修订版——content 给出修订后全文，rationale 说明变化原因。修订会以新版本替换旧内容（旧版本留痕）。",
+  "5. 宁缺毋滥：证据不足的主题留到有证据的那一轮。",
+  "6. 只输出一个 JSON 数组：[{\"slot\":\"identity\",\"content\":\"…\",\"rationale\":\"…\"}]（slot 取 identity/self_identity），无提议输出 []。",
 ].join("\n");
 
 
@@ -216,7 +216,7 @@ export function stripIdentityStateResidue(content: string): string {
 function buildIdentityPrompt(samples: string[], existing: string[], tensionBlock: string = ""): string {
   const sampleText = samples.map((s, i) => `${i + 1}. ${s}`).join("\n");
   const existingText = existing.length > 0 ? existing.map((e) => `- ${e}`).join("\n") : "（空，无已有身份事实）";
-  return `## 样本记忆（最近 ${samples.length} 条；行号 1..${samples.length} 可作为提案 support 字段引用）\n\n${sampleText}\n\n## 已有身份事实（不得重复）\n\n${existingText}${tensionBlock}\n\n请提炼身份事实提案。`;
+  return `## 样本记忆（最近 ${samples.length} 条；行号 1..${samples.length} 可作为提案 support 字段引用）\n\n${sampleText}\n\n## 已有身份事实（这些已经存在，提案须与它们区分）\n\n${existingText}${tensionBlock}\n\n请提炼身份事实提案。`;
 }
 
 function parseProposals(raw: string): Array<{ slot: string; content: string; rationale: string; support?: number[] }> {

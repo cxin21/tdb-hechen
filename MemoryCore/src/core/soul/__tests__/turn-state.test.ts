@@ -234,15 +234,16 @@ describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", 
     expect(iRepair).toBeGreaterThan(iFacts);
   });
 
-  it("目标 500 字预算，红线不丢", async () => {
+  it("红线不进动态段：尾巴只交代处境，边界归卡面（ADR-0030 D2/D3）", async () => {
     const store = rtStore({
       listSoulGoals: async () => [rtGoal({ title: "改".repeat(600), due_at: "2026-11-12T12:00:00.000Z" })],
     });
     const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW, redlines: ["不可逆动作先确认", "隐私不跨人披露"] });
     expect(s.goals.chars).toBeLessThanOrEqual(500);
-    expect(s.dynamicText.length).toBeLessThanOrEqual(400);
-    expect(s.dynamicText).toContain("不可逆动作先确认");
-    expect(s.dynamicText).toContain("隐私不跨人披露");
+    expect(s.dynamicText.length).toBeLessThanOrEqual(120);
+    // 红线每轮逐字复述等于把「怎么说」变成常量：方差被抹平，人味就没了。
+    expect(s.dynamicText).not.toContain("不可逆动作先确认");
+    expect(s.dynamicText).not.toContain("隐私不跨人披露");
   });
 
   it("状态读失败用基线并标 absent，不阻塞会话", async () => {
@@ -277,7 +278,42 @@ describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", 
     expect(a.stateHash).not.toBe(b.stateHash);
   });
 
-  it("预算超限：整块丢关系，目标不被切半，goalReminder 与注入一致", async () => {
+  it("P6：working 表没有焦点时，用 agent_life 的 doings 回落成「手头在弄的事」", async () => {
+    const store = rtStore({
+      getSoulWorkingState: async () => null,
+      listSoulAgentLife: async () => [
+        { field: "doings", statement: "这两天在把报表补丁一处一处对完" },
+      ],
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    // 2026-11-27（m01467）：段落自带「在做：」前缀，所以句首那个「在」由装配层去掉，
+    // 否则会印成「在做：在把报表补丁…」。时间状语（这两天）仍要剥掉。
+    expect(s.dynamicText).toContain("在做：把报表补丁一处一处对完");
+    expect(s.dynamicText).not.toContain("这两天");
+    expect(s.dynamicText).not.toContain("在在");
+    expect(s.dynamicText).not.toContain("在做：在");
+  });
+
+  it("P6：working 有焦点时 doings 不抢位；没有 doings 时也不拿 work 事件标题顶", async () => {
+    const withFocus = rtStore({
+      getSoulWorkingState: async () => ({ current_focus: "接线", updated_at: RT_NOW }),
+      listSoulAgentLife: async () => [{ field: "doings", statement: "这两天在改卡面" }],
+    });
+    const a = await assembleTurnState({ store: withFocus, tenant: RT_TENANT, now: RT_NOW });
+    expect(a.dynamicText).toContain("接线");
+    expect(a.dynamicText).not.toContain("改卡面");
+
+    // 生产实测 work 事件标题是「任务：<他原话前几个字>」，抄进尾巴等于把他的上一句还给他。
+    const noDoings = rtStore({
+      getSoulWorkingState: async () => null,
+      listSoulAgentLife: async () => [{ field: "likes", statement: "白米饭配个热汤" }],
+    });
+    const b = await assembleTurnState({ store: noDoings, tenant: RT_TENANT, now: RT_NOW });
+    expect(b.dynamicText).not.toContain("白米饭");
+    expect(b.dynamicText.startsWith("现在：")).toBe(true);
+  });
+
+  it("处境行只有一行、前缀恒为「现在：」：关系再多也撑不爆预算", async () => {
     const relations = Array.from({ length: 30 }, (_, i) =>
       rtRel({ relId: "r" + i, subjKey: "p_A", objKey: "p_" + i, pred: "长期协作并互相信任", direction: "out" }));
     const persons = [rtPerson("p_A", "何晨")].concat(
@@ -288,11 +324,13 @@ describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", 
       listSoulGoals: async () => [rtGoal({ goal_id: "g9", title: "交付评审", due_at: "2026-11-12T12:00:00.000Z" })],
     });
     const s = await assembleTurnState({ store, tenant: RT_TENANT, personKey: "p_A", now: RT_NOW });
-    expect(s.dynamicText.length).toBeLessThanOrEqual(400);
+    expect(s.dynamicText.length).toBeLessThanOrEqual(120);
     const lines = s.dynamicText.split(NL);
-    for (const line of lines) expect(/^(红线：|红线省略：|现在：|你与|目标：|已逾期：|阻塞：|优先级：)/.test(line)).toBe(true);
-    for (const line of lines) expect(line.endsWith("…")).toBe(false);
-    expect(lines).toContain("目标：交付评审");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.startsWith("现在：")).toBe(true);
+    expect(s.dynamicText.endsWith("…")).toBe(false);
+    // 待办压成事实短语，不再带「目标：」这类标签前缀。
+    expect(s.dynamicText).toContain("交付评审");
     expect(s.flags.goalReminder).toBe(true);
     expect(s.relation.facts.length).toBeGreaterThan(0);
   });
@@ -306,11 +344,12 @@ describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", 
     expect(guarded.flags.disclosure).toBe("guarded");
   });
 
-  it("已逾期目标同样提醒，行文写「已逾期：」", async () => {
+  it("已逾期目标仍进处境行，但写成事实短语而不是标签", async () => {
     const store = rtStore({ listSoulGoals: async () => [rtGoal({ title: "上周就该交", due_at: "2026-11-01T00:00:00.000Z" })] });
     const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
     expect(s.flags.goalReminder).toBe(true);
-    expect(s.dynamicText).toContain("已逾期：上周就该交");
+    expect(s.dynamicText).toContain("上周就该交");
+    expect(s.dynamicText).not.toContain("已逾期：");
   });
 
   it("长期阻塞不永久注入：valid_to 过期的 blocked 行丢掉，带 blocked_event_id 才可追", async () => {
@@ -322,23 +361,23 @@ describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", 
     });
     const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
     expect(s.dynamicText).not.toContain("等半年了");
-    expect(s.dynamicText).toContain("阻塞：等确认");
+    expect(s.dynamicText).toContain("等确认");
+    expect(s.dynamicText).not.toContain("阻塞：");
     expect(s.evidenceIds).toContain("ev-blocked");
   });
 
-  it("红线装不下时留可见占位，不让边界段悄悄消失（第三轮评审 MAJOR-2）", async () => {
+  it("超长红线既不进尾巴也不触发预算丢弃（红线不再经动态段）", async () => {
     const store = rtStore({});
     const longRedline = "红".repeat(600);
     const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW, redlines: [longRedline] });
-    expect(s.dynamicText.length).toBeLessThanOrEqual(400);
-    expect(s.dynamicText).toContain("红线：见人格卡（1 条）");
+    expect(s.dynamicText.length).toBeLessThanOrEqual(120);
     expect(s.dynamicText).not.toContain(longRedline);
-    expect(s.warnings).toContain("budget_dropped:redline:1/1");
+    expect(s.warnings.some((w) => w.startsWith("budget_dropped:redline"))).toBe(false);
     expect(s.flags.tone).toBe("neutral");
     expect(s.flags.disclosure).toBe("guarded");
   });
 
-  it("预算可由调用方收窄（插件把标头占位交给 Core，避免二次裁尾）", async () => {
+  it("预算可由调用方收窄：放不下整段就交空串，并留一条丢弃凭据", async () => {
     const store = rtStore({
       listSoulGoals: async () => [rtGoal({ title: "交付评审" })],
     });
@@ -348,28 +387,377 @@ describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", 
       tenant: RT_TENANT,
       now: RT_NOW,
       personKey: "p_A",
-      dynamicMaxChars: 10,
+      dynamicMaxChars: 0,
     });
-    expect(wide.dynamicText.length).toBeLessThanOrEqual(400);
-    expect(narrow.dynamicText.length).toBeLessThanOrEqual(10);
-    // 优先级行永远在末尾：预算再紧也不能把「先做/先问」挤掉。
-    for (const text of [wide.dynamicText, narrow.dynamicText]) {
-      const lines = text.split(NL);
-      expect(lines[lines.length - 1]!.startsWith("优先级：")).toBe(true);
-    }
+    expect(wide.dynamicText.length).toBeLessThanOrEqual(120);
+    expect(wide.dynamicText.startsWith("现在：")).toBe(true);
+    // 连「现在：早上八点」都放不下：给空串，不交半句。
+    expect(narrow.dynamicText).toBe("");
+    expect(narrow.warnings).toContain("budget_dropped:dynamic:1/1");
     expect(narrow.warnings.some((w) => w.startsWith("budget_dropped:") && w.includes("/"))).toBe(true);
   });
 
-  it("占位行不重复计数，优先级行也放不下时留一条警告（第四轮评审 MINOR-1/2）", async () => {
-    const store = rtStore({});
-    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW, redlines: ["红".repeat(600)], dynamicMaxChars: 5 });
-    // 连「优先级：先做」都放不下：正文为空，但必须能看出原因。
-    expect(s.dynamicText).toBe("");
-    expect(s.warnings).toContain("budget_dropped:priority:1/1");
-    for (const w of s.warnings) {
+  it("超预算从尾部丢：先丢待办、再丢心境，时间恒在", async () => {
+    const store = rtStore({
+      readSoulMoodState: async () => rtMood({ label: "开心", valence: 0.6, updated_at: RT_NOW }),
+      listSoulGoals: async () => [rtGoal({ title: "交付评审" })],
+    });
+    const wide = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(wide.dynamicText).toContain("交付评审");
+    // 开心 + arousal 0.4（未过热）：词是「心里是亮的」，过热才换「人有点扬起来」。
+    expect(wide.dynamicText).toContain("心里是亮的");
+    // 只够放时间 + 心境：待办在尾部，先被丢；丢弃计数分子不超分母。
+    const tight = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW, dynamicMaxChars: 14 });
+    expect(tight.dynamicText.startsWith("现在：")).toBe(true);
+    expect(tight.dynamicText).toContain("心里是亮的");
+    expect(tight.dynamicText).not.toContain("交付评审");
+    expect(tight.warnings).toContain("budget_dropped:dynamic:1/1");
+    for (const w of tight.warnings) {
       const m = /^budget_dropped:([a-z]+):(\d+)\/(\d+)$/.exec(w);
       if (m) expect(Number(m[2])).toBeLessThanOrEqual(Number(m[3]));
     }
   });
 });
 
+describe("tone 只做 flag，不写进注入文本（ADR-0030 D3：尾巴只交代处境）", () => {
+  const dyn = (s: { dynamicText: string }): string => s.dynamicText;
+
+  it("dv 偏正：flags.tone=warm，但尾巴里不再出现「语气：」这种指令", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0.9, arousal: 0.5, baselineValence: 0.3, baselineArousal: 0.3, sampleCount: 6, updatedAt: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.tone).toBe("warm");
+    // P5：动态段只交代「现在」，不再给「怎么说」——每一轮都被告知该怎么演，正是 AI 味的来源。
+    expect(dyn(s)).not.toContain("语气：");
+    expect(dyn(s)).not.toContain("放松");
+  });
+
+  it("dv 偏负：flags.tone=terse，尾巴同样不写指令", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: -0.6, arousal: 0.5, baselineValence: 0, baselineArousal: 0.3, sampleCount: 6, updatedAt: RT_NOW }),
+      // 同样必须清掉默认 mood（rtMood 默认 +0.8），否则这一轮读的是 mood 行不是 soul_state。
+      readSoulMoodState: async () => null,
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.tone).toBe("terse");
+    expect(dyn(s)).not.toContain("语气：");
+    expect(dyn(s)).not.toContain("短句");
+  });
+
+  it("dv 在阈值内：flags.tone=neutral，尾巴只留处境", async () => {
+    // 必须显式清掉 mood 行：rtMood() 默认 valence 0.8、24h 衰减后 dv≈+0.5，
+    // 留着它这条用例测的就不是「中性」，而是又一遍 warm。
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      readSoulMoodState: async () => null,
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.tone).toBe("neutral");
+    expect(dyn(s)).toContain("现在：");
+    expect(dyn(s)).not.toContain("语气：");
+  });
+
+  it("A2r3：关系修复与证据门同时在场时，flags 仍是 repairFirst / evidenceStrict / ask", async () => {
+    // 生产实测 dsh-plugin/src 对 flags grep 命中 0，插件只消费 dynamicText；
+    // 但这不代表 flag 可以乱写——接口层与诊断都读它们，口径错了排查就会指错方向。
+    const store = rtStore({
+      listSoulGoals: async () => [rtGoal({ status: "blocked", blocked_reason: "等确认" })],
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.repairFirst).toBe(true);
+    expect(s.flags.evidenceStrict).toBe(true);
+    expect(s.flags.initiative).toBe("ask");
+    expect(s.flagTrace).toContain("flag repairFirst=true");
+  });
+
+  it("有红线时 tone 被压成 neutral、disclosure 收敛为 guarded（flag 与 trace 同一口径）", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0.9, arousal: 0.5, baselineValence: 0.3, baselineArousal: 0.3, sampleCount: 6, updatedAt: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW, redlines: ["不动生产数据"] });
+    expect(s.flags.tone).toBe("neutral");
+    expect(s.flags.disclosure).toBe("guarded");
+    expect(dyn(s)).not.toContain("语气：");
+  });
+});
+
+
+describe("mood label 与衰减偏离同源（判据2 / A2-攻击A3 后半）", () => {
+  it("落库 label 中性词但衰减后已偏沉：label 必须跟着偏离走，不能仍写「平静」", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0.3, arousal: 0.3, baselineValence: 0.49, baselineArousal: 0.45, sampleCount: 204, updatedAt: RT_NOW }),
+      // 生产现场：soul_mood_state.label="平静"、valence 0.2999、baseline 0.4912 → dv=-0.191
+      readSoulMoodState: async () => rtMood({ label: "平静", valence: 0.2999, half_life_hours: 48, updated_at: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.mood.valence - 0.49).toBeCloseTo(-0.1901, 3);
+    expect(s.mood.label).toBe("略沉");
+    expect(s.mood.label).not.toBe("平静");
+  });
+
+  it("落库 label 与偏离同向时保留原名（不把信息量抹平成档位词）", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      readSoulMoodState: async () => rtMood({ label: "不安", valence: -0.3, half_life_hours: 36, updated_at: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.mood.label).toBe("不安");
+  });
+
+  it("落库 label 与偏离反向时用派生档位（陈旧 appraisal 名不得覆盖现状）", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      readSoulMoodState: async () => rtMood({ label: "沮丧", valence: 0.4, half_life_hours: 36, updated_at: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.mood.label).toBe("偏暖");
+  });
+
+  it("词表外的 label 与偏离反向时也必须用派生档（释然 + 偏沉 → 沉向档位）", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      readSoulMoodState: async () => rtMood({ label: "释然", valence: -0.2, half_life_hours: 36, updated_at: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.mood.label).toBe("略沉");
+  });
+
+  it("同向的复数与挫败组合也保留原名（挫败 + 偏沉 → 挫败）", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      readSoulMoodState: async () => rtMood({ label: "挫败", valence: -0.3, half_life_hours: 36, updated_at: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.mood.label).toBe("挫败");
+  });
+
+  it("挫败 + 已回升到偏暖 → 用派生档，不保留反向旧名", async () => {
+    const store = rtStore({
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      readSoulMoodState: async () => rtMood({ label: "挫败", valence: 0.3, half_life_hours: 36, updated_at: RT_NOW }),
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.mood.label).toBe("偏暖");
+  });
+
+  it("收敛回基线 / 已过期：label 为「平静」，与中性底色一致", async () => {
+    const near = await assembleTurnState({
+      store: rtStore({ readSoulMoodState: async () => rtMood({ label: "焦虑", valence: 0.02, half_life_hours: 1, updated_at: "2026-11-11T23:30:00.000Z" }) }),
+      tenant: RT_TENANT,
+      now: RT_NOW,
+    });
+    expect(near.mood.label).toBe("平静");
+    const staleOne = await assembleTurnState({
+      store: rtStore({ readSoulMoodState: async () => rtMood({ label: "焦虑", valence: 0.9, updated_at: "2026-11-01T00:00:00.000Z" }) }),
+      tenant: RT_TENANT,
+      now: RT_NOW,
+    });
+    expect(staleOne.mood.stale).toBe(true);
+    expect(staleOne.mood.label).toBe("平静");
+  });
+});
+
+
+
+/**
+ * L5.5（2026-11-24）：被冷落之后主动找话。
+ *
+ * 判据原文（spec :78）：「24h 内出现 ≥1 次主动找话（initiative=act 且非工具性内容）」。
+ * 这里锁的是 Core 侧唯一能给出的证据：这一轮被标成 reconnect，并且那句「可以先开一句」
+ * 真的落进了 dynamicText（插件只消费 dynamicText，flag 不进 prompt）。
+ * 三个条件缺一不可，所以下面几条反例各拆一个条件——任何一个条件放宽都会让「她每轮都在主动」。
+ */
+describe("L5.5：沉过又缓回来 + 他隔了一阵没说话 → 这一轮可以主动开口", () => {
+  /** 24h 内落过一条 withdraw 类标签（失落），现在心境已回到基线附近。 */
+  const recoveredMood = (label = "平静") => rtStore({
+    readSoulMoodState: async () => rtMood({ label, valence: 0.02, updated_at: RT_NOW }),
+    readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+    listSoulPersonStates: async () => [{ person_key: "p_A", last_interaction_at: "2026-11-11T00:00:00.000Z" }],
+    listSoulMoodEvents: async () => [
+      { at: "2026-11-11T10:00:00.000Z", label: "失落", delta_valence: -0.5 },
+      { at: "2026-11-11T09:00:00.000Z", label: "平静", delta_valence: 0.1 },
+    ],
+  });
+
+  it("沉过又缓回来、且隔了 24h 没说话：reconnect=true、initiative=act、动态段给出开场句", async () => {
+    const s = await assembleTurnState({ store: recoveredMood(), tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.reconnect).toBe(true);
+    expect(s.flags.initiative).toBe("act");
+    // ADR-0030 D3：reconnect 是事实不是指令，只写「有一阵没听见他」，怎么开口由她自己定。
+    expect(s.dynamicText).toContain("有一阵没听见他");
+    expect(s.dynamicText).not.toContain("不主动找话");
+    expect(s.dynamicText).not.toContain("可以先开一句");
+    expect(s.flagTrace.some((line) => line.startsWith("flag reconnect=true"))).toBe(true);
+  });
+
+  it("他刚说过话（不到 2h）：不算冷落，不给开场句", async () => {
+    const store = recoveredMood();
+    const s = await assembleTurnState({
+      store: { ...store, listSoulPersonStates: async () => [{ person_key: "p_A", last_interaction_at: "2026-11-11T23:00:00.000Z" }] },
+      tenant: RT_TENANT,
+      now: RT_NOW,
+    });
+    expect(s.flags.reconnect).toBe(false);
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+  });
+
+  it("被冷落就发生在半小时前：那一阵还没过去，不在疼的时候贴上去", async () => {
+    const store = recoveredMood();
+    const s = await assembleTurnState({
+      store: { ...store, listSoulMoodEvents: async () => [{ at: "2026-11-11T23:30:00.000Z", label: "失落", delta_valence: -0.5 }] },
+      tenant: RT_TENANT,
+      now: RT_NOW,
+    });
+    expect(s.flags.reconnect).toBe(false);
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+  });
+
+  it("沉下去是 26h 前的事：出了 24h 窗口，不算这一阵被冷落", async () => {
+    const store = recoveredMood();
+    const s = await assembleTurnState({
+      store: { ...store, listSoulMoodEvents: async () => [{ at: "2026-11-10T22:00:00.000Z", label: "失落", delta_valence: -0.5 }] },
+      tenant: RT_TENANT,
+      now: RT_NOW,
+    });
+    expect(s.flags.reconnect).toBe(false);
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+  });
+
+  it("没沉过（只有正向事件）：变好不是冷落，不给开场句", async () => {
+    const store = recoveredMood();
+    const s = await assembleTurnState({
+      store: { ...store, listSoulMoodEvents: async () => [{ at: "2026-11-11T09:00:00.000Z", label: "开心", delta_valence: 0.2 }] },
+      tenant: RT_TENANT,
+      now: RT_NOW,
+    });
+    expect(s.flags.reconnect).toBe(false);
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+  });
+
+  it("心境还没缓回来（仍在 withdraw 线以下）：不主动，继续先收着", async () => {
+    const store = rtStore({
+      readSoulMoodState: async () => rtMood({ label: "失落", valence: -0.4, updated_at: RT_NOW }),
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      listSoulPersonStates: async () => [{ person_key: "p_A", last_interaction_at: "2026-11-11T00:00:00.000Z" }],
+      listSoulMoodEvents: async () => [{ at: "2026-11-11T09:00:00.000Z", label: "失落", delta_valence: -0.1 }],
+      listSoulPersons: async () => [rtPerson("p_A", "老何")],
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.reconnect).toBe(false);
+    expect(s.flags.initiative).toBe("withdraw");
+    // 新版尾巴不再写「先收着」这种动作指令，只把此刻的心情说出来。
+    expect(s.dynamicText).toContain("有点沉");
+    expect(s.dynamicText).not.toContain("先收着");
+  });
+
+  // L5.5（2026-11-24 05:40）：这条原本断言「有红线就 reconnect=false」，是把事实层关进了表达层。
+  // 红线管的是怎么说（tone / disclosure / 行为句），reconnect 管的是这一轮有没有事由；
+  // 生产 agent 六条红线恒在，旧口径让这条判据在线上永远取不到样本（实测三条时间条件全满足仍 false）。
+  it("红线只压表达、不压事由：一般红线仍 reconnect=true 且那句事实照写", async () => {
+    const s = await assembleTurnState({
+      store: recoveredMood(),
+      tenant: RT_TENANT,
+      now: RT_NOW,
+      redlines: ["不动生产数据"],
+    });
+    expect(s.flags.reconnect).toBe(true);
+    expect(s.dynamicText).toContain("有一阵没听见他");
+    // 表达层仍被红线压住：语气不下沉为暖、披露收敛。
+    expect(s.flags.tone).toBe("neutral");
+    expect(s.flags.disclosure).toBe("guarded");
+  });
+
+  it("红线明说不许主动开口时，连事由一起压掉", async () => {
+    const s = await assembleTurnState({
+      store: recoveredMood(),
+      tenant: RT_TENANT,
+      now: RT_NOW,
+      redlines: ["别主动找话，等他先开口"],
+    });
+    expect(s.flags.reconnect).toBe(false);
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+  });
+
+  it("预算紧到放不下那句事实：flag 仍为 true，但记一条 budget_dropped:dynamic", async () => {
+    const s = await assembleTurnState({ store: recoveredMood(), tenant: RT_TENANT, now: RT_NOW, dynamicMaxChars: 12 });
+    expect(s.flags.reconnect).toBe(true);
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+    expect(s.warnings).toContain("budget_dropped:dynamic:1/1");
+  });
+
+});
+
+/**
+ * P5（2026-11-24 / ADR-0030 D4）：心境只给出「心情词 + 句式形状」，不再给四句行为模板。
+ *
+ * 旧版 LINE_BY_STANCE 是四句常量（嘴硬 / 话说短 / 主动说一件小事 / 可以拒绝），
+ * 每一轮都把这四句之一塞进 prompt，于是 109 条真实回复里有 106 条正好两段、
+ * 开口字集中在「诶/嗯/那」、带问句只有 3 条 —— 那是照着规格演，不是此刻的心情。
+ * 现在只交两件事：一句像人会说出口的心情词，和由连续量算出的句式形状（几句、松不松）。
+ */
+describe("P5：心境翻成心情词与句式形状，不再翻成行为模板", () => {
+  const liveMood = (label: string, valence: number, arousal = 0.4) => rtStore({
+    readSoulMoodState: async () => rtMood({ label, valence, arousal, updated_at: RT_NOW }),
+    readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+  });
+
+  it("失望：initiative 变 withdraw，尾巴只把心情说成「有点沉」，不写「先收着」", async () => {
+    const s = await assembleTurnState({ store: liveMood("失望", -0.4), tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.initiative).toBe("withdraw");
+    expect(s.flags.tone).toBe("terse");
+    expect(s.dynamicText).toContain("有点沉");
+    expect(s.dynamicText).not.toContain("先收着");
+    expect(s.dynamicText).not.toContain("心里压着事");
+  });
+
+  it("同一份沉，热度不同则心情词不同（连续量真的进了词）", async () => {
+    const cold = await assembleTurnState({ store: liveMood("失望", -0.5, 0.2), tenant: RT_TENANT, now: RT_NOW });
+    const hot = await assembleTurnState({ store: liveMood("失望", -0.5, 0.9), tenant: RT_TENANT, now: RT_NOW });
+    expect(cold.dynamicText).toContain("心里很沉");
+    expect(hot.dynamicText).toContain("心里堵得慌");
+    expect(cold.dynamicText).not.toBe(hot.dynamicText);
+  });
+
+  it("害羞：仍是嘴硬否认（initiative=act, tone=warm），但尾巴不写「嘴硬」", async () => {
+    const s = await assembleTurnState({ store: liveMood("害羞", -0.3), tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.initiative).toBe("act");
+    // tone 读的是偏离（害羞这一轮 dv=-0.3），不是姿态表；说不说得暖由数值定，不由标签定。
+    expect(s.flags.tone).toBe("terse");
+    expect(s.dynamicText).not.toContain("嘴硬");
+  });
+
+  it("开心：不只是继续等指令，心情词说出来且是上扬的", async () => {
+    const s = await assembleTurnState({ store: liveMood("开心", 0.6, 0.4), tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.initiative).toBe("act");
+    expect(s.flags.tone).toBe("warm");
+    expect(s.dynamicText).toContain("心里是亮的");
+    expect(s.dynamicText).not.toContain("主动说一件刚发生的小事");
+  });
+
+  it("关系修复在场时不收回：那两种情形本来就该先说清楚", async () => {
+    const store = rtStore({
+      readSoulMoodState: async () => rtMood({ label: "失望", valence: -0.4, updated_at: RT_NOW }),
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
+      listSoulGoals: async () => [rtGoal({ status: "blocked", blocked_reason: "等确认" })],
+    });
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.initiative).toBe("ask");
+  });
+
+  it("中性心境不往 prompt 里塞心情词（没味道就别说有味道）", async () => {
+    const s = await assembleTurnState({ store: liveMood("平静", 0.02), tenant: RT_TENANT, now: RT_NOW });
+    expect(s.flags.initiative).toBe("act");
+    expect(s.dynamicText).not.toContain("有点沉");
+    expect(s.dynamicText).not.toContain("心里是亮的");
+    expect(s.dynamicText).not.toContain("嘴硬");
+  });
+
+  it("stateHash 认「现在」：只换心情词也要换 hash（否则「注入了什么」不可追）", async () => {
+    const a = await assembleTurnState({ store: liveMood("开心", 0.6, 0.4), tenant: RT_TENANT, now: RT_NOW });
+    const b = await assembleTurnState({ store: liveMood("失望", -0.5, 0.2), tenant: RT_TENANT, now: RT_NOW });
+    expect(a.dynamicText).not.toBe(b.dynamicText);
+    expect(a.stateHash).not.toBe(b.stateHash);
+  });
+})
+;

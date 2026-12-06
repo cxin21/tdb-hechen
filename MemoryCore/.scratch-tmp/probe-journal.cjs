@@ -1,0 +1,11 @@
+const fs=require('node:fs');
+const p='D:/TDB/data/logs/persona-injection.jsonl';
+const lines=fs.readFileSync(p,'utf8').split('\n').filter(Boolean);
+const re=/^(?:test-)|(?:-test$)|(?:-key$)/;
+const rows=lines.map(l=>{try{return JSON.parse(l)}catch{return null}}).filter(Boolean);
+const ids=(r)=>[r.team, r.teamId, r.sessionKey, r.agent, r.agentId, r.key].filter(v=>typeof v==='string');
+const test=rows.filter(r=>ids(r).some(v=>re.test(v)));
+console.log('total', rows.length, 'testRows', test.length);
+const keys=new Set(); rows.forEach(r=>Object.keys(r).forEach(k=>keys.add(k)));
+console.log('row keys', [...keys].join(','));
+console.log('sample test', JSON.stringify(test.slice(0,2)).slice(0,400));

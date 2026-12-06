@@ -80,6 +80,33 @@ describe("整句关系陈述不能当情绪原因（t21/F4）", () => {
     },
   );
 
+  // A2r4（2026-11-23）：同一类脏值换了个载体又回来了——ASCII 技术词/标识符被当成「那个人」。
+  // 生产实测 emotion_object 落库就是 degrade，卡面写成「心里那点平静还在，冲着degrade。」。
+  it.each([["degrade"], ["deploy"], ["run_code"], ["VERDICT"], ["r62-matrix"], ["AI"]])(
+    "%s → 不是可复用对象（技术词/标识符不许当宾语）",
+    (object) => {
+      expect(isReusableAffectObject(object)).toBe(false);
+    },
+  );
+
+  // A15（2026-11-24）：生产实测 emotion_object 落库是「用户与 AI 约定」，
+  // 卡面写成「心里那点略暖还在，冲着用户与 AI 约定。」——关系的名目被当成了原因。
+  it.each([
+    ["用户与 AI 约定"],
+    ["用户和助手说好的事"],
+    ["我和 AI 的约定"],
+    ["你与助手之间"],
+    ["用户与系统"],
+  ])("%s → 不是可复用对象（关系名目不许当原因）", (object) => {
+    expect(isReusableAffectObject(object)).toBe(false);
+  });
+
+  it("只挡「主体 + 与/和 + 主体」的紧邻写法，正常短语照旧放行", () => {
+    for (const s of ["导出报错", "这个报错堆栈", "和团子相处的那个下午", "他在电话里说的"]) {
+      expect(isReusableAffectObject(s)).toBe(true);
+    }
+  });
+
   it("命中时 readMood 不写原因，只报读数——整句陈述不再被永久写进心境", () => {
     const mood = { valence: -0.15, arousal: 0.2, baselineValence: 0, baselineArousal: 0.3, updatedAt: NOW, sampleCount: 10 };
     const hit = readMood(mood, { emotion: { object: "他是林夏的师父", label: "失望", effectiveIntensity: 0.2 } });
@@ -139,6 +166,37 @@ describe("deriveEmotionObject（情绪对象抽取）", () => {
     expect(raw24.length).toBeLessThanOrEqual(24);
     expect(isReusableAffectObject(deriveEmotionObject(raw24))).toBe(true);
   });
+
+  it("句尾征询剥掉，但整句不丢（S13 生产：「…就别催我干活了 行吗」）", () => {
+    // 剥尾巴之前：整句 18 字 ≤24，原样当对象，卡面印成「心里那点踏实还在，冲着…行吗」。
+    const tail = deriveEmotionObject("以后晚上十点以后就别催我干活了 行吗");
+    expect(tail).toBe("以后晚上十点以后就别催我干活了");
+    expect(tail.endsWith("吗")).toBe(false);
+    // 只剥尾巴不整句丢弃：丢成空串会让「现在」块退回「心里那点X还在。」，对象锚消失。
+    expect(tail).not.toBe("");
+    // 其他征询尾巴同一条尺子；真陈述句一个字不动。
+    expect(deriveEmotionObject("周末陪我聊会儿好吗")).toBe("周末陪我聊会儿");
+    expect(deriveEmotionObject("这个报错堆栈")).toBe("这个报错堆栈");
+  });
+
+  it("括号内的分隔符不是句界（P6 生产：「P5 三层（卡面瘦身、注入面四段…）」）", () => {
+    // 生产实测 soul_state.emotion_object 落库是「P5 三层（卡面瘦身」——顿号在括号里，
+    // 按旧口径硬切会把左括号留在句尾、右括号扔掉，卡面印成开着的括号。
+    const raw = "P5 三层（卡面瘦身、注入面四段）已完成";
+    expect(deriveEmotionObject(raw)).toBe("P5 三层（卡面瘦身、注入面四段）已完成");
+    // 括号外的分隔符照旧切。
+    expect(deriveEmotionObject("P5 三层（卡面瘦身）已完成，下一轮再说")).toBe("P5 三层（卡面瘦身）已完成");
+    // 长度门不变：括号内写得再完整，整串超 24 字照样不算对象。
+    expect(deriveEmotionObject("P5 三层（卡面瘦身、注入面四段、value-gate 判据）已完成")).toBe("");
+    // 括号没配平就不算对象：宁可没有原因，也不让开着的括号进卡面。
+    expect(deriveEmotionObject("P5 三层（卡面瘦身")).toBe("");
+    // 多出来的右括号是上游剥弹头的残留：剥掉它，整句照常当对象。
+    expect(deriveEmotionObject("召回链路漏投影）")).toBe("召回链路漏投影");
+    // 书名号与引号同样配平。
+    expect(deriveEmotionObject("《请购执行明细报表》的口径，下一轮再定")).toBe("《请购执行明细报表》的口径");
+    // 开头的「会被弹头剥离掉，残留的」按孤立右括号丢弃 —— 结果读起来仍是那条短语。
+    expect(deriveEmotionObject("「卡面瘦身」这件事，先放着")).toBe("卡面瘦身这件事");
+  });
 });
 
 describe("情绪 → 心境", () => {
@@ -188,6 +246,19 @@ describe("情绪 → 心境", () => {
     });
     expect(line).not.toContain("最近一次");
     expect(line).not.toContain("因为");
+  });
+
+  it("A2r9：负效价信号不路由成正向标签（生产实测「特别不开心→踏实」）", () => {
+    // 生产现场：soul_emotions 里 label=踏实、valence=+0.8、object=特别不开心。
+    // 根因是 emotionFromSignal 把 |v| 一律填进 goalRelevance，等于说「这件事让我更接近目标」。
+    const neg = emotionFromSignal({ valence: -0.8, arousal: 0.5, occurred_at: "2026-11-23T12:36:00.000Z" }, NOW, CFG);
+    expect(neg.label).not.toBe("踏实");
+    expect(neg.valence).toBeLessThan(0);
+    expect(neg.appraisal.expectationViolation).toBeGreaterThan(0);
+    expect(neg.appraisal.goalRelevance).toBe(0);
+    const pos = emotionFromSignal({ valence: 0.8, arousal: 0.5, occurred_at: "2026-11-23T12:36:00.000Z" }, NOW, CFG);
+    expect(pos.appraisal.goalRelevance).toBeGreaterThan(0);
+    expect(pos.appraisal.expectationViolation).toBe(0);
   });
 
   it("无摘要 → object 空，行内不出现「因为」（不编造）", () => {
@@ -278,6 +349,29 @@ describe("情绪 → 心境", () => {
     ];
     expect(moodBiasLine(flat, { episode: ep, threshold: 0.15 })).toBeNull();
     expect(moodBiasLine(flat, { episode: ep, threshold: 0.15, hits })).toContain("被当面指出不对");
+  });
+  it("一次性旧账不越过偏移门（r6a2：旁路曾让 35% 的 arb 判断绕开阈值）", () => {
+    const ep = { episodeId: "ep-1", object: "门禁", at: NOW } as never;
+    const flat = { ...emptyMood(NOW), valence: 0.01, baselineValence: 0 };
+    const once = [{ object: "门禁", intensity: 0.5, valence: -0.4, repaired: false }];
+    // 只有一次旧 hit，且心境持平 → 不该只因「给过 hits」就出倾向
+    expect(moodBiasLine(flat, { episode: ep, threshold: 0.15, hits: once })).toBeNull();
+    // 心境确实偏离时，仍照旧按正负给倾向（不因收紧而失能）
+    const down = { ...emptyMood(NOW), valence: -0.6, baselineValence: 0 };
+    expect(moodBiasLine(down, { episode: ep, threshold: 0.15, hits: once })).toContain("防着「门禁」");
+  });
+
+  it("退化对象（语气词/应答词/编码残片）不进倾向句，也不因 hits 而放行", () => {
+    const flat = { ...emptyMood(NOW), valence: 0.01, baselineValence: 0 };
+    for (const junk of ["算了", "改吧", "可以了", "等下", "1ZH", "收到"]) {
+      expect(isReusableAffectObject(junk)).toBe(false);
+      const ep = { episodeId: "ep-j", object: junk, at: NOW } as never;
+      const hits = [
+        { object: junk, intensity: 0.8, valence: -0.6, repaired: false },
+        { object: junk, intensity: 0.8, valence: -0.6, repaired: false },
+      ];
+      expect(moodBiasLine(flat, { episode: ep, threshold: 0.15, hits })).toBeNull();
+    }
   });
 
   it("同一对象再次出现：次数、强度、修复会让判断可观测地不同", () => {
@@ -746,9 +840,174 @@ describe("§5 P3-C：近邻排序（加权欧氏）——只服务读面与漏�
       expect(Number.isFinite(r.distance)).toBe(false); // 没有读数：不是「像谁」，是没有距离
     }
 
+
     const two = rankLabelsByPad({ valence: 0.3, arousal: 0.4, dominance: 0.6 }, 2);
     expect(two.map((r) => r.label)).toEqual(["欣慰", "笃定"]);
     expect(two[0].distance).toBeLessThan(two[1].distance);
     expect(two[0].distance).toBeCloseTo(0.1275, 3);
   });
 });
+
+describe("A2r4：向中立的收缩只折进先验，不乘在新事件上", () => {
+  // 旧写法把 healFactor 乘在 nextValence（= 先验与新事件的加权平均）上，
+  // 于是「停服越久，回来第一条感受越淡」：168h 剩 79.4%、504h 剩 50%、5040h 剩 0.1%。
+  // 那不是忘记过去，是把当下按历史打折。现在收缩只作用于先验项（旧残留）。
+  const EMPTY = {
+    valence: 0,
+    arousal: 0.3,
+    baselineValence: 0,
+    baselineArousal: 0.3,
+    updatedAt: NOW,
+    sampleCount: 20,
+  };
+  const firstAfter = (gapHours: number): number => {
+    const later = new Date(Date.parse(NOW) + gapHours * 3_600_000).toISOString();
+    const next = integrateMood(
+      EMPTY,
+      [
+        {
+          id: "e-heal",
+          at: later,
+          object: "导出报错",
+          label: "失望",
+          valence: -1,
+          arousal: 0.6,
+          intensity: 1,
+          appraisal: {},
+        } as never,
+      ],
+      later,
+      { moodHalfLifeHours: 48 },
+    );
+    return next.valence;
+  };
+
+  it("空窗再久，第一条真情绪也不被削：绝对值随空窗单调变大（旧行为正好相反）", () => {
+    const v10 = firstAfter(10);
+    const v1000 = firstAfter(1000);
+    const v5000 = firstAfter(5000);
+    // 先验是 0、新事件权重是 1（刚发生未衰减），新值 = -1 × 1 / (priorWeight + 1)：
+    // 空窗越长 priorWeight 越小，新值越接近 -1。
+    expect(v10).toBeLessThan(-0.5);
+    expect(Math.abs(v1000)).toBeGreaterThanOrEqual(Math.abs(v10));
+    expect(Math.abs(v5000)).toBeGreaterThanOrEqual(Math.abs(v1000));
+    // 5000h 后先验权重已衰减到 ~1e-45，新值贴到 -1（clamp 边界）——这正是「不被稀释」的极端形态。
+    expect(v5000).toBeLessThanOrEqual(-0.99);
+  });
+
+  it("新情绪不被稀释：空窗 5040h 后那条 -1 的事件仍压得住 0 先验", () => {
+    expect(Math.abs(firstAfter(5040))).toBeGreaterThan(0.5);
+  });
+});
+
+describe("A2r5：基线不跟着空窗一起塌（否则 dev 结构性恒 0）", () => {
+  // 上一版把 healFactor 也乘进 baselineValence，再拿它当 EMA 左端：静默期基线自己往 0 收缩，
+  // 一条事件都没有时也在漂 —— 与 integrateMood 里「基线只能被证据推动」那句正面冲突。
+  // 更严重的后果是 soul_state 里 valence 与 baseline 同源起手的 agent，dev 恒为 0，
+  // 心境分档永远不触发（生产 9 行里 7 行如此）。
+  const BASE = {
+    valence: -0.8,
+    arousal: 0.5,
+    baselineValence: -0.5,
+    baselineArousal: 0.3,
+    updatedAt: NOW,
+    sampleCount: 20,
+  };
+  const run = (gapHours: number, events: unknown[] = []) => {
+    const later = new Date(Date.parse(NOW) + gapHours * 3_600_000).toISOString();
+    return integrateMood(BASE, events as never[], later, { moodHalfLifeHours: 48 });
+  };
+
+  // A2r5 收口（2026-11-23，第二次）：上一版这里写的是「静默期基线一点不动」，
+  // 与 A2 那条「静默期基线向中立收缩」的用例（soul-mood-baseline-cadence.test.ts）
+  // 正面冲突，而 A2 才是文档口径（基线不是常量，只是慢）。所以拆成两条腿各钉各的：
+  //   收缩腿 —— 静默期只按 2^(-dt/504) 收，收多少由墙钟决定；
+  //   证据腿 —— 每吸收一条事件推进 α=0.02，与空窗长短无关（旧实现把 α 摊到 dt 上）。
+  it("收缩腿：静默期基线只按 2^(-dt/504) 收，不多漂也不少漂", () => {
+    for (const h of [24, 168, 504, 5040]) {
+      expect(run(h).baselineValence).toBeCloseTo(-0.5 * Math.pow(2, -h / 504), 6);
+    }
+  });
+
+  it("证据腿：每条事件推进 α=0.02，不被空窗放大", () => {
+    const ev = [
+      { id: "e-a2r5", at: NOW, object: "导出报错", label: "失望", valence: -1, arousal: 0.6, intensity: 1, appraisal: {} },
+    ];
+    // 判据写成「证据贡献占（新读数 − 收缩后基线）的比例」= α，因为空窗越长
+    // 收缩后基线与目标值差距越大，只看绝对位移会把收缩腿误读成证据腿。
+    for (const h of [1, 168, 5040]) {
+      const later = new Date(Date.parse(NOW) + h * 3_600_000).toISOString();
+      const m = integrateMood(BASE, ev.map((e) => ({ ...e, at: later })) as never, later, { moodHalfLifeHours: 48 });
+      const healedBase = -0.5 * Math.pow(2, -h / 504);
+      const evidenceShare = (m.baselineValence - healedBase) / (m.valence - healedBase);
+      expect(evidenceShare, `h=${h} 的证据腿比例`).toBeCloseTo(0.02, 6);
+    }
+    // 而没有证据的 agent，valence 与 baseline 同源起手，dev 恒 0 是设计（不是公式坏了）：
+    // 「没有证据就不该有偏离」。有证据之后 dev 立刻由证据决定。
+    const later = new Date(Date.parse(NOW) + 5040 * 3_600_000).toISOString();
+    const far = integrateMood(BASE, ev.map((e) => ({ ...e, at: later })) as never, later, { moodHalfLifeHours: 48 });
+    expect(Math.abs(far.valence - far.baselineValence)).toBeGreaterThan(0.2);
+  });
+});
+
+
+describe("A16：情绪对象首选 L1 自己写的话题（metadata_json.subject）", () => {
+  // 生产现场（2026-11-24）：soul_state.emotion_object 落库是「用户（老何）情绪低落」——
+  // 那是 L1 摘要正文（从用户视角写的整句）被 deriveEmotionObject 切出的首句，
+  // 描述的是**他**的状态，不是「什么事让我这样」。卡面于是要么印出
+  // 「心里那点踏实还在，冲着用户（老何）情绪低落」，要么被 A2r9 的极性对账整段挡掉
+  // （实测 DD1/DD2 各掉 2 分）。同一行的 metadata_json.subject 是入库时就压好的话题
+  // （「周末陪伴约定」），比正文首句更适合当原因。
+  const SIG = { valence: 0.7, arousal: 0.4, occurred_at: "2026-11-23T19:28:22.739Z" };
+
+  it("有 subject 且过可复用门 → 用 subject，不再切正文首句", () => {
+    const ev = emotionFromSignal(
+      { ...SIG, excerpt: "用户（老何）情绪低落、不愿一个人待着，希望 AI 陪着；与 AI 约定以后周末若不忙就陪他聊会儿。", subject: "周末陪伴约定" },
+      NOW,
+      CFG,
+    );
+    expect(ev.object).toBe("周末陪伴约定");
+  });
+
+  it("subject 是元话语标签（反思结论）→ 退回正文抽取，不把「怎么产出的」当原因", () => {
+    const withSubject = emotionFromSignal(
+      { ...SIG, excerpt: "假绿被当场指出", subject: "反思结论" },
+      NOW,
+      CFG,
+    );
+    expect(withSubject.object).toBe("假绿");
+    // 只挡限定词 + 元话语名词的整串：正常话题照旧放行。
+    expect(isReusableAffectObject("反思结论")).toBe(false);
+    expect(isReusableAffectObject("复盘摘要")).toBe(false);
+    expect(isReusableAffectObject("会议焦虑")).toBe(true);
+    expect(isReusableAffectObject("周末陪伴约定")).toBe(true);
+  });
+
+  it("摘要器口吻的「用户…」短语不是对象（生产落库就是「用户（老何）情绪低落」）", () => {
+    // 卡上对人一律称「你」；以第三人称「用户」起头的短语是 L1 摘要器的写法，
+    // 不是「什么事让我这样」，而且正名配负宾会被极性对账整段挡掉。
+    expect(isReusableAffectObject("用户（老何）情绪低落")).toBe(false);
+    expect(isReusableAffectObject("用户情绪低落")).toBe(false);
+    expect(isReusableAffectObject("用户（老何）")).toBe(false);
+    expect(isReusableAffectObject("用户与 AI 约定")).toBe(false);
+    // 正常话题不受影响。
+    expect(isReusableAffectObject("周末陪伴约定")).toBe(true);
+    expect(isReusableAffectObject("会议焦虑")).toBe(true);
+  });
+
+  it("没有 subject 时行为不变（老路径：从正文抽）", () => {
+    const ev = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出" }, NOW, CFG);
+    expect(ev.object).toBe("假绿");
+    const blank = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出", subject: "   " }, NOW, CFG);
+    expect(blank.object).toBe("假绿");
+    const none = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出", subject: null }, NOW, CFG);
+    expect(none.object).toBe("假绿");
+  });
+
+  it("subject 抽不出可用短语时同样退回正文（不因 subject 存在就把对象清空）", () => {
+    // "这件事" 是泛化指代，deriveEmotionObject 与可复用门都会拒。
+    const ev = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出", subject: "这件事" }, NOW, CFG);
+    expect(ev.object).toBe("假绿");
+  });
+});
+

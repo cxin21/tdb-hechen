@@ -136,4 +136,82 @@ describe("#28 soul_state sqlite 往返", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  /**
+   * A2 D1（2026-11-20）：观测与积分态分列。
+   * 旧实现里抽取旁路直接 writeSoulState，把 valence/arousal 覆盖成「最后一条 L1 的观测值」
+   * 并把 updatedAt 推成抽取时刻——而 worker 的增量窗口 since=prevState.updatedAt，于是每轮
+   * 抽取都把历史信号跳过。这三条锁住分家契约。
+   */
+  it("观测只写 observed_* 三列，不碰积分态与 updatedAt", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "soul-state-obs-"));
+    let store: VectorStore | null = null;
+    try {
+      store = new VectorStore(join(dir, "vectors.db"), 0);
+      await store.init();
+      const t = { teamId: "t1", userId: "u1", agentId: "a1" };
+      const integratedAt = new Date(T0).toISOString();
+      store.writeSoulState!(t, {
+        valence: -0.3, arousal: 0.6, baselineValence: 0.5, baselineArousal: 0.4,
+        sampleCount: 9, emotionLabel: "不安", updatedAt: integratedAt,
+      });
+      store.writeSoulStateObservation!(t, { valence: 0.7, arousal: 0.2, at: new Date(T0 + 60_000).toISOString() });
+      const got = store.readSoulState!(t)!;
+      // 积分态逐位不变
+      expect(got.valence).toBeCloseTo(-0.3, 6);
+      expect(got.arousal).toBeCloseTo(0.6, 6);
+      expect(got.baselineValence).toBeCloseTo(0.5, 6);
+      expect(got.sampleCount).toBe(9);
+      expect(got.emotionLabel).toBe("不安");
+      expect(got.updatedAt).toBe(integratedAt);
+      // 观测列独立可读
+      expect(got.observedValence).toBeCloseTo(0.7, 6);
+      expect(got.observedArousal).toBeCloseTo(0.2, 6);
+      expect(got.observedAt).toBe(new Date(T0 + 60_000).toISOString());
+    } finally {
+      store?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("观测先行（无积分行）时不得伪造积分态：sample_count 仍为 NULL", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "soul-state-obs-first-"));
+    let store: VectorStore | null = null;
+    try {
+      store = new VectorStore(join(dir, "vectors.db"), 0);
+      await store.init();
+      const t = { teamId: "t2", userId: "u2", agentId: "a2" };
+      store.writeSoulStateObservation!(t, { valence: 0.4, arousal: 0.3, at: new Date(T0).toISOString() });
+      const got = store.readSoulState!(t)!;
+      expect(got.observedValence).toBeCloseTo(0.4, 6);
+      // 没有积分行 → sampleCount 为空（读侧据此判「还没有形成可说的底子」）
+      expect(got.sampleCount ?? null).toBeNull();
+      expect(got.baselineValence ?? null).toBeNull();
+      expect(got.emotionLabel ?? null).toBeNull();
+    } finally {
+      store?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("观测重复写只更新观测列（幂等，不累加）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "soul-state-obs-idem-"));
+    let store: VectorStore | null = null;
+    try {
+      store = new VectorStore(join(dir, "vectors.db"), 0);
+      await store.init();
+      const t = { teamId: "t3", userId: "u3", agentId: "a3" };
+      store.writeSoulState!(t, { valence: 0.1, arousal: 0.1, sampleCount: 3, updatedAt: new Date(T0).toISOString() });
+      store.writeSoulStateObservation!(t, { valence: -0.2, arousal: 0.5, at: new Date(T0 + 1).toISOString() });
+      store.writeSoulStateObservation!(t, { valence: -0.6, arousal: 0.7, at: new Date(T0 + 2).toISOString() });
+      const got = store.readSoulState!(t)!;
+      expect(got.observedValence).toBeCloseTo(-0.6, 6);
+      expect(got.observedArousal).toBeCloseTo(0.7, 6);
+      expect(got.valence).toBeCloseTo(0.1, 6);
+      expect(got.sampleCount).toBe(3);
+    } finally {
+      store?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

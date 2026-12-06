@@ -1,0 +1,694 @@
+{
+ "flipTotal": 867,
+ "topTogglers": [
+  {
+   "line": "比基线偏轻，更活一点。",
+   "times": 838
+  },
+  {
+   "line": "心里那点平静还在。",
+   "times": 829
+  },
+  {
+   "line": "比基线还算稳，松紧和平时差不多。",
+   "times": 658
+  },
+  {
+   "line": "心里那点平静还在，冲着审批通过须按固定链。",
+   "times": 352
+  },
+  {
+   "line": "比基线偏轻，松紧和平时差不多。",
+   "times": 182
+  },
+  {
+   "line": "<!-- persona-card v=\"13\" hash=\"7e40bcd5d457\" -->",
+   "times": 163
+  },
+  {
+   "line": "<!-- persona-card v=\"13\" hash=\"268995d2407c\" -->",
+   "times": 163
+  },
+  {
+   "line": "心里那点平静还在，冲着注意关联主键。",
+   "times": 103
+  },
+  {
+   "line": "<!-- persona-card v=\"13\" hash=\"f7e82e5dd38b\" -->",
+   "times": 103
+  },
+  {
+   "line": "<!-- persona-card v=\"13\" hash=\"076578f94ee5\" -->",
+   "times": 102
+  },
+  {
+   "line": "<!-- persona-card v=\"13\" hash=\"f54dbae1ff9a\" -->",
+   "times": 94
+  },
+  {
+   "line": "<!-- persona-card v=\"13\" hash=\"1435ce2378b6\" -->",
+   "times": 94
+  }
+ ],
+ "flipPerDay": {
+  "2026-11-10": 6,
+  "2026-11-11": 86,
+  "2026-11-12": 72,
+  "2026-11-13": 110,
+  "2026-11-14": 138,
+  "2026-11-15": 144,
+  "2026-11-16": 109,
+  "2026-11-17": 101,
+  "2026-11-18": 62,
+  "2026-11-19": 38,
+  "2026-11-20": 1
+ },
+ "flipsLast5": [
+  {
+   "v": 1216,
+   "ts": "2026-11-19T06:11:45.502Z",
+   "diff": [
+    {
+     "removed": "比基线偏轻，更活一点。"
+    },
+    {
+     "removed": "<!-- persona-card v=\"13\" hash=\"02babb5be0b4\" -->"
+    },
+    {
+     "added": "比基线还算稳，松紧和平时差不多。"
+    },
+    {
+     "added": "<!-- persona-card v=\"13\" hash=\"f5d863e79e14\" -->"
+    }
+   ]
+  },
+  {
+   "v": 1217,
+   "ts": "2026-11-19T06:22:14.934Z",
+   "diff": [
+    {
+     "removed": "比基线还算稳，松紧和平时差不多。"
+    },
+    {
+     "removed": "<!-- persona-card v=\"13\" hash=\"f5d863e79e14\" -->"
+    },
+    {
+     "added": "比基线偏轻，更活一点。"
+    },
+    {
+     "added": "<!-- persona-card v=\"13\" hash=\"02babb5be0b4\" -->"
+    }
+   ]
+  },
+  {
+   "v": 1218,
+   "ts": "2026-11-19T06:32:51.675Z",
+   "diff": [
+    {
+     "removed": "比基线偏轻，更活一点。"
+    },
+    {
+     "removed": "<!-- persona-card v=\"13\" hash=\"02babb5be0b4\" -->"
+    },
+    {
+     "added": "比基线还算稳，松紧和平时差不多。"
+    },
+    {
+     "added": "<!-- persona-card v=\"13\" hash=\"f5d863e79e14\" -->"
+    }
+   ]
+  },
+  {
+   "v": 1219,
+   "ts": "2026-11-19T06:42:35.214Z",
+   "diff": [
+    {
+     "removed": "比基线还算稳，松紧和平时差不多。"
+    },
+    {
+     "removed": "<!-- persona-card v=\"13\" hash=\"f5d863e79e14\" -->"
+    },
+    {
+     "added": "比基线偏轻，更活一点。"
+    },
+    {
+     "added": "<!-- persona-card v=\"13\" hash=\"02babb5be0b4\" -->"
+    }
+   ]
+  },
+  {
+   "v": 1263,
+   "ts": "2026-11-20T12:04:24.606Z",
+   "diff": [
+    {
+     "removed": "<!-- persona-card v=\"13\" hash=\"bd6df6b19a83\" -->"
+    },
+    {
+     "added": "心里那点平静还在。"
+    },
+    {
+     "added": "<!-- persona-card v=\"13\" hash=\"f7b6657d2e96\" -->"
+    }
+   ]
+  }
+ ],
+ "nowCharsSeries": [
+  {
+   "v": 1228,
+   "ts": "2026-11-20T04:30",
+   "now": 11
+  },
+  {
+   "v": 1229,
+   "ts": "2026-11-20T04:50",
+   "now": 11
+  },
+  {
+   "v": 1230,
+   "ts": "2026-11-20T05:00",
+   "now": 31
+  },
+  {
+   "v": 1231,
+   "ts": "2026-11-20T05:12",
+   "now": 21
+  },
+  {
+   "v": 1232,
+   "ts": "2026-11-20T05:21",
+   "now": 12
+  },
+  {
+   "v": 1233,
+   "ts": "2026-11-20T05:32",
+   "now": 32
+  },
+  {
+   "v": 1234,
+   "ts": "2026-11-20T05:42",
+   "now": 12
+  },
+  {
+   "v": 1235,
+   "ts": "2026-11-20T05:56",
+   "now": 12
+  },
+  {
+   "v": 1236,
+   "ts": "2026-11-20T06:23",
+   "now": 32
+  },
+  {
+   "v": 1237,
+   "ts": "2026-11-20T06:29",
+   "now": 12
+  },
+  {
+   "v": 1238,
+   "ts": "2026-11-20T06:56",
+   "now": 12
+  },
+  {
+   "v": 1239,
+   "ts": "2026-11-20T07:06",
+   "now": 12
+  },
+  {
+   "v": 1240,
+   "ts": "2026-11-20T07:16",
+   "now": 32
+  },
+  {
+   "v": 1241,
+   "ts": "2026-11-20T07:26",
+   "now": 12
+  },
+  {
+   "v": 1242,
+   "ts": "2026-11-20T07:37",
+   "now": 12
+  },
+  {
+   "v": 1243,
+   "ts": "2026-11-20T07:52",
+   "now": 43
+  },
+  {
+   "v": 1244,
+   "ts": "2026-11-20T08:03",
+   "now": 44
+  },
+  {
+   "v": 1245,
+   "ts": "2026-11-20T08:13",
+   "now": 12
+  },
+  {
+   "v": 1246,
+   "ts": "2026-11-20T08:23",
+   "now": 32
+  },
+  {
+   "v": 1247,
+   "ts": "2026-11-20T08:43",
+   "now": 12
+  },
+  {
+   "v": 1248,
+   "ts": "2026-11-20T08:52",
+   "now": 22
+  },
+  {
+   "v": 1249,
+   "ts": "2026-11-20T09:01",
+   "now": 51
+  },
+  {
+   "v": 1250,
+   "ts": "2026-11-20T09:11",
+   "now": 26
+  },
+  {
+   "v": 1251,
+   "ts": "2026-11-20T09:26",
+   "now": 35
+  },
+  {
+   "v": 1252,
+   "ts": "2026-11-20T09:37",
+   "now": 52
+  },
+  {
+   "v": 1253,
+   "ts": "2026-11-20T09:46",
+   "now": 16
+  },
+  {
+   "v": 1254,
+   "ts": "2026-11-20T10:00",
+   "now": 45
+  },
+  {
+   "v": 1255,
+   "ts": "2026-11-20T10:15",
+   "now": 16
+  },
+  {
+   "v": 1256,
+   "ts": "2026-11-20T10:24",
+   "now": 41
+  },
+  {
+   "v": 1257,
+   "ts": "2026-11-20T10:34",
+   "now": 16
+  },
+  {
+   "v": 1258,
+   "ts": "2026-11-20T10:44",
+   "now": 26
+  },
+  {
+   "v": 1259,
+   "ts": "2026-11-20T10:54",
+   "now": 49
+  },
+  {
+   "v": 1260,
+   "ts": "2026-11-20T11:04",
+   "now": 16
+  },
+  {
+   "v": 1261,
+   "ts": "2026-11-20T11:14",
+   "now": 16
+  },
+  {
+   "v": 1262,
+   "ts": "2026-11-20T11:54",
+   "now": 26
+  },
+  {
+   "v": 1263,
+   "ts": "2026-11-20T12:04",
+   "now": 16
+  },
+  {
+   "v": 1264,
+   "ts": "2026-11-20T12:24",
+   "now": 16
+  },
+  {
+   "v": 1265,
+   "ts": "2026-11-20T12:55",
+   "now": 16
+  },
+  {
+   "v": 1266,
+   "ts": "2026-11-20T14:06",
+   "now": 16
+  },
+  {
+   "v": 1267,
+   "ts": "2026-11-20T14:26",
+   "now": 46
+  }
+ ],
+ "selfLedgerCount": 599,
+ "selfLedgerByAction": {
+  "admit": 138,
+  "drift": 168,
+  "rollback": 42,
+  "update": 138,
+  "invalidate": 113
+ },
+ "selfItems": [
+  {
+   "id": "self:hx-da9fadc40f97",
+   "n": 271,
+   "actions": {
+    "admit": 113,
+    "drift": 22,
+    "rollback": 2,
+    "update": 21,
+    "invalidate": 113
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T23:25:55.369Z",
+     "action": "invalidate",
+     "reason": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolid"
+    },
+    {
+     "at": "2026-11-18T23:36:10.682Z",
+     "action": "admit",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T23:36:10.682Z",
+     "action": "invalidate",
+     "reason": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolid"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-47e2ffc59513",
+   "n": 63,
+   "actions": {
+    "admit": 1,
+    "drift": 31,
+    "rollback": 2,
+    "update": 29
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T21:46:25.916Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.265 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T21:56:25.208Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T23:42:27.808Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.423 连续 3 次 → freeze"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-a4fef76e27bb",
+   "n": 44,
+   "actions": {
+    "admit": 1,
+    "drift": 21,
+    "rollback": 2,
+    "update": 20
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T03:02:20.993Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T05:02:38.290Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.259 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T05:12:37.437Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-ddd7919fd352",
+   "n": 35,
+   "actions": {
+    "admit": 1,
+    "drift": 17,
+    "rollback": 2,
+    "update": 15
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T21:46:25.916Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.348 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T21:56:25.208Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T23:42:27.808Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.507 连续 3 次 → freeze"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-c86d07d16360",
+   "n": 24,
+   "actions": {
+    "admit": 1,
+    "drift": 11,
+    "rollback": 2,
+    "update": 10
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T01:12:40.112Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T03:42:26.665Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.423 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T03:52:23.614Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-2639a6adb1bd",
+   "n": 24,
+   "actions": {
+    "admit": 1,
+    "drift": 11,
+    "rollback": 2,
+    "update": 10
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T21:16:27.256Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T23:06:00.170Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.264 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T23:16:21.002Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-69e062bee04e",
+   "n": 22,
+   "actions": {
+    "admit": 1,
+    "drift": 10,
+    "rollback": 2,
+    "update": 9
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T20:36:31.065Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T22:26:03.276Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.391 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T22:36:14.009Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-102a7eca31ff",
+   "n": 22,
+   "actions": {
+    "admit": 1,
+    "drift": 10,
+    "rollback": 2,
+    "update": 9
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T20:36:31.065Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T22:26:03.276Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.336 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T22:36:14.009Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-0620ba2ba6a4",
+   "n": 22,
+   "actions": {
+    "admit": 1,
+    "drift": 10,
+    "rollback": 2,
+    "update": 9
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T20:36:31.065Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T22:26:03.276Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.329 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T22:36:14.009Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    }
+   ]
+  },
+  {
+   "id": "self:hx-93020c357f48",
+   "n": 16,
+   "actions": {
+    "admit": 1,
+    "drift": 7,
+    "rollback": 2,
+    "update": 6
+   },
+   "freezes": 0,
+   "revives": 0,
+   "last3": [
+    {
+     "at": "2026-11-18T03:02:20.993Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    },
+    {
+     "at": "2026-11-18T05:02:38.290Z",
+     "action": "drift",
+     "reason": "漂移 embedding score=0.429 连续 3 次 → freeze"
+    },
+    {
+     "at": "2026-11-18T05:12:37.437Z",
+     "action": "update",
+     "reason": "事件史确定性长出，非模型自评"
+    }
+   ]
+  }
+ ],
+ "multiFreezeItems": [],
+ "freezeTotal": 2,
+ "freezeItems": 2,
+ "reviveCount": 26,
+ "reviveByLayer": {
+  "identity": 23,
+  "boundary": 2,
+  "narrative": 1
+ },
+ "reviveLast5": [
+  {
+   "at": "2026-11-20T05:00:20.235Z",
+   "id": "identity:db090841a3bf8458",
+   "reason": "事件史续命（degraded → active，1 条新事件覆盖该层）"
+  },
+  {
+   "at": "2026-11-20T05:00:20.235Z",
+   "id": "identity:f43d5c55e118267c",
+   "reason": "事件史续命（degraded → active，1 条新事件覆盖该层）"
+  },
+  {
+   "at": "2026-11-20T06:23:47.172Z",
+   "id": "boundary:dd4f43355d1f5f68",
+   "reason": "新证据刷新（frozen → active）"
+  },
+  {
+   "at": "2026-11-20T06:23:47.172Z",
+   "id": "narrative:d5d909755bc7f82c",
+   "reason": "新证据刷新（frozen → active）"
+  },
+  {
+   "at": "2026-11-20T12:24:15.046Z",
+   "id": "boundary:5b01a4c32218d56e",
+   "reason": "新证据刷新（frozen → active）"
+  }
+ ]
+}

@@ -1,0 +1,12 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T='team-2k12lgb650', U='usr-2m7b1144d9', A='agt-2m7buribzz';
+const out={};
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{error:e.message}]}};
+const one=(s,...p)=>{try{return d.prepare(s).get(...p)}catch(e){return {error:e.message}}};
+out.l1_scaffold=all("select count(*) c from l1_records where team_id=? and user_id=? and agent_id=? and (instr(content,'approval policy changed')>0 or instr(content,'没有待回复的私聊')>0 or instr(content,'system-reminder')>0 or content='继续')",T,U,A);
+out.l1_scaffold_samples=all("select substr(content,1,70) t, type, created_time from l1_records where team_id=? and user_id=? and agent_id=? and (instr(content,'approval policy changed')>0 or instr(content,'没有待回复的私聊')>0 or content='继续') limit 6",T,U,A);
+out.l1_24h=one("select count(*) c from l1_records where team_id=? and user_id=? and agent_id=? and created_time > '2026-11-19T10:44:39.719Z'",T,U,A);
+out.l1_sessions=one("select count(distinct session_key) c from l1_records where team_id=? and user_id=? and agent_id=?",T,U,A);
+out.l1_newest=all("select substr(content,1,40) t, created_time from l1_records where team_id=? and user_id=? and agent_id=? order by created_time desc limit 3",T,U,A);
+console.log(JSON.stringify(out,null,1));

@@ -1,0 +1,1 @@
+foreach($p in 8572,33916,38692,47336,48176,48488,52024){$x=Get-Process -Id $p -ErrorAction SilentlyContinue; if($x){'{0} alive start={1:yyyy-MM-dd HH:mm:ss}' -f $p,$x.StartTime}else{"$p gone"}}

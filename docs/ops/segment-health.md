@@ -1,9 +1,9 @@
 # Segment health (task-98) — 段级熔断器
 
 ## 为什么需要它
-`volatile.wiki.enabled` 与 `volatile.knowledge.enabled` 缺省 **true**，但 `/v3/wiki/*` 在 8420 从未生效
-（task-73 代码进了仓库、进程没重启加载 ⇒ 每轮必 404），core 停机时 knowledge 的 core 腿每轮必 transport 失败。
+能力段指向的路由可能还没上线（`/v3/wiki/search` 在 8420 一直是 404），core 停机时传输腿也会每轮失败。
 后果不是「少一条记忆」而是**每轮一次注定失败的 HTTP + 一条 warn**：日志被刷满、多一个 RTT、用户第一印象是满屏报错。
+（2026-11-26：knowledge 注入段已撤出，本熔断器现在主要守 wiki 段与 knowledge 工具腿。）
 
 ## 实现（dsh-plugin/src/segment-health.ts）
 - `createSegmentHealth({name, threshold=3, cooldownMs=600_000, logger?, now?})`：

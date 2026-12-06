@@ -9,10 +9,10 @@
 | 注入标记同源 | `dsh-plugin/src/injection-markers.ts` | 9 条文本标记 + `INJECTED_KIND` + `AGEMEM_MESSAGE_ID_PREFIX`；`src/writeback.ts` 改为 import，task-79 的三条判据不变（30 例全绿） |
 | core skill 协议客户端 | `dsh-plugin/src/skill-client.ts`（约 420 行） | 17 条路由常量、读 5 方法、写 6 方法、全部写口内部 RMW（读 version → 带 `expected_version` 写 → 40901 重读重试一次） |
 | 段注册缝 | `dsh-plugin/src/segments/registry.ts`、`segments/index.ts` | `registerHeadPackSegment` / `registerVolatileSegment`，统一做 cap / `tag-safe` / 总预算与段尾丢弃；新增能力只加文件 + barrel 一行 import |
-| 技能段 | `dsh-plugin/src/segments/skills.ts` | `<available_skills>` 逐字取 `/v3/skill/listing` 的 `data.listing`（不在本地拼），cap 8000，`truncate:'tag-safe'`，失败零字符 + `skills=failed:0` |
+| 技能目录 | `dsh-plugin/src/skill-provider.ts` | 2026-11-26 起不再拼提示词段，改为向宿主 `skills` 服务注册 provider（`agent.ctx` 上调 `registerProvider`，落该 agent 的 scope 层）。`list` 调 `/v3/skill/list`（不传 filters，core 用 echo 的 agent_id 收口 `owner_agent_id`）+ `/v3/knowledge/list`；`get` 按 `locator` 前缀走 `/v3/skill/get` 或渲染知识资源正文。候选必须 `userInvocable:true`、名字过 kebab-case、描述非空，否则宿主的 `validateCandidate` 会打掉整个 `list()` |
 | 工具注册缝 | `dsh-plugin/src/tools/registry.ts`、`tools/index.ts` | `registerToolModule({name, enabled(config), build(deps)})`；`index.ts` 只遍历模块 |
 | 10 个技能工具 | `dsh-plugin/src/tools/skills.ts` | 只读 4（`skill_search`/`skill_view`/`skill_files_read`/`skill_extract`）+ 写 6（`skill_create`/`skill_update`/`skill_patch`/`skill_delete`/`skill_files_write`/`skill_files_remove`），写 6 受 `skill.allowLlmWrite`（缺省 false）门控 |
-| 配置 | `dsh-plugin/src/config.ts`、`config-schema.ts` | 新 `skill` 段（enabled/allowLlmWrite/headPackChars/searchTopK/maxResultChars/timeoutMs）；`headPack.maxChars` 8000 → 20000（一次/会话，分段配额见 README）；设置页自动出现 `skill.enabled`/`skill.allowLlmWrite`/`skill.headPackChars`（VOLATILE_PATHS 21 条） |
+| 配置 | `dsh-plugin/src/config.ts`、`config-schema.ts` | `skill` 段（enabled/allowLlmWrite/searchTopK/maxResultChars/timeoutMs；`headPackChars` 已于 2026-11-26 删除，目录不再占提示词预算）；`headPack.maxChars` 8000 → 20000（一次/会话，分段配额见 README）；设置页保留 `skill.enabled`/`skill.allowLlmWrite`（VOLATILE_PATHS 19 条） |
 | 装配 | `dsh-plugin/src/index.ts` | `SkillClient` 构造（call 缝 = `MemoryClient.v3`）、`runHeadPackSegments` 组 head pack、`enabledToolModules` 逐个注册、ready 行加 `skill=on(read)` / `on(write)` / `off` |
 | 组合逻辑抽离 | `dsh-plugin/src/head-pack-compose.ts` | persona 段要复用 `composeHeadPack`，抽文件避免 segments ↔ index 循环 import；`index.ts` 原样 re-export，既有测试不动 |
 
@@ -31,9 +31,9 @@
 
 - `SegmentDeps = { client: MemoryClient; config: AgememConfig; log?: LoggerLike; skillClient?: SkillClient; sessionId?: () => string | undefined; query?: string }`；`query` 只有 volatile 运行器填（= 本轮用户原文，wiki/knowledge 用它检索），head pack 里恒 undefined。
 - `SegmentResult = { text: string; chars: number; truncated?: boolean; failed?: boolean }`；返回 `null` 等同「本段无内容（empty）」，`failed:true` 才是「能力到了但调用失败」（区分 `skills=failed:0` 与 `skills=empty:0`，两种运维动作不同）。
-- 预算键：head pack 总预算 = `config.headPack.maxChars`（缺省 20000）；volatile 记忆块 = `config.volatile.maxChars`（缺省 1500，soul 先切片）。段自有预算：`core_memory` 3000（硬编码在段声明）、`skills` = `config.skill.headPackChars`（缺省 8000）、`knowledge` = `config.volatile.knowledge.maxChars`（3000）、`wiki` = `config.volatile.wiki.maxChars`（800）。volatile 附加段的预算是**剩余量**，不是两个 cap 相加：`volatile.maxChars` 先被记忆块消费，wiki（order 50，自重 cap 800）再 knowledge（order 60，自重 cap 3000）依次拿剩下的，每段实际上限 = `min(本段 cap, 剩余量)`（`src/segments/registry.ts` 的 `remaining`）。head pack 溢出从**段尾**丢（`skipped`），不截前缀。
-- 内置段（当前）：`persona`（order 10，cap `'remainder'`）、`skills`（order 40，cap 8000，`truncate:'tag-safe'`，开闭标签必须成对）；volatile 侧尚无内置段（wiki/knowledge 接线后：`wiki` order 50、`knowledge` order 60）。
-- 失败 reason 词表（模块自己打 debug，段层只记 `failed:true`）：wiki = `disabled / empty_query / no_identity / transport / bad_envelope / http_<status> / bad_payload / no_hits / deadline_empty / deadline_hit / budget_zero / circuit_open`；knowledge = `disabled / no_identity / transport / http_<status> / bad_envelope / bad_payload / empty_list / budget_zero / circuit_open`；skills 只有段层 `failed:true`（具体 code 在 core 应答里，debug 行给 `error`/`code`）。
+- 预算键：head pack 总预算 = `config.headPack.maxChars`（缺省 20000）；volatile 记忆块 = `config.volatile.maxChars`（缺省 1500，soul 先切片）。段自有预算：`core_memory` 3000（硬编码在段声明）、`L2` = `config.headPack.l2Chars`（3000）、`wiki` = `config.volatile.wiki.maxChars`（800）。volatile 附加段的预算是**剩余量**，不是两个 cap 相加：`volatile.maxChars` 先被记忆块消费，wiki（order 50，自重 cap 800）拿剩下的，实际上限 = `min(本段 cap, 剩余量)`（`src/segments/registry.ts` 的 `remaining`）。head pack 溢出从**段尾**丢（`skipped`），不截前缀。
+- 内置段（当前）：`persona`（order 10，cap `'remainder'`）、`l2`（order 20，cap 3000）；volatile 侧只有 `wiki`（order 50，cap 800，缺省关）。技能与知识清单已不在段系统里（2026-11-26 撤出，改由宿主 skill catalog 承载）。
+- 失败 reason 词表（模块自己打 debug，段层只记 `failed:true`）：wiki = `disabled / empty_query / no_identity / transport / bad_envelope / http_<status> / bad_payload / no_hits / deadline_empty / deadline_hit / budget_zero / circuit_open`。技能目录已不在段系统里，provider 的两条腿各自 catch 后只 warn（`agemem: catalog skill leg failed` / `catalog knowledge leg failed`），一条腿挂了另一条照常出候选。
 
 ### 工具缝 `dsh-plugin/src/tools/registry.ts`
 
@@ -51,7 +51,7 @@
 - 五个写路由都要求 `expected_version`：`MemoryCore/src/gateway/skill-schemas.ts:101 / :108 / :117 / :182 / :189`；缺参数是 HTTP 200 + `code 40001`。
 - core 自带的 MCP 注入器 `MemoryCore/src/gateway/skill-tools-injector.ts:108-144` 的 body **没带** `expected_version` ⇒ 那些写工具是 200+40001 的半残品，**不可照抄**。
 - `get-by-name` 的 schema 无 header 合并（`skill-schemas.ts:143-152`）：三轴 `user_id/team_id/agent_id` 必须进 **body**；插件同时仍发三轴 header（服务端路由前置校验用）。
-- `listing` 返回渲染好的 `<available_skills>` 文本：`char_budget 6000 → 6004 字符`、`64000 → 9680`，`data.hits` 固定 20 条 `{skill_id,version,name}`。
+- `listing` 返回渲染好的 `<available_skills>` 文本：`char_budget 6000 → 6004 字符`、`64000 → 9680`，`data.hits` 固定 20 条 `{skill_id,version,name}`。**2026-11-26 起这个路由不再喂提示词**（插件改注册宿主 skill provider），`SkillClient.listing()` 仅作诊断用。
 - 成功判定只看 `body.code === 0`；失败文案优先用 core 的 `message`，退 `reason`。
 
 ## 3. 偏差（有意为之，逐条说明）

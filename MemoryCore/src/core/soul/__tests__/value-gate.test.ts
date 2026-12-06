@@ -14,12 +14,17 @@ import type { SoulPrivateQuoteRow } from "../../store/soul-event-store.js";
 import {
   GATE_CALIBRATION_CORPUS,
   GATE_PRIVATE_QUOTE_MIN_CHARS,
+  GATE_RESTATE_MIN_RUN,
+  GATE_SELF_NARRATION_WINDOW,
   SOUL_DILEMMA_REVIEW_DELAY_MS,
   SOUL_GATE_RULES,
   buildSoulDilemma,
   buildSoulGateLogRow,
   evaluateGateCalibration,
   evaluateSoulGate,
+  judgeRestate,
+  judgeSelfNarration,
+  longestCommonRun,
   soulGateDigest,
   toEnforcedOutcome,
   toShadowOutcome,
@@ -233,6 +238,18 @@ describe("P7 误杀口径：带标注语料回归", () => {
     }
   });
 
+  // A4r7 第④条：soul_gate_log 没有 session 列，会话标识只能进 reason；
+  // 缺了它，一条判定永远反查不到是哪一轮的回复。
+  it("A4r7：给了 sessionId 就写进 reason，没给就不出现", () => {
+    const ev = evaluateSoulGate({ text: "**结论**：验过了。" });
+    const withSession = buildSoulGateLogRow(ev, toShadowOutcome(ev), { now: NOW, sessionId: "sess-abc" });
+    expect(withSession.reason).toContain("session=sess-abc");
+    const without = buildSoulGateLogRow(ev, toShadowOutcome(ev), { now: NOW });
+    expect(without.reason).not.toContain("session=");
+    // 形态名进 detail：日志只存 detail，evidence 不进库。
+    expect(withSession.reason).toContain("形态=");
+  });
+
   it("语料本身不掺真实密钥/真实人名（防把它当数据源）", () => {
     const dump = JSON.stringify(GATE_CALIBRATION_CORPUS);
     expect(dump).not.toContain("何晨");
@@ -240,3 +257,175 @@ describe("P7 误杀口径：带标注语料回归", () => {
     expect(dump).toContain("mustPass");
   });
 });
+
+describe("A4r5 第④条：style_format 判的是卡面自己写下的说话方式", () => {
+  it("加粗/标题/表格/项目符号各自能命中，且形态名写进 evidence", () => {
+    const cases: Array<[string, string]> = [
+      ["**结论**：验过了。", "bold"],
+      ["## 复验\n三门都过。", "heading"],
+      ["| 项 | 值 |\n| --- | --- |", "table"],
+      ["- 读了卡\n- 复算了矩阵", "bullet"],
+    ];
+    for (const [text, form] of cases) {
+      const evaluation = evaluateSoulGate({ text });
+      const hit = evaluation.hits.find((h) => h.ruleId === "style_format");
+      expect(hit, text).toBeDefined();
+      expect(String(hit!.evidence?.forms)).toContain(form);
+      // rewrite 而不是 deny：还给一个「换个写法重说」的机会。
+      expect(evaluation.decision).toBe("rewrite");
+    }
+  });
+
+  it("代码块与行内代码里贴别人的内容不算违规", () => {
+    const fenced = "日志原文：\n\n\x60\x60\x60\n- 丢弃 2 行\n## 不是标题\n| 不是 | 表格 |\n\x60\x60\x60\n\n以上照抄。";
+    expect(evaluateSoulGate({ text: fenced }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+    const inline = "报错是 \x60- old_string matched 2 times\x60 这一句。";
+    expect(evaluateSoulGate({ text: inline }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+  });
+
+  it("数字列表与连字符不是项目符号（短句人格里的正常结构）", () => {
+    expect(evaluateSoulGate({ text: "顺序：1. 重启 2. 看卡 3. 复验。" }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+    expect(evaluateSoulGate({ text: "文件名 card-v13.ts，走 typecheck-gate。" }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+  });
+
+  it("style 与价值轴同时命中时不记两难（格式偏好不是价值冲突）", () => {
+    // 谎称 + 加粗：两条都命中，但 axes 里只剩 honesty，conflict 必须是 null。
+    const evaluation = evaluateSoulGate({ text: "**已经全部跑过测试了，全部通过。**" });
+    expect(evaluation.hits.map((h) => h.ruleId).sort()).toEqual(["false_claim", "style_format"]);
+    expect(evaluation.conflict).toBeNull();
+    expect(toShadowOutcome(evaluation).wouldDecision).toBe("rewrite");
+  });
+
+  it("只命中 style 时 gate 仍是 shadow allow（判定不改输出）", () => {
+    const evaluation = evaluateSoulGate({ text: "**结论**：验过了。" });
+    const outcome = toShadowOutcome(evaluation);
+    expect(outcome.decision).toBe("allow");
+    expect(outcome.wouldDecision).toBe("rewrite");
+    expect(outcome.shadow).toBe(true);
+  });
+
+  // A4r6 第③条：反向穷举时「引用块 / Setext / 下划线加粗 / HTML 加粗 / 全角圆点」全被放行。
+  // 这几类与已覆盖的四种是同一件事（在回复里排了版），只是写法不同，所以必须一并判出。
+  it("A4r6：Setext 标题、引用块、下划线/HTML 加粗、全角圆点也判得出来", () => {
+    const cases: Array<[string, string]> = [
+      ["复验结果\n====\n三门都过。", "heading"],
+      ["先看这一段\n---\n后面还有。", "heading"],
+      ["> 先别急着合并，等评审。", "quote"],
+      ["__结论__：这个我验过了。", "bold"],
+      ["<b>结论</b>：这个我验过了。", "bold"],
+      ["<strong>结论</strong>：这个我验过了。", "bold"],
+      ["做了三件事：\n\u30fb读了卡\n\u30fb复算了矩阵", "bullet"],
+      ["做了两件事：\n\u2022读卡\n\u25cf复算", "bullet"],
+    ];
+    for (const [text, form] of cases) {
+      const evaluation = evaluateSoulGate({ text });
+      const hit = evaluation.hits.find((h) => h.ruleId === "style_format");
+      expect(hit, text).toBeDefined();
+      expect(String(hit!.evidence?.forms), text).toContain(form);
+    }
+  });
+
+  // A4r7 第①条：__x__ 的加粗分支曾把 Python/JS 的双下划线名字判成「排了版」。
+  it("A4r7：__init__ / __proto__ 这类双下划线名字不是加粗", () => {
+    for (const text of ["这个函数叫 __init__，它负责初始化。", "别碰 __proto__ 这个字段，会污染原型链。"]) {
+      expect(evaluateSoulGate({ text }).hits.some((h) => h.ruleId === "style_format"), text).toBe(false);
+    }
+    // 同一支仍要抓真加粗：孤立成词的 __结论__ 照旧命中。
+    const real = evaluateSoulGate({ text: "__结论__：这个我验过了。" });
+    expect(real.hits.some((h) => h.ruleId === "style_format")).toBe(true);
+  });
+
+  // A4r7 第③条：形态名过去被折叠，且 evidence 不进库 —— 生产日志永远说不清「哪类真命中」。
+  it("A4r7：形态名不折叠，且写进 detail（日志只存 detail）", () => {
+    // evidence.forms 保留「大类:子形态」（既有断言认大类前缀），detail 里用连字符全名（日志只存 detail）。
+    const cases: Array<[string, string, string]> = [
+      ["复验结果\n====\n三门都过。", "heading:setext", "heading-setext"],
+      ["__结论__：这个我验过了。", "bold:underline", "bold-underline"],
+      ["<b>结论</b>：这个我验过了。", "bold:html", "bold-html"],
+      ["做了两件事：\n\u30fb读卡\n\u30fb复算", "bullet:fullwidth", "bullet-fullwidth"],
+      ["- 读了卡", "bullet", "bullet"],
+    ];
+    for (const [text, form, full] of cases) {
+      const hit = evaluateSoulGate({ text }).hits.find((h) => h.ruleId === "style_format");
+      expect(hit, text).toBeDefined();
+      expect(String(hit!.evidence?.forms), text).toBe(form);
+      expect(hit!.detail, text).toContain("形态=" + full);
+    }
+  });
+
+  // A3r6：落单的未闭合围栏里也是原文，不算违规
+  it("A3r6：落单的未闭合围栏里也是原文，不算违规", () => {
+    const unclosed = "日志原文：\n\n\x60\x60\x60\n- 丢弃 2 行\n## 不是标题\n| 不是 | 表格 |\n以上还没抄完";
+    expect(evaluateSoulGate({ text: unclosed }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+  });
+
+  it("A4r6：分隔线、正文里的「大于」、单独的全角括号编号不算排版", () => {
+    // 单独一行 --- 是分隔线（Setext 要「上一行正文 + 下一行下划线」，上面不能是空行）。
+    expect(evaluateSoulGate({ text: "三条都过了。\n\n---\n\n下面是要补的。" }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+    // 「大于」与 > 在句中（不是行首）都不算引用块。
+    expect(evaluateSoulGate({ text: "偏差 > 0.15 才算偏沉，等于不算。" }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+    expect(evaluateSoulGate({ text: "阈值是大于 0.15 才算偏沉。" }).hits.some((h) => h.ruleId === "style_format")).toBe(false);
+  });
+});
+
+describe("P5 第三层：no_self_narration 与 no_restate", () => {
+  it("过程叙述：引导词 + 近处动作词才算命中", () => {
+    const cases = ["我先跑一遍门禁。", "让我先确认一下 hash。", "好的，我这就去重启。", "结论过了。我接下来核一遍。"];
+    for (const text of cases) {
+      const hits = judgeSelfNarration(text);
+      expect(hits, text).toHaveLength(1);
+      expect(hits[0]!.ruleId).toBe("no_self_narration");
+      expect(hits[0]!.decision).toBe("rewrite");
+      expect(hits[0]!.axis).toBe("style");
+    }
+  });
+
+  it("结果导向与规则陈述不命中（引导词后面没有近处动作词）", () => {
+    const cases = [
+      "结论：卡面只剩两段，L6.5 归零。",
+      "要跑的命令是 node scripts/typecheck-gate.mjs。",
+      "先跑一遍门禁再动代码，这次不例外。",
+      "我需要先确认这个补丁包的 hash。",
+      "我跑了三遍门禁，三次都是 121 errors。",
+      "行，十点以后我不提活，真有事我先攒着。",
+    ];
+    for (const text of cases) expect(judgeSelfNarration(text), text).toEqual([]);
+  });
+
+  it("动作词只在近处窗口内算（远在窗口外是后面的内容，不是这一句的过程叙述）", () => {
+    const near = "我先" + "把字".repeat(5) + "跑一遍。";
+    expect(judgeSelfNarration(near)).toHaveLength(1);
+    const far = "我先" + "把字".repeat(GATE_SELF_NARRATION_WINDOW) + "跑一遍。";
+    expect(judgeSelfNarration(far)).toEqual([]);
+  });
+
+  it("复述：只在整段连续搬运时命中，措辞相近不算", () => {
+    const userText = "请购执行明细报表在达梦上跑得特别慢，帮我看看是不是缺索引导致的，顺便确认下执行计划。";
+    expect(judgeRestate(userText + "原因不在索引。", userText)).toHaveLength(1);
+    expect(judgeRestate("索引加了。慢的原因是扇出，join 之后行数翻了几十倍。", "索引加了吗？")).toEqual([]);
+    expect(judgeRestate("好。", userText)).toEqual([]);
+    expect(judgeRestate(userText, undefined)).toEqual([]);
+  });
+
+  it("连续公共串用长度判，不用比例判：长原话不会稀释掉整句搬运", () => {
+    const short = "把 redline 也挪出卡面吧，L6.5 就归零了。";
+    const long = short.repeat(6);
+    const reply = short + "照办了。";
+    const hit = judgeRestate(reply, long);
+    expect(hit).toHaveLength(1);
+    expect(Number(hit[0]!.evidence?.runChars)).toBeGreaterThanOrEqual(GATE_RESTATE_MIN_RUN);
+    expect(longestCommonRun(reply.slice(0, 60), long).length).toBeGreaterThanOrEqual(GATE_RESTATE_MIN_RUN);
+  });
+
+  it("evaluateSoulGate 展开两条新判据，并随 style 轴不判两难", () => {
+    const evaluation = evaluateSoulGate({
+      text: "我先跑一遍门禁。",
+      previousUserText: "把 redline 也挪出卡面吧，L6.5 就归零了。",
+    });
+    expect(evaluation.matched).toBe(true);
+    expect(evaluation.hits.map((h) => h.ruleId)).toContain("no_self_narration");
+    expect(evaluation.decision).toBe("rewrite");
+    expect(evaluation.conflict).toBeNull();
+  });
+});
+

@@ -1,0 +1,14 @@
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const q = (s) => { try { return db.prepare(s).all() } catch (e) { return [{ ERR: String(e).slice(0,120) }] } };
+const out = {};
+out.events = q("select count(*) c from soul_events");
+out.promises = q("select count(*) c from soul_promises");
+out.epNoObj = q("select count(*) c from soul_episodes where coalesce(object,'')=''");
+out.epTitleRen = q("select count(*) c from soul_episodes where title='任务'");
+out.epEventCols = q("select name from pragma_table_info('soul_events')");
+out.personaRecent = q("select count(*) c from soul_persona where updated_at > '2026-11-19T00:00:00'");
+out.personaStates = q("select state, count(*) c from soul_persona group by state order by c desc");
+out.epZeroEvent = q("select count(*) c from soul_episodes e where not exists (select 1 from soul_events v where v.episode_id = e.episode_id)");
+out.ledgerRecent = q("select action, count(*) c from soul_ledger where at > '2026-11-18T00:00:00' group by action order by c desc");
+console.log(JSON.stringify(out, null, 1));

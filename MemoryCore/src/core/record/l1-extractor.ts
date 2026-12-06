@@ -95,6 +95,7 @@ import { annotateAgentNarration, reconcileAgentNarrationMetadata } from "./agent
 import { nameCandidatesFromContent, sanitizePersonHints } from "./person-hints.js";
 import { clampMaxFacts, normalizeFacts, type NormalizedFacts } from "./fact-key.js";
 import { batchDedup, MIN_SIMILAR_STRENGTH, loadValueCandidates, parseCoreRefs } from "./l1-dedup.js";
+import type { DedupStats } from "./l1-dedup.js";
 import { writeMemory, contentMemoryId } from "./l1-writer.js";
 import type { ExtractedMemory, MemoryRecord, MemoryType, DedupDecision } from "./l1-writer.js";
 import { factRowsEnabled, supersessionEligibleForContent, type WritePolicy } from "./write-policy.js";
@@ -588,9 +589,17 @@ export async function extractL1Memories(params: {
       const dedupStartMs = Date.now();
       // B4（2026-11-02）：dedup 前置门槛（gated extraction.dedupPrefilter，缺省关闭=逐位现状）
       const dedupPrefilterCfg = (memoryConfig as {
-        extraction?: { dedupPrefilter?: { enabled?: boolean; minCos?: number } };
+        extraction?: {
+          dedupPrefilter?: { enabled?: boolean; minCos?: number };
+          intraBatch?: { enabled?: boolean; minCos?: number };
+        };
       } | undefined)?.extraction?.dedupPrefilter;
-      const dedupStats = { llmCalls: 0, prefiltered: 0 };
+      // r7a3 F1：批内近重复预筛（缺省开）。配置块只在显式关闭或明确给了 minCos 时影响行为。
+      const intraBatchCfg = (memoryConfig as {
+        extraction?: { intraBatch?: { enabled?: boolean; minCos?: number } };
+      } | undefined)?.extraction?.intraBatch;
+      // r7a3 F1：批内近重复预筛也要记一笔（intraBatch），所以需要显式类型而不是字面推断。
+      const dedupStats: DedupStats = { llmCalls: 0, prefiltered: 0 };
       const decisions = await batchDedup({
         memories: memoriesWithIds,
         logger,
@@ -616,12 +625,22 @@ export async function extractL1Memories(params: {
         ...((teamId || userId || agentId || taskId) ? { filter: { teamId, userId, agentId, taskId } } : {}),
         // B4：门槛配置 + 每批 LLM 调用计数（关闭时不打日志，保持现状）
         dedupPrefilter: dedupPrefilterCfg,
+        // r7a3 F1：批内近重复预筛。enabled=false 才关（缺省开），minCos 缺省交给 core 的
+        // DEFAULT_INTRA_BATCH_SIM，避免配置层与 core 各写一份常数。
+        ...(intraBatchCfg?.enabled === false ? { intraBatch: false } : {}),
+        ...(typeof intraBatchCfg?.minCos === "number" ? { intraBatchMinCos: intraBatchCfg.minCos } : {}),
         stats: dedupStats,
       });
       dedupLatencyMs = Date.now() - dedupStartMs;
       if (dedupPrefilterCfg?.enabled === true) {
         logger?.info?.(
           `${TAG} dedup prefilter: prefiltered=${dedupStats.prefiltered} llmCalls=${dedupStats.llmCalls} of ${memoriesWithIds.length}`,
+        );
+      }
+      // r7a3 F1：同批近重复预筛是被跳过的记忆条数，只有真发生时打一行（不刷日志）。
+      if (dedupStats.intraBatch) {
+        logger?.info?.(
+          `${TAG} dedup intra-batch: skipped=${dedupStats.intraBatch} of ${memoriesWithIds.length} (同批近重复)`,
         );
       }
 
@@ -735,18 +754,21 @@ export async function extractL1Memories(params: {
     if (extractionExtensionsEnabled(memoryConfig)) {
       try {
         const vs = options.vectorStore as IMemoryStore | undefined;
-        if (vs?.readSoulState && vs.writeSoulState) {
+        // A2 D1（2026-11-20）：观测**只写 observed_\* 三列**，不再写 valence/arousal/
+        // updated_at。旧实现让抽取旁路直接覆盖积分态，并把 updatedAt 推成抽取时刻——
+        // 而 soul worker 的增量窗口 since=prevState.updatedAt，于是每轮抽取都把历史
+        // 信号跳过（观测变成判决 + 冲刷水位两个缺陷同源）。
+        // 观测方法缺失（老 store 实现）时退化为不写：宁可少一份读数，也不许污染积分态。
+        if (vs?.writeSoulStateObservation) {
           const next = rollupStateFromRecords(
-            (await vs.readSoulState({ teamId, userId, agentId })) ?? null,
+            (await vs.readSoulState?.({ teamId, userId, agentId })) ?? null,
             storedRecords,
           );
           if (next) {
-            await vs.writeSoulState({ teamId, userId, agentId }, {
+            await vs.writeSoulStateObservation({ teamId, userId, agentId }, {
               valence: next.valence,
               arousal: next.arousal,
-              topValue: next.topValue ?? null,
-              turnSeq: next.turnSeq ?? null,
-              updatedAt: next.at ?? new Date().toISOString(),
+              at: next.at ?? new Date().toISOString(),
             });
           }
         }
@@ -1348,7 +1370,7 @@ const ENRICH_SYSTEM =
   "每项必须原样带回该行的数字编号 index（number 类型，不是字符串）。\n" +
   "字段规则：\n" +
   // S4：ISO 示例 + 防幻觉（无明确时间必须空串，不编造）
-  "1) occurred_at：ISO8601 字符串，如 2026-10-05T14:30:00；内容无明确时间给空串 \"\"，不要编造时间。\n" +
+  "1) occurred_at：ISO8601 字符串，如 2026-10-05T14:30:00；内容无明确时间给空串 \"\"，时间只能取自原文。\n" +
   // S3：certainty 两句判定（客观陈述/亲见→observed；推断估计可能→inferred）
   "2) certainty：内容明确陈述为客观发生/亲见的事实给 observed；含推断、估计、可能给 inferred。\n" +
   // M4：中性缺省与 l1-writer.ts:322-324 合标层逐字对齐（valence=0/arousal=0/significance=0.5），

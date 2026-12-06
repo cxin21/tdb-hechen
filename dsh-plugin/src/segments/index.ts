@@ -7,9 +7,8 @@
  */
 import './persona.js';
 import './l2.js';
-import './skills.js';
+import './person.js';
 import './wiki.js';
-import './knowledge.js';
 import { markBuiltins } from './registry.js';
 
 // Snapshot the shipped segments; the test hook only clears what a test added.

@@ -124,8 +124,12 @@ if (!store.init() || store.isDegraded()) {
   }
   const days = [...byDay.keys()].sort();
   const lines = ["# soul fulltest replay", "", "db: " + dbPath, "seeded: " + n, ""];
-  lines.push("| day | ticks | episodes | emotions | persona | relations | admitted | rejected | frozen | degraded |");
-  lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+  // R33：拒绝原因必须能读出来。rejected 只是个总数，看不出「哪道门拒的」。
+  const rejectByCode = new Map();
+  // R33（阶段0.2）：表格补三列。historyAdded = 事件确定性长出的自我/关系史，被 llm_budget 屏蔽时仍应有值；
+  // skipped = worker 自报的跳过原因（llm_budget / language_unmapped / cadence），不采它就看不出「本轮到底跑没跑改写」。
+  lines.push("| day | ticks | episodes | emotions | persona | relations | admitted | updated | rejected | frozen | degraded | historyAdded | skipped |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
 
   for (const day of days) {
     const now = day + "T18:00:00.000Z";
@@ -158,8 +162,22 @@ if (!store.init() || store.isDegraded()) {
       trigger: "manual",
       config: { ...resolveSoulConfig({}), updateIntervalHours: 0, episodeWindowDays: 120, personName: "" },
       recentL0,
-      recentRecords: async () => [],
-      llmCallBudget: 0,
+      // R33（阶段0.2）：原先恒空数组，导致 worker 的 records.length===0 分支连 rewriter 都不调用
+      // （worker.ts:2403 要求 records.length > 0 才 chargeCall），预算调到 >0 也仍是 0 候选。
+      // 改为真实读本轮租户的 L1 记录，让改写链真正跑起来。
+      recentRecords: async () => {
+        const rows = store.queryL1Records({});
+        return rows
+          .filter((r) => r.team_id === TEAM && r.agent_id === AGENT && typeof r.content === "string" && r.content !== "")
+          .map((r) => ({
+            id: String(r.record_id),
+            content: String(r.content),
+            occurredAt: r.created_time ? String(r.created_time) : undefined,
+          }));
+      },
+      // R33（阶段0.2）：预算改由环境变量给，缺省仍是 0（保持旧基线可比）。
+      // 预算为 0 时 chargeCall() 首次即 false，改写入路径整段被屏蔽（guard.ts:42-53 → worker.ts:2403）。
+      llmCallBudget: Number(process.env.SOUL_FULLTEST_LLM_BUDGET ?? 0),
       rewriter: stubRewriter(fixture, day),
       personProfiler: profileStub(store),
     });
@@ -167,8 +185,14 @@ if (!store.init() || store.isDegraded()) {
     const emo = typeof store.listSoulEmotions === "function" ? store.listSoulEmotions(TENANT, { limit: 5000 }).length : "?";
     const persona = typeof store.listSoulPersona === "function" ? (store.listSoulPersona(TENANT) ?? []).length : "?";
     const rel = typeof store.listSoulPersonRelations === "function" ? store.listSoulPersonRelations(TENANT, { includeClosed: true }).length : "?";
-    lines.push("| " + [day, 1, ep, emo, persona, rel, rep.admitted, rep.rejected, rep.frozen, rep.degraded].join(" | ") + " |");
-    console.log(day + " episodes=" + ep + " admitted=" + rep.admitted + " rejected=" + rep.rejected);
+    for (const rj of rep.rejections ?? []) {
+      for (const c of rj.codes ?? ["unknown"]) {
+        const k = (rj.layer ?? "?") + "|" + c;
+        rejectByCode.set(k, (rejectByCode.get(k) ?? 0) + 1);
+      }
+    }
+    lines.push("| " + [day, 1, ep, emo, persona, rel, rep.admitted, rep.updated, rep.rejected, rep.frozen, rep.degraded, rep.historyAdded ?? 0, rep.skipped ?? ""].join(" | ") + " |");
+    console.log(day + " episodes=" + ep + " admitted=" + rep.admitted + " updated=" + rep.updated + " rejected=" + rep.rejected + " skipped=" + (rep.skipped ?? ""));
     const known = new Map(((store.listSoulPersons?.(TENANT)) ?? []).map((p) => [p.platformId, p.personKey]));
     for (const s of byDay.get(day)) {
       s.turns.forEach((t, i) => {
@@ -182,6 +206,18 @@ if (!store.init() || store.isDegraded()) {
       });
     }
   }
+  // R33：人格池按 (layer|state|source) 分布。判据 1「人格连续性」要看的是「哪一层真的长了」，
+  // 只报 persona 总数看不出 relationship 槽位是否已被确定性事件史占满。
+  lines.push("", "## persona pool by (layer|state|source)", "");
+  const pool = new Map();
+  for (const it of store.listSoulPersona?.(TENANT) ?? []) {
+    const src = (it.meta && typeof it.meta === "object" && it.meta.source) ? String(it.meta.source) : "(model|l1)";
+    const k = String(it.layer) + "|" + String(it.state) + "|" + src;
+    pool.set(k, (pool.get(k) ?? 0) + 1);
+  }
+  for (const [k, v] of [...pool.entries()].sort((a, b) => b[1] - a[1])) lines.push("- " + k + ": " + v);
+  lines.push("", "## rejected by (layer|code)", "");
+  for (const [k, v] of [...rejectByCode.entries()].sort((a, b) => b[1] - a[1])) lines.push("- " + k + ": " + v);
   fs.mkdirSync(path.dirname(REPORT), { recursive: true });
   fs.writeFileSync(REPORT, lines.join("\n"));
   const { mineEpisodes } = await import("../src/core/soul/episode.ts");

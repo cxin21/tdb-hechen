@@ -1,0 +1,616 @@
+{
+ "churnByDayItem": [
+  {
+   "d": "2026-11-10",
+   "action": "admit",
+   "n": 16
+  },
+  {
+   "d": "2026-11-10",
+   "action": "invalidate",
+   "n": 15
+  },
+  {
+   "d": "2026-11-11",
+   "action": "admit",
+   "n": 200
+  },
+  {
+   "d": "2026-11-11",
+   "action": "drift",
+   "n": 2
+  },
+  {
+   "d": "2026-11-11",
+   "action": "invalidate",
+   "n": 201
+  },
+  {
+   "d": "2026-11-11",
+   "action": "rollback",
+   "n": 2
+  },
+  {
+   "d": "2026-11-11",
+   "action": "update",
+   "n": 1
+  },
+  {
+   "d": "2026-11-12",
+   "action": "admit",
+   "n": 264
+  },
+  {
+   "d": "2026-11-12",
+   "action": "invalidate",
+   "n": 264
+  },
+  {
+   "d": "2026-11-13",
+   "action": "admit",
+   "n": 276
+  },
+  {
+   "d": "2026-11-13",
+   "action": "invalidate",
+   "n": 276
+  },
+  {
+   "d": "2026-11-14",
+   "action": "admit",
+   "n": 288
+  },
+  {
+   "d": "2026-11-14",
+   "action": "invalidate",
+   "n": 288
+  },
+  {
+   "d": "2026-11-15",
+   "action": "admit",
+   "n": 288
+  },
+  {
+   "d": "2026-11-15",
+   "action": "invalidate",
+   "n": 288
+  },
+  {
+   "d": "2026-11-16",
+   "action": "admit",
+   "n": 382
+  },
+  {
+   "d": "2026-11-16",
+   "action": "invalidate",
+   "n": 382
+  },
+  {
+   "d": "2026-11-17",
+   "action": "admit",
+   "n": 432
+  },
+  {
+   "d": "2026-11-17",
+   "action": "invalidate",
+   "n": 432
+  },
+  {
+   "d": "2026-11-18",
+   "action": "admit",
+   "n": 429
+  },
+  {
+   "d": "2026-11-18",
+   "action": "invalidate",
+   "n": 429
+  }
+ ],
+ "churnSample": [
+  {
+   "ERR": "no such column: after_json"
+  }
+ ],
+ "invWhere": [
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "relationship:hx-0b2c901fcdf8",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]"
+  },
+  {
+   "at": "2026-11-20T06:23:47.172Z",
+   "item_id": "relationship:hx-8611d62e88ae",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]"
+  },
+  {
+   "at": "2026-11-20T05:32:34.863Z",
+   "item_id": "relationship:hx-24dd0d92802f",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]"
+  },
+  {
+   "at": "2026-11-20T05:00:20.235Z",
+   "item_id": "relationship:hx-e17c0c8afd7a",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]"
+  }
+ ],
+ "admitWhere": [
+  {
+   "at": "2026-11-20T13:16:24.139Z",
+   "item_id": "identity:81823b8ce367899a",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T12:46:02.412Z",
+   "item_id": "identity:10c1e302eff3497e",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T12:25:48.770Z",
+   "item_id": "identity:23d3105ac87406bc",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T12:24:15.046Z",
+   "item_id": "narrative:2140e244d3ac241e",
+   "layer": "narrative",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T10:25:19.259Z",
+   "item_id": "identity:d320bc8dfe9b8540",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T10:20:43.350Z",
+   "item_id": "identity:7b39a6c2cf2a4d14",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T10:15:57.878Z",
+   "item_id": "identity:df1a6293ada6b3b7",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T09:38:31.336Z",
+   "item_id": "identity:3a5618c6b7276d47",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T09:12:12.593Z",
+   "item_id": "identity:ac55c9e82ef01ed4",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "relationship:hx-26d2db6f0461",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]"
+  },
+  {
+   "at": "2026-11-20T06:46:45.110Z",
+   "item_id": "identity:84d619cba55f6fa1",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T06:23:47.172Z",
+   "item_id": "relationship:hx-112feabaf70d",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]"
+  },
+  {
+   "at": "2026-11-20T05:43:39.326Z",
+   "item_id": "identity:88d2468929b6e205",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T05:33:26.350Z",
+   "item_id": "identity:7f9af990229c4668",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T05:32:34.863Z",
+   "item_id": "relationship:hx-0b2c901fcdf8",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]"
+  },
+  {
+   "at": "2026-11-20T05:22:56.453Z",
+   "item_id": "identity:d48a1178eeacc0a0",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T05:00:20.235Z",
+   "item_id": "relationship:hx-8611d62e88ae",
+   "layer": "relationship",
+   "trigger": "lifecycle",
+   "reason": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]"
+  },
+  {
+   "at": "2026-11-20T04:21:01.033Z",
+   "item_id": "identity:566cc13ec0afa1c1",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T04:01:25.646Z",
+   "item_id": "identity:c214ee31cb8fc3e4",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T03:30:58.436Z",
+   "item_id": "identity:6a5d36347599b137",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T03:20:17.688Z",
+   "item_id": "identity:404530b39173642c",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T02:41:21.060Z",
+   "item_id": "identity:2c3884e3c5b56b54",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T02:31:50.688Z",
+   "item_id": "identity:833fd0a3c7e17f67",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T02:04:40.225Z",
+   "item_id": "identity:72f20c0c14b4f77c",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T01:34:27.894Z",
+   "item_id": "identity:4939c44b89a59358",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T01:13:05.586Z",
+   "item_id": "identity:3dc93150f21cca39",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T00:53:04.295Z",
+   "item_id": "identity:aa2c8dc15a522a1f",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  },
+  {
+   "at": "2026-11-20T00:13:12.218Z",
+   "item_id": "identity:a6b26fffde3a5322",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "准入",
+   "gates_json": "[\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\",\"ok\"]"
+  }
+ ],
+ "updWhere": [
+  {
+   "at": "2026-11-20T14:06:01.322Z",
+   "item_id": "human:pp-0a9ee8daa417-ed900275",
+   "layer": "human",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=focus action=update",
+   "gates_json": "[\"person_profile\",\"deterministic_validate\"]"
+  },
+  {
+   "at": "2026-11-20T12:55:11.088Z",
+   "item_id": "human:pp-0a9ee8daa417-ed900275",
+   "layer": "human",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=focus action=update",
+   "gates_json": "[\"person_profile\",\"deterministic_validate\"]"
+  },
+  {
+   "at": "2026-11-20T12:55:11.088Z",
+   "item_id": "human:pp-c4fccd880964",
+   "layer": "human",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=story action=update",
+   "gates_json": "[\"person_profile\",\"deterministic_validate\"]"
+  },
+  {
+   "at": "2026-11-20T12:24:15.046Z",
+   "item_id": "boundary:5b01a4c32218d56e",
+   "layer": "boundary",
+   "trigger": "lifecycle",
+   "reason": "新证据刷新（frozen → active）",
+   "gates_json": "[\"evidence\",\"revive\"]"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "item_id": "human:pp-0a9ee8daa417-ed900275",
+   "layer": "human",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=focus action=update",
+   "gates_json": "[\"person_profile\",\"deterministic_validate\"]"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "item_id": "human:pp-6c7aba3ebbc6",
+   "layer": "human",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=style action=update",
+   "gates_json": "[\"person_profile\",\"deterministic_validate\"]"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "item_id": "human:pp-2717f18fed4f-0b09d392",
+   "layer": "human",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=promise action=update",
+   "gates_json": "[\"person_profile\",\"deterministic_validate\"]"
+  },
+  {
+   "at": "2026-11-20T11:14:36.900Z",
+   "item_id": "human:pp-c4fccd880964",
+   "layer": "human",
+   "trigger": "lifecycle",
+   "reason": "person-profile field=story action=update",
+   "gates_json": "[\"person_profile\",\"deterministic_validate\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:0aa0e0f81d7fcd1e",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:2d0773728d9b1db7",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:5d7d4ef07f09d0e6",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:65ae4e1f91aef40a",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:6b21f5f1d9bfa6cd",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:727c0939a975e9e5",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:73fb5f43ad9a8f63",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:7ec8bfd9ce689763",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:8eaa517863d44e4d",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:9a7bc252f473ef56",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:a0cb9aab75efdb7f",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:a879775adca6c280",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:b2a98d298edf7ccd",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:b321034ad504671e",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:b99540bf40cf0ac1",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:bcd582fc60686576",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:c42c6e9d4f3cf256",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:cd15ee01f4e7028f",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:d1d750c590e9f609",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:db090841a3bf8458",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:23:11.170Z",
+   "item_id": "identity:f43d5c55e118267c",
+   "layer": "identity",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  },
+  {
+   "at": "2026-11-20T08:03:42.201Z",
+   "item_id": "boundary:dd4f43355d1f5f68",
+   "layer": "boundary",
+   "trigger": "lifecycle",
+   "reason": "事件史续命（1 条新事件覆盖该层）",
+   "gates_json": "[\"evidence\",\"episode_refresh\"]"
+  }
+ ]
+}

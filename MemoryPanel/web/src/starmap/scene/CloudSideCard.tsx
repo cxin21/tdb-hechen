@@ -37,6 +37,10 @@ interface Props {
   blockId: string | null;
   memoryBlocks: ChatMemoryBlock[];
   onExit: () => void;
+  /* D3 玻璃消费方：只有进云态（stage-star，画布已压到 opacity .22 / blur .6px）才给右栏详情卡挂 .glass；
+     hub/cloud 一律不挂，实底 Surface 不变。挂在 Surface 上是因为 .starmap-root.stage-star .glass（0,3,0）
+     能压过 kit.css 的 .starmap-root .stk-surface 实底（0,2,0），不必改 kit.css。 */
+  glassDetail?: boolean;
 }
 
 /** 日期框（YYYY-MM-DD）→ ISO：起点当天 00:00，终点当天 23:59:59.999。空串 = 不限。 */
@@ -51,7 +55,7 @@ function dayEnd(d: string): string | undefined {
   return Number.isNaN(t.getTime()) ? undefined : t.toISOString();
 }
 
-export default function CloudSideCard({ cloud, teamId, agentId, blockId, memoryBlocks, onExit }: Props) {
+export default function CloudSideCard({ cloud, teamId, agentId, blockId, memoryBlocks, onExit, glassDetail }: Props) {
   /* 忆云：scope=all 四层同屏；scope=单层 走该层标准分页 */
   const [scope, setScope] = useState<MemoryScope>('all');
   const [from, setFrom] = useState('');
@@ -400,7 +404,12 @@ export default function CloudSideCard({ cloud, teamId, agentId, blockId, memoryB
           </Surface>
         }
         right={
-          <Surface title={brief ? '本页清单' : pick ? '星点详情' : '星点详情'} dense as="aside">
+          <Surface
+            title={brief ? '本页清单' : pick ? '星点详情' : '星点详情'}
+            dense
+            as="aside"
+            className={glassDetail ? 'glass' : undefined}
+          >
             <div data-testid={brief ? 'page-brief-wrap' : pick ? 'star-detail-wrap' : 'detail-hint'}>
               <StarDetail
                 title={brief ? '本页清单' : pick ? pick.label : undefined}

@@ -9,6 +9,7 @@
  */
 import {
   allPass,
+  cosine,
   diffRatio,
   evaluateCandidate,
   failedCodes,
@@ -31,6 +32,13 @@ export interface MakeItemInput {
   layer: SoulLayer;
   text: string;
   now: string;
+  /**
+   * 有效期起点：这条事实**第一次被证据支持**的时刻（通常是引用事件的 at）。
+   * 不传则落 now —— 那等于「被创建的时刻」，与 createdAt 重合，valid_from 提供零信息
+   * （生产 418 行的 |valid_from − created_at| ≤1 秒，正是这个退化形态）。
+   * 落库走 COALESCE 不推后（store 里 valid_from = COALESCE(旧, 新)），故只写更早的真起点。
+   */
+  validFrom?: string;
   weight?: number;
   evidenceIds?: string[];
   evidenceDays?: string[];
@@ -53,6 +61,9 @@ export function makePersonaItem(input: MakeItemInput): PersonaItem {
     createdAt: input.now,
     updatedAt: input.now,
     lastEvidenceAt: input.now,
+    // 只有真的知道更早的证据时刻才写：缺省不写这个键，交给 store 读回时按 createdAt 回填
+    // （存量迁移口径不变），也不往库里塞一个和 createdAt 同值的假起点。
+    ...(typeof input.validFrom === "string" && input.validFrom !== "" ? { validFrom: input.validFrom } : {}),
     aliases: input.aliases,
     meta: input.meta,
   };
@@ -255,6 +266,292 @@ export function consolidatePersona(
   return { items: items.map((it) => replaced.get(it.itemId) ?? it), superseded };
 }
 
+export interface EvidenceDedupPlan {
+  items: PersonaItem[];
+  superseded: Array<{ itemId: string; by: string; reason: string; similarity: number }>;
+}
+
+/** 两串的最长公共子序列占较短串的比例。纯字符判据，不做语义推断。 */
+function lcsRatio(a: string, b: string): number {
+  const ca = a.replace(/[\s\p{P}\p{S}]+/gu, "");
+  const cb = b.replace(/[\s\p{P}\p{S}]+/gu, "");
+  if (ca === "" || cb === "") return 0;
+  const shorter = ca.length <= cb.length ? ca : cb;
+  const longer = ca.length <= cb.length ? cb : ca;
+  const prev = new Array<number>(longer.length + 1).fill(0);
+  for (let i = 1; i <= shorter.length; i += 1) {
+    let diag = 0;
+    for (let j = 1; j <= longer.length; j += 1) {
+      const keep = prev[j] ?? 0;
+      prev[j] = shorter[i - 1] === longer[j - 1] ? diag + 1 : Math.max(keep, prev[j - 1] ?? 0);
+      diag = keep;
+    }
+  }
+  return (prev[longer.length] ?? 0) / shorter.length;
+}
+
+/**
+ * 同证据集同层去重（A3r5 第③条，2026-11-23）：写侧两道治理都够不着的那一类重复。
+ *
+ * 实测形态（生产三组）：同一批 evidence 长出的两行，措辞只差一个词——
+ *   identity:af875132195e6351 / identity:b29bb7994265d5bb 七个 evidence 全同、只差「标成/标为」，LCS 0.898；
+ *   self:hx-19a279ce41b6 / self:hx-faab7d70a9ca 同一 ep-98637f76537c7958，Jaccard 0.505 / LCS 0.964。
+ * 为什么现有两步都不管：
+ *  - planMerge 用 charBigrams Jaccard、阈值 cfg.mergeSimilarity 0.85，而这类对实测只有 0.45–0.55；
+ *    把 0.85 降到 0.5 会把 52 条 identity 并成一条（那是灾难）。
+ *  - consolidatePersona 只对 meta.object 非空的行分组，而 identity 层整层 object 为空，直接跳过。
+ * 真正挡住它们的是读侧 nearDuplicateText（LCS≥0.6），也就是「写的时候重复写、读的时候再折叠」——
+ * 库里留下两条语义相同的现行行，任何「按行回答」的读面都会答两遍。
+ *
+ * 所以这里只加一条窄判据：同层 + 证据集完全相同 + 文本近乎逐字（默认 LCS 比 ≥0.9）。
+ * 不动 0.85 全局阈值（降到 0.5 会把整层并成一条），也不碰不同证据集的近义句（那是 planMerge 的活）。
+ * 幂等：已写 validTo 的行不再进组，同一批数据重跑不会产生新的取代与账本行。
+ * isNew 给了就只取代本轮新写的行（历史行原样留着，不靠修复批量改写过去）。
+ */
+export function planEvidenceDuplicates(
+  items: PersonaItem[],
+  opts: { now: string; minRatio?: number; isNew?: (itemId: string) => boolean },
+): EvidenceDedupPlan {
+  const now = opts.now;
+  const minRatio = opts.minRatio ?? 0.9;
+  const groups = new Map<string, PersonaItem[]>();
+  for (const it of items) {
+    if (it.state !== "active" && it.state !== "degraded") continue;
+    if (hasValidTo(it)) continue;
+    const evidence = Array.from(new Set(it.evidenceIds.filter((e) => String(e) !== ""))).sort();
+    // 空证据集不进组：那属于「没证据的行」这一另一类缺陷（由 gate 管），
+    // 按空集分桶会把所有无证据行并成一条。
+    if (evidence.length === 0) continue;
+    const key = it.layer + "\u0000" + evidence.join("\u0001");
+    const list = groups.get(key) ?? [];
+    list.push(it);
+    groups.set(key, list);
+  }
+  const superseded: EvidenceDedupPlan["superseded"] = [];
+  const replaced = new Map<string, PersonaItem>();
+  for (const [, list] of groups) {
+    if (list.length < 2) continue;
+    // 保留序与 consolidatePersona 同向：weight desc → createdAt asc → itemId asc（确定性，不靠传入顺序）。
+    const ordered = [...list].sort(
+      (a, b) =>
+        b.weight - a.weight
+        || Date.parse(a.createdAt) - Date.parse(b.createdAt)
+        || a.itemId.localeCompare(b.itemId),
+    );
+    const kept: PersonaItem[] = [];
+    for (const it of ordered) {
+      const host = kept.find((k) => lcsRatio(k.text, it.text) >= minRatio);
+      if (!host) {
+        kept.push(it);
+        continue;
+      }
+      // 历史行不动：只有本轮新写的行才被取代（修复不批量改写过去）。
+      if (opts.isNew !== undefined && !opts.isNew(it.itemId)) {
+        kept.push(it);
+        continue;
+      }
+      const similarity = lcsRatio(host.text, it.text);
+      replaced.set(it.itemId, {
+        ...it,
+        validTo: now,
+        supersededBy: host.itemId,
+        supersededReason: "evidence:duplicate",
+        updatedAt: now,
+      });
+      superseded.push({ itemId: it.itemId, by: host.itemId, reason: "evidence:duplicate", similarity });
+    }
+  }
+  if (replaced.size === 0) return { items, superseded };
+  return { items: items.map((it) => replaced.get(it.itemId) ?? it), superseded };
+}
+
+export interface SemanticDedupPlan {
+  items: PersonaItem[];
+  superseded: Array<{ itemId: string; by: string; reason: string; similarity: number }>;
+  /** 收敛后的簇数（= 这一层还剩几个「意思」）。未执行时等于候选行数。 */
+  clusters: number;
+  /** 未执行的原因：给了就说明 items 原样返回。 */
+  skipped?: "no_embed" | "embed_failed" | "no_layer";
+}
+
+export interface SemanticDedupOptions {
+  now: string;
+  /** 语义向量（cosine）。缺席就整段跳过——没有向量器时宁可不判，也不拿词面冒充语义。 */
+  embed?: (text: string) => Promise<number[]>;
+  /** 边阈值：两行 cos ≥ 它就认为说的是同一件事（缺省见 SOUL_SEMANTIC_DEDUP_EDGE）。 */
+  clusterCosine?: number;
+  /** 代表护栏：与簇代表 cos < 它的外围句另立一簇（缺省 0.66）。 */
+  repFloor?: number;
+  /** 治理哪几层（缺省只 identity：其它层本来就不到 12 条）。 */
+  layers?: SoulLayer[];
+}
+
+/** 迭轮上限：代表之间可能仍相连，再聚一次；identity 实测 2 轮收敛。防呆位，不是调参位。 */
+const SEMANTIC_MAX_ROUNDS = 4;
+
+/**
+ * 边阈值默认值（P6，2026-11-25：0.80 → 0.70）。
+ *
+ * 为什么改：0.80 是按「当年攒到 59 条、实际只有 12 个意思」那批行标定的；那批行里有整句换说法
+ * 的近义句，cos 能到 0.83 以上。现在池子被前四道写侧治理清过，剩下的语义又更分散，
+ * 0.80 在一批 17 条现行行上实测一条都并不到（两两 top cos 最高 0.764）。
+ *
+ * 实证（生产同一向量器 doubao-embedding-vision / 2048 维，17 条 identity 现行行）：
+ *   edge 0.80 / 0.78 → 17 簇；0.76 → 16；0.74 / 0.72 → 14；0.70 → 12；0.68 → 11。
+ * 取 0.70：落 12 簇，正好压在 L6.9「identity 现行行 ≤12」的判据线上；再往下 0.68 会开始
+ * 并掉「同一天开心与失落」这种确实两件事的行（那对 cos 0.705），属于过度合并。
+ *
+ * 代表护栏 0.66 不动：它防的是传递闭包把长尾串成一整片，与边阈值是两道不同的闸。
+ * 风险：样本只有 17 条，单点标定。灰度时应同时盯簇内是否出现「两件事被并成一件」。
+ */
+export const SOUL_SEMANTIC_DEDUP_EDGE = 0.7;
+
+/**
+ * 语义同义去重（L6.9，2026-11-24）：同一层里「换一整套措辞但说的是同一件事」的现行行。
+ *
+ * 为什么前面四道写侧治理都不管这件事（生产实测）：
+ *  - planMerge 用 charBigram Jaccard、阈值 0.85，而 identity 那 20 多条近义句实测只有 0.45–0.55；
+ *    降到 0.5 会把整层并成一条（见上一条 JSDoc 记过的教训）。
+ *  - consolidatePersona 只对 meta.object 非空的行分组，identity 层整层 object 为空，直接跳过。
+ *  - planEvidenceDuplicates 要求证据集完全相同，而 59 行有 40 个不同的证据集。
+ *  - α 改写只治「改几个字」，管不了「整句换说法」。
+ * 结果是库里 59 条 identity 现行行实际只有 12 个意思，L6.9 读数 60 条 / 上限 12 条。
+ *
+ * 判据（2026-11-24 生产实测，agent agt-8lm0s7twho）：
+ *  - 并查集：两两 cos ≥ 边阈值连边（当年定的 0.80；P6 起改成 SOUL_SEMANTIC_DEDUP_EDGE = 0.70，
+ *    标定过程与实证写在那个常量上）。0.80 当年在 59 条行上恰好 12 簇，簇内语义干净。
+ *  - 代表护栏：簇内按 weight desc → createdAt asc → itemId asc 取代表，与代表 cos < 0.66 的外围句
+ *    递归拆出去另立簇。没有这道护栏，并查集会顺着「a~b、b~c」把长尾串成一整片（0.80 无护栏是 39 条一簇）。
+ *  - 不能用贪心「只跟代表比」：同阈值贪心给 20 簇、并查集给 12 簇——同族里离代表稍远的句子
+ *    在贪心下各自立簇，永远收不到 12 条以内。所以这里不能复用 planMerge 的 kept.find 形状。
+ *
+ * 只写 validTo（不删、不改 state），每行留 invalidate 账本，可原地回滚。
+ * 幂等：落到不动点后下一轮再跑不会产生新的取代（代表之间两两 cos 已低于边阈值）。
+ */
+export async function planSemanticDuplicates(
+  items: PersonaItem[],
+  opts: SemanticDedupOptions,
+): Promise<SemanticDedupPlan> {
+  const now = opts.now;
+  const layers = new Set<SoulLayer>(opts.layers ?? ["identity"]);
+  const edge = opts.clusterCosine ?? SOUL_SEMANTIC_DEDUP_EDGE;
+  const floor = Math.min(opts.repFloor ?? 0.66, edge);
+  const pool = items.filter(
+    (it) =>
+      layers.has(it.layer)
+      && (it.state === "active" || it.state === "degraded")
+      && !hasValidTo(it)
+      && it.text.trim() !== "",
+  );
+  if (pool.length === 0) return { items, superseded: [], clusters: 0, skipped: "no_layer" };
+
+  if (opts.embed === undefined) return { items, superseded: [], clusters: pool.length, skipped: "no_embed" };
+  const vecs: number[][] = [];
+  try {
+    for (const it of pool) vecs.push(Array.from(await opts.embed(it.text)));
+  } catch {
+    // 取向量失败整段跳过：宁可这一轮不去重，也不拿半份向量算出假的聚簇。
+    return { items, superseded: [], clusters: pool.length, skipped: "embed_failed" };
+  }
+  const cos = (a: number, b: number): number => cosine(vecs[a] ?? [], vecs[b] ?? []);
+  const rank = (a: number, b: number): number =>
+    (pool[b]?.weight ?? 0) - (pool[a]?.weight ?? 0)
+    || Date.parse(pool[a]?.createdAt ?? "") - Date.parse(pool[b]?.createdAt ?? "")
+    || String(pool[a]?.itemId ?? "").localeCompare(String(pool[b]?.itemId ?? ""));
+  /** 并查集：cos ≥ edge 的全部连成一片（传递闭包——「a~b、b~c 就该同簇」只有这一种做法能表达）。 */
+  const unionFind = (idx: number[]): number[][] => {
+    const parent = new Map<number, number>();
+    for (const i of idx) parent.set(i, i);
+    const find = (x: number): number => {
+      let root = x;
+      while ((parent.get(root) ?? root) !== root) root = parent.get(root) ?? root;
+      let cur = x;
+      while ((parent.get(cur) ?? cur) !== root) {
+        const next = parent.get(cur) ?? root;
+        parent.set(cur, root);
+        cur = next;
+      }
+      return root;
+    };
+    for (let a = 0; a < idx.length; a += 1) {
+      for (let b = a + 1; b < idx.length; b += 1) {
+        if (cos(idx[a]!, idx[b]!) < edge) continue;
+        const ra = find(idx[a]!);
+        const rb = find(idx[b]!);
+        if (ra !== rb) parent.set(ra, rb);
+      }
+    }
+    const groups = new Map<number, number[]>();
+    for (const i of idx) {
+      const root = find(i);
+      const list = groups.get(root) ?? [];
+      list.push(i);
+      groups.set(root, list);
+    }
+    return [...groups.values()];
+  };
+  /** 代表护栏：跟代表够不着的句子拆出去再聚，防止传递闭包把长尾串成一整片。 */
+  const splitByRep = (members: number[]): number[][] => {
+    if (members.length <= 1) return [members];
+    const rep = [...members].sort(rank)[0]!;
+    const keep: number[] = [rep];
+    const rest: number[] = [];
+    for (const i of members) {
+      if (i === rep) continue;
+      if (cos(rep, i) >= floor) keep.push(i);
+      else rest.push(i);
+    }
+    if (rest.length === 0) return [keep];
+    return [keep, ...splitByRep(rest)];
+  };
+  const cluster = (idx: number[]): number[][] => unionFind(idx).flatMap((g) => splitByRep(g));
+  // 行 → 它被并到了谁（跨轮链式；最后一律解析到最终代表）。
+  const hostOf = new Map<number, number>();
+  let alive = pool.map((_, i) => i);
+  for (let round = 0; round < SEMANTIC_MAX_ROUNDS; round += 1) {
+    const groups = cluster(alive);
+    if (groups.length >= alive.length) break;
+    const next: number[] = [];
+    for (const g of groups) {
+      const rep = [...g].sort(rank)[0]!;
+      next.push(rep);
+      for (const i of g) if (i !== rep) hostOf.set(i, rep);
+    }
+    alive = next;
+  }
+  const finalRep = (i: number): number => {
+    let cur = i;
+    for (let guard = 0; guard < SEMANTIC_MAX_ROUNDS + 2; guard += 1) {
+      const next = hostOf.get(cur);
+      if (next === undefined) return cur;
+      cur = next;
+    }
+    return cur;
+  };
+  const superseded: SemanticDedupPlan["superseded"] = [];
+  const replaced = new Map<string, PersonaItem>();
+  pool.forEach((it, i) => {
+    if (!hostOf.has(i)) return;
+    const rep = finalRep(i);
+    if (rep === i) return;
+    const by = pool[rep]!;
+    replaced.set(it.itemId, {
+      ...it,
+      validTo: now,
+      supersededBy: by.itemId,
+      supersededReason: "semantic:duplicate",
+      updatedAt: now,
+    });
+    superseded.push({
+      itemId: it.itemId,
+      by: by.itemId,
+      reason: "semantic:duplicate",
+      similarity: Number(cos(i, rep).toFixed(4)),
+    });
+  });
+  if (replaced.size === 0) return { items, superseded, clusters: alive.length };
+  return { items: items.map((it) => replaced.get(it.itemId) ?? it), superseded, clusters: alive.length };
+}
 export interface LifecyclePlan {
   items: PersonaItem[];
   degraded: string[];

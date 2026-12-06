@@ -30,7 +30,11 @@ export const TTL = {
   memoryNeighbors: 2 * 60_000,
 } as const;
 
-export const starmapStore = new ResourceStore({ maxEntries: 400, laneLimit: { soul: 1, read: 4 } });
+/**
+ * 车道并发：soul 必须串行（分层读并发 6 会顶到内核 15s 超时），read 收到 2 ——
+ * 设计 §4 的「并发 <= 2」口径；旧值 4 会让进云首屏与图视图叠出 4 路写读。
+ */
+export const starmapStore = new ResourceStore({ maxEntries: 400, laneLimit: { soul: 1, read: 2 } });
 
 /** 当前登录用户；换用户必须整表清空，否则会看到上一个人的缓存。 */
 let userScope = '';

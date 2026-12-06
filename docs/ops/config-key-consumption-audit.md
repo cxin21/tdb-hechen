@@ -43,25 +43,22 @@
 | 15 | volatile.soul.includeFeeling | 生效 | `src/index.ts:717` → `src/recall-source.ts:232` |
 | 16 | tools.enabled | 生效 | `src/tools/knowledge.ts:361`、`src/tools/recall.ts:11` 注册谓词 |
 | 17 | tools.recall | 生效 | `src/tools/recall.ts:11` |
-| 18 | skill.enabled | 生效 | `src/segments/skills.ts:45`、`src/tools/skills.ts:405` |
-| 19 | skill.allowLlmWrite | 生效 | `src/tools/skills.ts:414` 决定写工具注册 |
-| 20 | skill.headPackChars | 生效 | `src/segments/skills.ts:55` listing 预算 |
-| 21 | volatile.wiki.enabled | 生效 | `src/segments/wiki.ts:56` |
-| 22 | volatile.wiki.maxChars | 生效（别名） | `src/segments/wiki.ts:33` 传整段 → `:61` 读 maxChars |
-| 23 | volatile.knowledge.enabled | 生效 | `src/segments/knowledge.ts:54` |
-| 24 | volatile.knowledge.maxChars | 生效（别名） | `src/segments/knowledge.ts:31` → `:57` |
-| 25 | debug | 生效 | `src/index.ts:241-243` debug=false 时连文件镜像都不构造 |
+| 18 | skill.enabled | 生效 | `src/index.ts:1122`（skill provider 注册闸）、`src/tools/skills.ts:408`（工具模块 enabled） |
+| 19 | skill.allowLlmWrite | 生效 | `src/tools/skills.ts:417` 决定写工具注册 |
+| 20 | volatile.wiki.enabled | 生效 | `src/segments/wiki.ts:56` |
+| 21 | volatile.wiki.maxChars | 生效（别名） | `src/segments/wiki.ts:33` 传整段 → `:61` 读 maxChars |
+| 22 | debug | 生效 | `src/index.ts:241-243` debug=false 时连文件镜像都不构造 |
 
 ## §4 反向清单（看不见的 49 条里必须知道的）
 
 - **真孤儿**：`writeback.maxMessagesPerRequest` 解析进 cfg 后 `src/` 零消费者（只在 `src/config.ts:662-665` 归一化）⇒ 批次大小实际无人限制；`headPack.maxScenarioEntries` 只在 `src/head-pack-compose.ts:57` 以 `options.maxScenarioEntries ?? 20` 出现，`src/segments/persona.ts:30-35` 没传 ⇒ 生效值恒为 20。
 - **落到未接线模块**：`assetReflection.{enabled,triggerToken,alwaysOn,maxChars}` 仅在 `src/asset-reflection.ts` 内部被 `resolveAssetReflectionPolicy` 读（`:266-296`），该模块无任何 `src/index.ts` 引用（与 `docs/ops/dsh-plugin-capability-reference.md:173-176` 一致）。
-- **别名读取（脚本 needs-review，实为生效）**：`volatile.wiki.{topK,perWikiLimit,minScore,timeoutMs}` → `src/segments/wiki.ts:33` 传整段 → `src/wiki-segment.ts:145-158` clamp；`volatile.knowledge.{maxResources,timeoutMs}` → `src/segments/knowledge.ts:31` → `src/knowledge-segment.ts:166-176`；`debugLogFile` → `src/index.ts:242`。
+- **别名读取（脚本 needs-review，实为生效）**：`volatile.wiki.{topK,perWikiLimit,minScore,timeoutMs}` → `src/segments/wiki.ts:33` 传整段 → `src/wiki-segment.ts:145-158` clamp；`debugLogFile` → `src/index.ts:242`。（`volatile.knowledge.*` 已于 2026-11-26 随注入段整块删除。）
 - **看不见但直接改行为（高风险）**：`server.requestTimeoutMs`（`src/index.ts:357`）、`volatile.timeoutMs`（`:677`）、`volatile.recallTimeoutMs`（`:708`，插件侧放弃阈值）、`volatile.recallMaxResults`（`:706`）、`tools.recallTopK`（`:748`）、`writeback.{maxAttempts,retryMs}`（`:1020-1021`、`:1051`）、`writeback.maxRequestBytes`（`:352`）、`skill.{searchTopK,maxResultChars,timeoutMs}`（`src/tools/skills.ts:410`、`src/index.ts:437`）。
 
 ## §5 「看着像消费，其实不算」的三个真例
 
-- `volatile.wiki.maxChars` 在 `src/index.ts:1186` 的 ready 日志里出现 —— 日志读值不算消费；它真生效靠的是别名传参（§3 #22）。反向坑：`writeback.skillFeed` 也出现在 `:1179` 日志，但它另有 `src/writeback.ts:473` 的真分支。
+- `volatile.wiki.maxChars` 在 `src/index.ts:1186` 的 ready 日志里出现 —— 日志读值不算消费；它真生效靠的是别名传参（§3 #21）。反向坑：`writeback.skillFeed` 也出现在 `:1179` 日志，但它另有 `src/writeback.ts:473` 的真分支。
 - `headPack.maxScenarioEntries`：有类型、有 `?? 20` 兜底、有 DEFAULT_CONFIG 叶子 —— 三样齐全但配置值永远到不了函数，是「结构齐备、链路断开」。
 - `debug` 唯一字面命中曾是 ready 日志 `:1226`；真 gate 在 `:241`（construct-or-undefined），只有实读才能分辨。
 

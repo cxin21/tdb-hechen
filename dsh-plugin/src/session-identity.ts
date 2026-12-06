@@ -9,6 +9,18 @@ import { resolveUserSessionInitDecision, type UserInitDecision } from './user-se
 const CANDIDATES_RETRY_DELAY_MS = 700;
 
 /**
+ * 候选三元组的缓存 TTL（V-3 首轮屏障，2026-11-27）。
+ *
+ * 身份解析的输入只有 userKey —— 它在进程内不变，所以「这个 key 属于哪些
+ * team/agent」这件事一分钟里问一百次，答案是一样的。实测（session-64bd3905）
+ * 每个新会话都把 verify + team/list + agent/list + task/list + session_init
+ * 重跑一遍，8.5 秒后才拿到三元组，而提示词组装在 8.5 秒那一刻已经放弃，
+ * 首轮整段人格为空。缓存把「每会话一遍」降到「每 5 分钟一遍」。
+ */
+const CANDIDATES_CACHE_TTL_MS = 5 * 60 * 1000;
+
+
+/**
  * 自愈探针的超时（R33-8）：会话启动时用 4s（不能拖慢第一屏），但自愈发生在会话
  * 已经跑起来之后，Core 可能正在冷启动尾部或跑 backfill，4s 会把「慢」记成
  * 「transport failure」并再压 2 分钟。自愈给 10s，仍然有界。
@@ -120,6 +132,43 @@ export function isProvisionalDecline(binding: { source: string; associate?: bool
   if (binding.associate !== false) return false;
   if (!isEmptyTriple(binding)) return false;
   return binding.source === 'skipped' || binding.source === 'inherited';
+}
+
+/**
+ * 「本次不关联」的行，两种形状都认。
+ *
+ * associate:false 是现在的写法（bindNothing 写它）。但旧版本写下的行没有这个字段
+ * ——空三元组 + source 'user-declined' 本身就是证据，那时它是唯一的写法。只认
+ * associate 会让十来条真实决定在工作区里读成「配置缺口」，用户看到的是不可点的
+ * 「未关联」。
+ */
+export function isDeclinedBinding(binding: { source: string; associate?: boolean } & {
+  teamId: string; agentId: string; userId: string;
+}): boolean {
+  if (!isEmptyTriple(binding)) return false;
+  if (binding.associate === false) return true;
+  return binding.source === 'user-declined';
+}
+
+/**
+ * 已经拒绝、但还没被冻结的「本次不关联」行 = 旧版本留下的开放行（没有
+ * committedAt）。
+ *
+ * 它不是终局：这个会话一条消息都没按这个身份写过，改主意不拆任何数据；而用户
+ * 上次摸到的却是一个点不开的「TDB 记忆 · 未关联」——既没有卡，也没有任何入口再
+ * 说一次这个会话归谁。所以开放行必须留在可编辑态。
+ *
+ * 真正的终局是 user-declined + committedAt（submit 冻结），那一种仍然拒绝改写。
+ */
+export function isOpenDecline(binding: { source: string; associate?: boolean; committedAt?: number } & {
+  teamId: string; agentId: string; userId: string;
+}): boolean {
+  // 只认「用户说的话」。系统代答的开放空行（skipped / inherited）也带
+  // associate:false，但那一条走 isProvisionalDecline 的自愈路径（等父会话绑上、
+  // 或等用户在面板里回答），不是「用户的拒绝」。
+  if (binding.source !== 'user-declined' && binding.source !== 'user-bypass') return false;
+  if (binding.committedAt !== undefined) return false;
+  return isDeclinedBinding(binding);
 }
 
 /**
@@ -403,6 +452,18 @@ export class SessionIdentityStore {
           ...(typeof binding.taskId === 'string' && binding.taskId !== '' ? { taskId: binding.taskId } : {}),
           source: binding.source ?? 'picked',
           reason: typeof binding.reason === 'string' ? binding.reason : undefined,
+          // 「本次不关联」的语义就压在这个字段上。丢掉它，重启后这一行被读成「配置
+          // 缺口」（cardClearedSource 归因 unconfigured）、写回策略从 skip 掉回
+          // defer；而且下一次 persist 会把整份文件按没有 associate 重写，字段就被
+          // 自己的往返擦掉了 —— 生产 store 200 行 0 个 associate 就是这么没了。
+          ...(typeof (binding as { associate?: unknown }).associate === 'boolean'
+            ? { associate: binding.associate }
+            : {}),
+          // personKey 同样是「只记在这一行里」的信息，一起守住。
+          ...(typeof (binding as { personKey?: unknown }).personKey === 'string'
+            && (binding as { personKey: string }).personKey.trim() !== ''
+            ? { personKey: (binding as { personKey: string }).personKey }
+            : {}),
           ...(typeof (binding as { lastHealAt?: unknown }).lastHealAt === 'number' ? { lastHealAt: binding.lastHealAt } : {}),
           ...(typeof (binding as { lastHealProbe?: unknown }).lastHealProbe === 'string' ? { lastHealProbe: binding.lastHealProbe } : {}),
           at: typeof binding.at === 'number' && Number.isFinite(binding.at) ? binding.at : 0,
@@ -523,12 +584,23 @@ export interface ComposerState {
    */
   unresolved?: boolean;
   /**
-   * A committed row that is still a PRE-ANSWER: `unconfirmedAt` is set, i.e.
-   * the identity was picked at creation and not one turn has run under it. The
-   * chip stays clickable in that state (rule ②, see SessionBinding.unconfirmedAt)
-   * and marks itself 「待生效」 so nobody mistakes it for an applied setting.
+   * A row that is applied but still open to change, in two shapes:
+   *
+   * - a PRE-ANSWER: `unconfirmedAt` is set, i.e. the identity was picked at
+   *   creation and not one turn has run under it (rule ②, see
+   *   SessionBinding.unconfirmedAt). The chip marks itself 「待生效」.
+   * - an OPEN DECLINE: 「本次不关联」 written by an older build, without
+   *   committedAt. Nothing was written under it, so changing one's mind splits
+   *   no data -- while the row as-is left the conversation with no way back in
+   *   (see isOpenDecline).
    */
   editable?: boolean;
+  /**
+   * 「本次不关联」written by an older build (open, not frozen): the panel says so
+   * instead of pretending the last resolution failed, because nothing failed --
+   * the answer simply has not been applied to anything yet.
+   */
+  declined?: boolean;
   /** The team whose agents/tasks are listed below ('' = account has several). */
   teamId: string;
   teams: ComposerOption[];
@@ -541,6 +613,13 @@ export interface SessionIdentity {
   status(): string;
   /** Idempotent, bounded, never throws; the volatile block calls it too. */
   ensureBound(agent: unknown, signal?: unknown): Promise<void>;
+  /**
+   * 把「每会话都要重算一遍」的身份解析提前到挂载完成时跑一次（V-3）。
+   *
+   * 只填缓存、不绑任何会话：真正的绑定仍然发生在会话自己的 ensureBound 里。
+   * 失败静默 —— 预热是优化，不是前置条件。
+   */
+  warm(): Promise<void>;
   /** The composer chip asks for this session's candidate lists (read-only). */
   /**
    * What a writeback queued for this session should do RIGHT NOW (I4):
@@ -591,8 +670,14 @@ export type CardClearedSource = 'declined' | 'unconfigured';
  * 旧实现里「没有绑定」与「绑定被清空」都落到同一句 reason=unassociated，面板于是把
  * 配置缺口说成用户的决定（r26e-a1 判据1 FAIL）。这里把判据收在一处，三个调用点共用。
  */
-export function cardClearedSource(bound: { associate?: boolean } | undefined): CardClearedSource {
-  return bound !== undefined && bound.associate === false ? 'declined' : 'unconfigured';
+export function cardClearedSource(
+  bound: { associate?: boolean; source?: string; teamId?: string; agentId?: string; userId?: string } | undefined,
+): CardClearedSource {
+  if (bound === undefined) return 'unconfigured';
+  if (bound.associate === false) return 'declined';
+  // 旧行没有 associate：空三元组 + source 'user-declined' 就是用户的决定，
+  // 不能说成配置缺口。
+  return bound.source === 'user-declined' ? 'declined' : 'unconfigured';
 }
 /**
  * Install the silent resolver. The listener is prepended so it runs before the
@@ -744,6 +829,40 @@ export function installSessionIdentity(ctx: AgememContext, deps: SessionIdentity
     debug('agemem: session identity declined on behalf of the user (not final)', { sessionId, source, reason });
   };
   /**
+   * 候选三元组的缓存 + 单飞（V-3 首轮屏障）。
+   *
+   * 两层含义：
+   *  - 缓存：同一个 userKey 的候选在 TTL 内直接复用，不再每个会话重跑一遍
+   *    verify/team/agent/task 四条腿（实测合计 8.5 秒，而组装只等 4+10 秒）。
+   *  - 单飞：并发的多个会话（新开会话 + 分支 + 预热）共享同一个 promise，
+   *    不再各自打一套网络。
+   *
+   * 只缓存成功结果：失败是窗口性的，缓存它等于把一次抖动钉成 5 分钟。
+   */
+  const candidatesCache = new Map<string, { at: number; value: Extract<CandidatesResult, { kind: 'ok' }> }>();
+  const candidatesInflight = new Map<string, Promise<CandidatesResult>>();
+  const candidatesCacheKey = (input: { userKey: string; teamId?: string }): string =>
+    input.userKey + '|' + (input.teamId ?? '');
+  const readCandidates = async (input: { userKey: string; teamId?: string; timeoutMs?: number }): Promise<CandidatesResult> => {
+    const key = candidatesCacheKey(input);
+    const cached = candidatesCache.get(key);
+    if (cached !== undefined && now() - cached.at < CANDIDATES_CACHE_TTL_MS) return cached.value;
+    const running = candidatesInflight.get(key);
+    if (running !== undefined) return running;
+    const task = (async (): Promise<CandidatesResult> => {
+      try {
+        const result = await deps.candidates(input);
+        if (result.kind === 'ok') candidatesCache.set(key, { at: now(), value: result });
+        return result;
+      } finally {
+        candidatesInflight.delete(key);
+      }
+    })();
+    candidatesInflight.set(key, task);
+    return task;
+  };
+
+  /**
    * The user-level session_init decision, read ONCE per session (the binding is
    * written by the caller, and ensureBound short-circuits on it).
    *
@@ -826,12 +945,12 @@ export function installSessionIdentity(ctx: AgememContext, deps: SessionIdentity
    * so a real 4xx/5xx still records the skip exactly as before.
    */
   const candidatesWithOneRetry = async (input: { userKey: string; teamId?: string; timeoutMs?: number }): Promise<CandidatesResult> => {
-    const firstAttempt = await deps.candidates(input);
+    const firstAttempt = await readCandidates(input);
     if (firstAttempt.kind === 'ok') return firstAttempt;
     const transient = firstAttempt.reason.startsWith('transport failure') || firstAttempt.reason.startsWith('timed out');
     if (!transient) return firstAttempt;
     await new Promise<void>((resolve) => { setTimeout(resolve, CANDIDATES_RETRY_DELAY_MS); });
-    const secondAttempt = await deps.candidates(input);
+    const secondAttempt = await readCandidates(input);
     debug('agemem: identity candidates retried after a transient failure', firstAttempt.reason, secondAttempt.kind);
     return secondAttempt;
   };
@@ -1145,11 +1264,18 @@ export function installSessionIdentity(ctx: AgememContext, deps: SessionIdentity
       // able to say why. Only associate:false is a real decline. (Only legacy
       // rows can be in this shape -- new failures write no row at all.)
       if (isUnresolvedBinding(bound) || isProvisionalDecline(bound)) state.unresolved = true;
+
       // A pre-answer (written at creation, no turn yet) is open to change: see
       // SessionBinding.unconfirmedAt. The chip renders it as 「待生效」 and keeps
       // the panel reachable -- that is what makes rule ② true when the account
       // has a default agent.
       if (bound.unconfirmedAt !== undefined) state.editable = true;
+      // 「本次不关联」的行如果没被冻结（旧版本写的），它就不是终局：让 chip 能
+      // 点开，用户还有一次机会说这个会话归谁。冻结过的仍然只读。
+      if (isOpenDecline(bound)) {
+        state.editable = true;
+        state.declined = true;
+      }
     } else if (retryAfter.has(sessionId)) {
       // D3/I4: the last resolution failed transiently and deliberately wrote
       // nothing, so the row's ABSENCE is the unresolved state. Read it here or
@@ -1304,6 +1430,14 @@ export function installSessionIdentity(ctx: AgememContext, deps: SessionIdentity
         await resolveSilently(sessionId);
         return;
       }
+      // 用户亲手拒绝过、但这一行没有被冻结（旧版本写的）：他没有把这个会话钉
+      // 死，只是那次没关联。再点一次 chip 就应当按新的答案落，而不是被
+      // committedAt 挡在门外、继续显示一张不存在的卡。
+      if (isOpenDecline(existing)) {
+        if (!staged.has(sessionId)) return;
+        await resolveSilently(sessionId);
+        return;
+      }
       if (isProvisionalDecline(existing)) {
         // B11：分支的开放空行不是「系统替用户拒绝」，它只是在等父会话先绑身份。
         // 父会话一绑上，这一支就把它补成父三元组（不发网络）；父还没绑就什么都不做。
@@ -1405,6 +1539,27 @@ export function installSessionIdentity(ctx: AgememContext, deps: SessionIdentity
         // never propagate
       }
     },
+    warm: async () => {
+      if (!settings.enabled) return;
+      const startedAt = now();
+      try {
+        const userKey = await deps.resolveUserKey();
+        if (userKey === undefined) {
+          debug('agemem: identity warm-up skipped, no user key (inert)');
+          return;
+        }
+        const first = await candidatesWithOneRetry({ userKey, timeoutMs: deps.timeoutMs });
+        if (first.kind !== 'ok') {
+          debug('agemem: identity warm-up could not read candidates', first.reason);
+          return;
+        }
+        rememberAgentLabels(first.agents);
+        debug('agemem: identity warm-up done', { ms: now() - startedAt, teams: first.teams.length });
+      } catch (error) {
+        // 预热失败只是没省下时间，绝不冒到挂载流程上。
+        debug('agemem: identity warm-up failed', error);
+      }
+    },
     writebackPolicy: (sessionId: string) => {
       const bound = deps.store.get(sessionId);
       if (bound === undefined) {
@@ -1424,7 +1579,8 @@ export function installSessionIdentity(ctx: AgememContext, deps: SessionIdentity
       // land under a preset the user is still allowed to overrule, so hold it
       // until the row is confirmed (or replaced) by that same turn's pre-step.
       if (bound.unconfirmedAt !== undefined) return 'defer';
-      if (bound.associate === false) return 'skip';
+      // 同样的语义也认旧行（空三元组 + source user-declined，没有 associate）。
+      if (isDeclinedBinding(bound)) return 'skip';
       if (bound.teamId === '') return 'defer';
       return 'send';
     },
@@ -1432,6 +1588,8 @@ export function installSessionIdentity(ctx: AgememContext, deps: SessionIdentity
     choose,
     dispose: () => {
       off();
+      candidatesCache.clear();
+      candidatesInflight.clear();
       inFlight.clear();
       healInFlight.clear();
       staged.clear();

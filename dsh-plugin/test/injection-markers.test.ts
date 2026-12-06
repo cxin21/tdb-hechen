@@ -65,7 +65,12 @@ describe('task-91 · 与 core 同源（常量 / 标记表 / 归一化）', () =>
     // 所以 `<soul-identity>` / `<soul-feeling>` 两条已从 core injection-guard 与
     // 插件清单同时删除；两侧必须完全相等，否则一段 payload 会被一侧当注入、
     // 另一侧当真实消息写回 L0。
-    expect(INJECTION_TEXT_MARKERS).toHaveLength(7);
+    // 2026-11-26（用户 m00510）：五段式新增三条 `## 【记忆召回】` / `## 【WiKi召回】` /
+    // `## 【人物档案召回】`，旧形态四条保留（历史 L0 还要认得），7 → 10。
+    // 2026-11-27（用户 m01230）：第四、五段改成每轮实时进 volatile 块，再补两条
+    // `## 【我的性格】` / `## 【我当前的情绪】`，10 → 12（记忆段为空时它们会排到块首）。
+    // 2026-11-27（用户 m00802）：节名改第二人称，新旧两版都要认（历史 L0 是旧标题），12 → 14。
+    expect(INJECTION_TEXT_MARKERS).toHaveLength(14);
     expect([...INJECTION_TEXT_MARKERS].sort()).toEqual([...CORE_MARKERS].sort());
   });
 
@@ -163,8 +168,8 @@ describe('task-91 · 我们自己的块必须被抓（真实渲染，不是手�
       { text: '项目根 D:/TDB/td-agemem', layer: 'work_fact' },
     ];
     const rendered = formatVolatileBlock(hits, 1200);
-    expect(rendered.startsWith('【agemem 记忆提示】')).toBe(true);
-    expect(detectInjectedBlock(rendered)).toBe('【agemem 记忆提示】');
+    expect(rendered.startsWith('## 【记忆召回】')).toBe(true);
+    expect(detectInjectedBlock(rendered)).toBe('## 【记忆召回】');
     expect(looksLikeInjectedBlock(rendered)).toBe(true);
   });
 
@@ -174,7 +179,7 @@ describe('task-91 · 我们自己的块必须被抓（真实渲染，不是手�
       .split('\n')
       .map((line) => '  ' + line)
       .join('\n');
-    expect(detectInjectedBlock(indented)).toBe('【agemem 记忆提示】');
+    expect(detectInjectedBlock(indented)).toBe('## 【记忆召回】');
   });
 });
 

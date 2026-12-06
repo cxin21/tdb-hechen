@@ -1,0 +1,12 @@
+import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+const s = JSON.parse(fs.readFileSync("../.scratch/probe/stats.json","utf8")).data;
+console.log("STATS", JSON.stringify(s, null, 0).slice(0, 1800));
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true });
+const cols = (t) => { try { return db.prepare("PRAGMA table_info("+t+")").all().map(c=>c.name).join(","); } catch(e){ return "ERR "+e.message; } };
+console.log("COLS trait_label", cols("soul_trait_label"));
+console.log("COLS snapshots", cols("soul_snapshots"));
+console.log("COLS person", cols("soul_person"));
+console.log("LABELS", JSON.stringify(db.prepare("select status, count(*) c from soul_trait_label group by status").all()));
+console.log("LABELNAMES", JSON.stringify(db.prepare("select label, status, created_at from soul_trait_label order by created_at desc limit 12").all()));
+console.log("SNAPS", JSON.stringify(db.prepare("select version, at from soul_snapshots order by version desc limit 5").all()).slice(0,400));

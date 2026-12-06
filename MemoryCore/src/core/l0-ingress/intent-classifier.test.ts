@@ -284,3 +284,49 @@ describe("classifyInbound - 审查批次修复（P1 畸形闭合 / P3 goal_round
     expect(got.classified[0].classification).toBe("real");
   });
 });
+
+describe("classifyInbound — A4r3：派给子代理的任务书不是他的意图", () => {
+  // 生产实锚（2026-11-22 12:07–15:52）：l0_conversations 里 12 条 1817–2554 字的 user 行，
+  // 头部统一「你是对抗式审查员，冷启动，只读。」，classification 全是 unclassified，
+  // 于是靠 CJK 占比（远高于 0.10）一路判成 real，最后被事件层当成他的裁决反复挖掘。
+  const BRIEF = [
+    "你是对抗式审查员，冷启动，只读。",
+    "任务：审查 td-agemem 的灵魂记忆系统是否真的生效。",
+    "红线：不许改文件、不许写库、不许重启进程。",
+    "输出：首行 VERDICT: PASS 或 FAIL，然后逐条给证据。",
+  ].join("\n");
+
+  it("生产派单头 → scaffold（CJK 占比再高也不算他的意图）", () => {
+    const got = classifyInbound([u(BRIEF)]);
+    expect(got.classified[0].classification).toBe("scaffold");
+    expect(got.classified[0].text).toBe("");
+    expect(got.turnIntent).toBeNull();
+  });
+
+  it("AgentTeams 自动派单头（英文，8052 字实锚形态）→ scaffold", () => {
+    const got = classifyInbound([u("AgentTeams automatic task assignment from the shared task list.\nTask: audit the persona card injection chain.")]);
+    expect(got.classified[0].classification).toBe("scaffold");
+    expect(got.turnIntent).toBeNull();
+  });
+
+  it("「冷启动，…」开头也算派单（不带「你是」的变体）", () => {
+    const got = classifyInbound([u("冷启动，只读审查下面的实现，不许改文件。")]);
+    expect(got.classified[0].classification).toBe("scaffold");
+  });
+
+  it("真人问「你是谁」不误杀 → real（判据只认精确短语，不放宽成「含你是」）", () => {
+    const got = classifyInbound([u("你是谁")]);
+    expect(got.classified[0].classification).toBe("real");
+    expect(got.turnIntent?.text).toBe("你是谁");
+  });
+
+  it("真人说「你是认真的吗」不误杀 → real", () => {
+    const got = classifyInbound([u("你是认真的吗，这个结论你验过没有")]);
+    expect(got.classified[0].classification).toBe("real");
+  });
+
+  it("派单头只认行首：正文中间出现「你是对抗式审查员」不判 scaffold", () => {
+    const got = classifyInbound([u("刚才那句话我不理解，你说的「你是对抗式审查员」是什么意思")]);
+    expect(got.classified[0].classification).toBe("real");
+  });
+});

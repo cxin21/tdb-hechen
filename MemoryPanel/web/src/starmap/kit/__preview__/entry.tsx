@@ -58,12 +58,12 @@ function StarField() {
     const cs = getComputedStyle(document.documentElement);
     const pick = (name: string, fallback: string) => (cs.getPropertyValue(name) || fallback).trim();
     const col = {
-      persona: pick('--ink', '#e8f1ff'),
-      l3: pick('--layer-l3', '#9fe6c8'),
-      l2: pick('--layer-l2', '#ffb86b'),
-      l1: pick('--layer-l1', '#7fc8ff'),
-      l0: pick('--layer-l0', '#7f93bd'),
-      dim: pick('--star-dim', '#66799b'),
+      persona: pick('--ink', '#ecece9'),
+      l3: pick('--layer-l3', '#ace0cf'),
+      l2: pick('--layer-l2', '#e8b98a'),
+      l1: pick('--layer-l1', '#acd6e8'),
+      l0: pick('--layer-l0', '#98a6a1'),
+      dim: pick('--star-dim', '#7a7e79'),
       edge: 'rgba(180,200,230,0.20)',
     };
     const cx = w * 0.5;

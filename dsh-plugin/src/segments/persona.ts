@@ -18,12 +18,21 @@ import { registerHeadPackSegment } from './registry.js';
  * duplicate, so the persona drops the trailing block verbatim and keeps the
  * narrative — `stripSceneNavigation` cuts from the heading to EOF and is a
  * no-op when the shape changes (fail open: never lose the narrative).
+ *
+ * DEFAULT OFF (2026-11-22, headPack.personaLegacy): this segment used to be the
+ * persona's only channel, so it shipped unconditionally. Once the v13 card
+ * landed (identity at order 1, anchor at the tail) one session carried the
+ * persona twice — a ~5.4k narrative in the third person at the very end of the
+ * prompt, competing with the card's second-person constraints, and including
+ * the generation scaffolding comment. The card is the channel with a budget, a
+ * reader note and one binding instant; this one is raw persona.md. It stays
+ * registered so the slot keeps its order and a rollback is one config key.
  */
 registerHeadPackSegment({
   name: 'persona',
   order: 10,
   cap: 'remainder',
-  enabled: (config) => config.headPack.enabled,
+  enabled: (config) => config.headPack.enabled && config.headPack.personaLegacy === true,
   fetch: async ({ client, config, sessionId }) => {
     // sessionId selects the per-session identity (task-117); undefined keeps the
     // configured triple, which is what a mount-time fetch uses.

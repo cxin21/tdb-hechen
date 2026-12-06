@@ -1,0 +1,11 @@
+import { DatabaseSync } from "node:sqlite";
+const qs = new URLSearchParams({ team: "team-2k12lgb650", user: "usr-2m7b1144d9", agent: "agt-2m7buribzz" });
+const c = await (await fetch("http://127.0.0.1:8420/v3/soul/card?" + qs + "&audit=1")).json();
+const d = c.data ?? c;
+console.log("topkeys", Object.keys(c), "datakeys", Object.keys(d));
+console.log("textlen", String(d.text ?? "").length);
+console.log("TEXT>>", String(d.text ?? "").replace(/\n/g, " ⏎ ").slice(0, 1700));
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true });
+const cols = db.prepare("PRAGMA table_info(soul_snapshots)").all().map((r) => r.name);
+console.log("snapshot cols", cols.join(","));
+console.log("latest", JSON.stringify(db.prepare("SELECT * FROM soul_snapshots ORDER BY rowid DESC LIMIT 2").all()).slice(0, 900));

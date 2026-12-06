@@ -28,6 +28,8 @@ function snapshot(text: string, persons?: string[], version = 1): PersonaCardSna
     text,
     chars: text.length,
     dirty: false,
+    // P7：注入面只剩 prompt 一段（九节 MD）；identity 只作诊断。
+    prompt: { text },
     identity: { text },
     ...(persons === undefined ? {} : { persons }),
   };

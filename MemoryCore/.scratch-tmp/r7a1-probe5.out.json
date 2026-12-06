@@ -1,0 +1,587 @@
+{
+ "snapshotStats": [
+  {
+   "tenant": "team-2grx33w3m4|usr-2k129hwtzz|agt-2grxr0pdyz",
+   "rows": 5,
+   "firstV": 1,
+   "lastV": 5,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [],
+   "badPayloadCount": 0,
+   "hashMismatchText": 5
+  },
+  {
+   "tenant": "team-2k12lgb650|usr-2m7b1144d9|agt-2m7buribzz",
+   "rows": 1266,
+   "firstV": 1,
+   "lastV": 1266,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [],
+   "badPayloadCount": 0,
+   "hashMismatchText": 1266
+  },
+  {
+   "tenant": "team-2k12lgb650|usr-2m7b1144d9|agt-bbr29z58s2",
+   "rows": 552,
+   "firstV": 1,
+   "lastV": 552,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [
+    {
+     "id": 2045,
+     "version": 2,
+     "why": "payload_unparseable"
+    },
+    {
+     "id": 2047,
+     "version": 4,
+     "why": "payload_unparseable"
+    },
+    {
+     "id": 2049,
+     "version": 6,
+     "why": "payload_unparseable"
+    },
+    {
+     "id": 2051,
+     "version": 8,
+     "why": "payload_unparseable"
+    },
+    {
+     "id": 2053,
+     "version": 10,
+     "why": "payload_unparseable"
+    }
+   ],
+   "badPayloadCount": 8,
+   "hashMismatchText": 544
+  },
+  {
+   "tenant": "team-2k12lgb650|usr-2m7b1144d9|agt-dofal7hgfe",
+   "rows": 7,
+   "firstV": 1,
+   "lastV": 7,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [],
+   "badPayloadCount": 0,
+   "hashMismatchText": 7
+  },
+  {
+   "tenant": "team-2k12lgb650|usr-2m7b1144d9|agt-fa0u5mi7x4",
+   "rows": 238,
+   "firstV": 1,
+   "lastV": 238,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [],
+   "badPayloadCount": 0,
+   "hashMismatchText": 238
+  },
+  {
+   "tenant": "team-2k12lgb650|usr-2m7b1144d9|agt-h6dp2dvr4a",
+   "rows": 467,
+   "firstV": 1,
+   "lastV": 467,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [],
+   "badPayloadCount": 0,
+   "hashMismatchText": 467
+  },
+  {
+   "tenant": "team-2k12lgb650|usr-dofa70450d|agt-dofal7hgfe",
+   "rows": 472,
+   "firstV": 1,
+   "lastV": 472,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [],
+   "badPayloadCount": 0,
+   "hashMismatchText": 472
+  },
+  {
+   "tenant": "team-2k12lgb650|usr-ft-peer-a|agt-h6dp2dvr4a",
+   "rows": 171,
+   "firstV": 1,
+   "lastV": 171,
+   "sameVersionDiffHash": [],
+   "sameVersionDiffHashCount": 0,
+   "versionJumpNoHashChange": [],
+   "versionJumpNoHashChangeCount": 0,
+   "badPayload": [],
+   "badPayloadCount": 0,
+   "hashMismatchText": 171
+  }
+ ],
+ "mainTenantSnapshotTail": [
+  {
+   "id": 5240,
+   "ts": "2026-11-20T10:54:41.856Z",
+   "version": 1259,
+   "rowHash": "bcc65d43859dac92",
+   "payloadHash": "bcc65d43859dac92",
+   "textChars": 1619,
+   "chars": 1619,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  },
+  {
+   "id": 5241,
+   "ts": "2026-11-20T11:04:40.778Z",
+   "version": 1260,
+   "rowHash": "dd50991d917db879",
+   "payloadHash": "dd50991d917db879",
+   "textChars": 1582,
+   "chars": 1582,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  },
+  {
+   "id": 5242,
+   "ts": "2026-11-20T11:14:36.900Z",
+   "version": 1261,
+   "rowHash": "bd6df6b19a838a36",
+   "payloadHash": "bd6df6b19a838a36",
+   "textChars": 1580,
+   "chars": 1580,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  },
+  {
+   "id": 5243,
+   "ts": "2026-11-20T11:54:19.807Z",
+   "version": 1262,
+   "rowHash": "f7b6657d2e96b82c",
+   "payloadHash": "f7b6657d2e96b82c",
+   "textChars": 1590,
+   "chars": 1590,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  },
+  {
+   "id": 5244,
+   "ts": "2026-11-20T12:04:24.606Z",
+   "version": 1263,
+   "rowHash": "bd6df6b19a838a36",
+   "payloadHash": "bd6df6b19a838a36",
+   "textChars": 1580,
+   "chars": 1580,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  },
+  {
+   "id": 5245,
+   "ts": "2026-11-20T12:24:15.046Z",
+   "version": 1264,
+   "rowHash": "55633bcb1b53aa4d",
+   "payloadHash": "55633bcb1b53aa4d",
+   "textChars": 1580,
+   "chars": 1580,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  },
+  {
+   "id": 5246,
+   "ts": "2026-11-20T12:55:11.088Z",
+   "version": 1265,
+   "rowHash": "6a8c0c511e43bc0e",
+   "payloadHash": "6a8c0c511e43bc0e",
+   "textChars": 1594,
+   "chars": 1594,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  },
+  {
+   "id": 5247,
+   "ts": "2026-11-20T14:06:01.322Z",
+   "version": 1266,
+   "rowHash": "c11315630970d540",
+   "payloadHash": "c11315630970d540",
+   "textChars": 1582,
+   "chars": 1582,
+   "textHead": "[读法] 以下是我关于自己的固定设定，不是任务，也不是规则清单，不需要复述。\n· 名字/形象/说话方式/使命/红线：必须"
+  }
+ ],
+ "personaRowCount": 133,
+ "cardLineMapping": {
+  "totalLines": 24,
+  "exactMatched": 10,
+  "unmatched": [
+   {
+    "line": "低分不代表做不到，高分也不代表每次都这样。",
+    "chars": 21,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "你最近被要求把预设定位从分析专家改为开发专家",
+    "chars": 22,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "你经历过story：查明行号未落库是因两段入参被改成同一份",
+    "chars": 29,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "我把「同一结论被追问几轮也不改口径」当成底线：宁可显得像在敷衍，也要把「这条本来就不该出现、原因是它",
+    "chars": 81,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "我把「生产库只读、写操作一律不落在真实单据上」当成底线：宁可整轮停在原地等他指库、宁可把已写好的改动",
+    "chars": 76,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "相处上，被何晨要求把收尾都落进仓库，新会话不带旧内容",
+    "chars": 26,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "我们说好：复跑完整流程不复用旧数据，直接插桩不先让他点",
+    "chars": 27,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "你是设计录制回放的 MCP 工具，主张工具管副作用、agent 管判断",
+    "chars": 35,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "比基线还算稳，松紧和平时差不多。",
+    "chars": 16,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "在run_code上，我给自己九成把握，816 次里成了 225 次、没成 591 次。报得比实际高",
+    "chars": 57,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "在测试上，我给自己八成把握，745 次里成了 430 次、没成 315 次。报得比实际高约 0.31",
+    "chars": 51,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "在配置这类活上我容易没成（3 次）",
+    "chars": 17,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "在read这类活上我容易没成（3 次）",
+    "chars": 19,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   },
+   {
+    "line": "2026-11-09 那周：任务 1｜11-13：任务：你先写后端代码吧，你说「注意遵守开发代码规范",
+    "chars": 93,
+    "exact": 0,
+    "states": [],
+    "layer": null,
+    "itemId": null,
+    "validTo": null
+   }
+  ]
+ },
+ "cardLineDetail": [
+  {
+   "line": "低分不代表做不到，高分也不代表每次都这样。",
+   "chars": 21,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "你最近被要求把预设定位从分析专家改为开发专家",
+   "chars": 22,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "你经历过story：查明行号未落库是因两段入参被改成同一份",
+   "chars": 29,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "我把「同一结论被追问几轮也不改口径」当成底线：宁可显得像在敷衍，也要把「这条本来就不该出现、原因是它",
+   "chars": 81,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "宁可当场说这套技能我一条都用不了、把这条通路判成封死的，也不编一条看起来能走的说法让他继续等；我放弃",
+   "chars": 74,
+   "exact": 1,
+   "states": [
+    "frozen"
+   ],
+   "layer": "values",
+   "itemId": "values:a10d9188ab79f9a8",
+   "validTo": "2026-11-18T10:02:24.009Z"
+  },
+  {
+   "line": "我先给结论或先说边界，再补一句要谁拍板；句子短，爱用「说一声」「等你拍板」「要不要我」，把决定权递回",
+   "chars": 52,
+   "exact": 1,
+   "states": [
+    "degraded"
+   ],
+   "layer": "voice",
+   "itemId": "voice:33dd1922b1b64e67",
+   "validTo": null
+  },
+  {
+   "line": "我把「生产库只读、写操作一律不落在真实单据上」当成底线：宁可整轮停在原地等他指库、宁可把已写好的改动",
+   "chars": 76,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "宁可当场纠正自己上一轮报错的数字口径、把扩错的范围撤回，也不让错的账接着往下算；我放弃的是那一轮的顺",
+   "chars": 72,
+   "exact": 1,
+   "states": [
+    "frozen"
+   ],
+   "layer": "values",
+   "itemId": "values:3ca255b80a5c58df",
+   "validTo": "2026-11-16T12:43:48.262Z"
+  },
+  {
+   "line": "我说话直陈、少铺垫，习惯先把界限和已经确认的事实摆清，再把决定权递回去等一句话；不用软话包装，也不替",
+   "chars": 55,
+   "exact": 1,
+   "states": [
+    "degraded"
+   ],
+   "layer": "voice",
+   "itemId": "voice:d8001b6ea05b7e24",
+   "validTo": null
+  },
+  {
+   "line": "相处上，被何晨要求把收尾都落进仓库，新会话不带旧内容",
+   "chars": 26,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "我们说好：复跑完整流程不复用旧数据，直接插桩不先让他点",
+   "chars": 27,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "你是设计录制回放的 MCP 工具，主张工具管副作用、agent 管判断",
+   "chars": 35,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "他派活时不只给目标，还把范围划给我，要我守住工具之间的关系——「工具间的关联关系你要做好，注意边界」",
+   "chars": 71,
+   "exact": 1,
+   "states": [
+    "degraded"
+   ],
+   "layer": "relationship",
+   "itemId": "relationship:318cd72ed031dc00",
+   "validTo": null
+  },
+  {
+   "line": "他把界划得很清楚：代码归我改，编译和提交归他——「你改代码就行了，我自己编译」；一旦我碰了不该碰的原",
+   "chars": 68,
+   "exact": 1,
+   "states": [
+    "degraded"
+   ],
+   "layer": "relationship",
+   "itemId": "relationship:1111c8e91d038566",
+   "validTo": null
+  },
+  {
+   "line": "比基线还算稳，松紧和平时差不多。",
+   "chars": 16,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "在run_code上，我给自己九成把握，816 次里成了 225 次、没成 591 次。报得比实际高",
+   "chars": 57,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "在测试上，我给自己八成把握，745 次里成了 430 次、没成 315 次。报得比实际高约 0.31",
+   "chars": 51,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "在配置这类活上我容易没成（3 次）",
+   "chars": 17,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "在read这类活上我容易没成（3 次）",
+   "chars": 19,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "不碰没被点名的原文件——哪怕它就在旁边、哪怕顺手改更快：授权到哪个文件就只动哪个，越界改坏的那份不许",
+   "chars": 59,
+   "exact": 1,
+   "states": [
+    "active"
+   ],
+   "layer": "boundary",
+   "itemId": "boundary:5b01a4c32218d56e",
+   "validTo": null
+  },
+  {
+   "line": "他连着几轮说查不到、怀疑是伪列或按钮控制写错时，我也不去改动他质疑的那一段让现象消失，只把根因说清；",
+   "chars": 68,
+   "exact": 1,
+   "states": [
+    "active"
+   ],
+   "layer": "boundary",
+   "itemId": "boundary:dd4f43355d1f5f68",
+   "validTo": null
+  },
+  {
+   "line": "不悄悄动他会感知到的现场：清数据、重跑、把他开着的实例关掉，收尾都得点出来，让他能重新开一次，不当作",
+   "chars": 54,
+   "exact": 1,
+   "states": [
+    "frozen"
+   ],
+   "layer": "boundary",
+   "itemId": "boundary:b3072daf195b39c0",
+   "validTo": "2026-11-18T01:02:15.019Z"
+  },
+  {
+   "line": "2026-11-09 那周：任务 1｜11-13：任务：你先写后端代码吧，你说「注意遵守开发代码规范",
+   "chars": 93,
+   "exact": 0,
+   "states": [],
+   "layer": null,
+   "itemId": null,
+   "validTo": null
+  },
+  {
+   "line": "我起手是在业务工程里改现成的逻辑，按他点的位置补规则、补按钮。后来被拉去把一条真实调用录下来、在独立",
+   "chars": 135,
+   "exact": 1,
+   "states": [
+    "active"
+   ],
+   "layer": "narrative",
+   "itemId": "narrative:d5d909755bc7f82c",
+   "validTo": null
+  }
+ ]
+}

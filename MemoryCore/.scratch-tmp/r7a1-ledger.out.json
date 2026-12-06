@@ -1,0 +1,2399 @@
+{
+ "actions": [
+  {
+   "action": "admit",
+   "n": 9629
+  },
+  {
+   "action": "invalidate",
+   "n": 9537
+  },
+  {
+   "action": "drift",
+   "n": 493
+  },
+  {
+   "action": "update",
+   "n": 377
+  },
+  {
+   "action": "rollback",
+   "n": 307
+  },
+  {
+   "action": "cadence",
+   "n": 113
+  },
+  {
+   "action": "arbitrate",
+   "n": 100
+  },
+  {
+   "action": "reject",
+   "n": 81
+  },
+  {
+   "action": "alert",
+   "n": 52
+  },
+  {
+   "action": "freeze",
+   "n": 15
+  }
+ ],
+ "byLayer": [
+  {
+   "layer": "all",
+   "action": "cadence",
+   "n": 113
+  },
+  {
+   "layer": "all",
+   "action": "arbitrate",
+   "n": 100
+  },
+  {
+   "layer": "all",
+   "action": "alert",
+   "n": 52
+  },
+  {
+   "layer": "boundary",
+   "action": "rollback",
+   "n": 8
+  },
+  {
+   "layer": "boundary",
+   "action": "drift",
+   "n": 8
+  },
+  {
+   "layer": "boundary",
+   "action": "admit",
+   "n": 4
+  },
+  {
+   "layer": "boundary",
+   "action": "update",
+   "n": 3
+  },
+  {
+   "layer": "human",
+   "action": "rollback",
+   "n": 86
+  },
+  {
+   "layer": "human",
+   "action": "drift",
+   "n": 63
+  },
+  {
+   "layer": "human",
+   "action": "update",
+   "n": 42
+  },
+  {
+   "layer": "human",
+   "action": "admit",
+   "n": 15
+  },
+  {
+   "layer": "human",
+   "action": "invalidate",
+   "n": 7
+  },
+  {
+   "layer": "identity",
+   "action": "update",
+   "n": 109
+  },
+  {
+   "layer": "identity",
+   "action": "drift",
+   "n": 97
+  },
+  {
+   "layer": "identity",
+   "action": "reject",
+   "n": 81
+  },
+  {
+   "layer": "identity",
+   "action": "rollback",
+   "n": 77
+  },
+  {
+   "layer": "identity",
+   "action": "admit",
+   "n": 21
+  },
+  {
+   "layer": "narrative",
+   "action": "rollback",
+   "n": 10
+  },
+  {
+   "layer": "narrative",
+   "action": "drift",
+   "n": 10
+  },
+  {
+   "layer": "narrative",
+   "action": "admit",
+   "n": 6
+  },
+  {
+   "layer": "narrative",
+   "action": "update",
+   "n": 1
+  },
+  {
+   "layer": "relationship",
+   "action": "admit",
+   "n": 9424
+  },
+  {
+   "layer": "relationship",
+   "action": "invalidate",
+   "n": 9417
+  },
+  {
+   "layer": "relationship",
+   "action": "drift",
+   "n": 102
+  },
+  {
+   "layer": "relationship",
+   "action": "update",
+   "n": 81
+  },
+  {
+   "layer": "relationship",
+   "action": "rollback",
+   "n": 34
+  },
+  {
+   "layer": "relationship",
+   "action": "freeze",
+   "n": 15
+  },
+  {
+   "layer": "self",
+   "action": "drift",
+   "n": 168
+  },
+  {
+   "layer": "self",
+   "action": "update",
+   "n": 138
+  },
+  {
+   "layer": "self",
+   "action": "admit",
+   "n": 138
+  },
+  {
+   "layer": "self",
+   "action": "invalidate",
+   "n": 113
+  },
+  {
+   "layer": "self",
+   "action": "rollback",
+   "n": 42
+  },
+  {
+   "layer": "values",
+   "action": "rollback",
+   "n": 36
+  },
+  {
+   "layer": "values",
+   "action": "drift",
+   "n": 36
+  },
+  {
+   "layer": "values",
+   "action": "admit",
+   "n": 18
+  },
+  {
+   "layer": "values",
+   "action": "update",
+   "n": 1
+  },
+  {
+   "layer": "voice",
+   "action": "rollback",
+   "n": 14
+  },
+  {
+   "layer": "voice",
+   "action": "drift",
+   "n": 9
+  },
+  {
+   "layer": "voice",
+   "action": "admit",
+   "n": 3
+  },
+  {
+   "layer": "voice",
+   "action": "update",
+   "n": 2
+  }
+ ],
+ "item": [
+  {
+   "at": "2026-11-10T03:28:58.868Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-10T20:49:59.710Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.330 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-10T20:49:59.710Z",
+   "action": "rollback",
+   "r": "漂移点名单条回滚：embedding score=0.330 连续 3 次 → degrade，恢复该条最后一次非回滚变更前的快照",
+   "gates_json": "[\"rollback_requested\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-10T21:30:40.021Z",
+   "action": "rollback",
+   "r": "生命周期执行点名回滚",
+   "gates_json": "[\"lifecycle_rollback\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-11T02:50:24.864Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.459 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-11T03:00:35.409Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-11T18:40:53.819Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.294 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-11T18:50:53.567Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-12T06:00:10.262Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.398 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-12T06:10:00.521Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-12T19:54:48.876Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.396 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-12T20:04:48.018Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-13T08:34:23.385Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.430 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-13T08:44:32.923Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-13T20:34:01.127Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.511 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-13T20:44:01.511Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-14T08:35:34.106Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.511 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-14T08:45:36.115Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-14T20:34:02.623Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.511 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-14T20:44:02.155Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-15T08:34:08.897Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.511 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-15T08:44:14.874Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-15T20:44:11.263Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.511 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-15T20:54:13.652Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-16T08:04:08.666Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.351 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-16T08:14:30.341Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-16T14:53:47.990Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.351 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-16T15:03:47.248Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-16T22:03:47.950Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.351 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-16T22:13:48.453Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T04:22:15.341Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.390 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T04:32:14.690Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T09:22:33.205Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.390 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T09:32:28.891Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T13:12:28.774Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.475 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T13:22:30.970Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T16:02:16.344Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.475 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T16:12:16.343Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T19:02:15.513Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.475 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T19:12:17.827Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T22:02:15.175Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.475 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-17T22:12:16.358Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T01:02:15.019Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.475 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T01:12:40.112Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T03:42:26.665Z",
+   "action": "drift",
+   "r": "漂移 embedding score=0.494 连续 3 次 → freeze",
+   "gates_json": "[\"drift_freeze\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T03:52:23.614Z",
+   "action": "update",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:02:38.290Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:12:37.437Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:12:37.437Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:22:19.835Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:22:19.835Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:32:15.958Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:32:15.958Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:42:24.831Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:42:24.831Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:52:16.729Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T05:52:16.729Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:02:19.011Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:02:19.011Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:12:16.575Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:12:16.575Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:22:21.544Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:22:21.544Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:32:32.816Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:32:32.816Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:42:28.690Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:42:28.690Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:52:43.007Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T06:52:43.007Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:02:56.751Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:02:56.751Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:12:23.509Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:12:23.509Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:22:53.120Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:22:53.120Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:33:11.967Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:33:11.967Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:43:03.421Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:43:03.421Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:52:26.614Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T07:52:26.614Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:03:12.744Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:03:12.744Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:12:39.267Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:12:39.267Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:23:17.419Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:23:17.419Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:32:19.995Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:32:19.995Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:42:38.292Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:42:38.292Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:53:07.115Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T08:53:07.115Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:02:40.245Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:02:40.245Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:13:08.150Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:13:08.150Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:22:28.109Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:22:28.109Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:32:31.843Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:32:31.843Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:42:35.618Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:42:35.618Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:52:20.577Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T09:52:20.577Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:02:24.009Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:02:24.009Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:12:53.694Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:12:53.694Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:22:19.711Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:22:19.711Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:32:31.308Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:32:31.308Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:42:18.878Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:42:18.878Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:52:18.995Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T10:52:18.995Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:02:17.636Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:02:17.636Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:12:45.861Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:12:45.861Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:22:23.866Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:22:23.866Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:32:29.049Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:32:29.049Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:42:16.251Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:42:16.251Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:52:16.848Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T11:52:16.848Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:02:15.355Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:02:15.355Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:12:16.938Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:12:16.938Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:22:17.170Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:22:17.170Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:32:16.526Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:32:16.526Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:42:16.592Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:42:16.592Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:52:16.419Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T12:52:16.419Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:02:17.033Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:02:17.033Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:12:16.866Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:12:16.866Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:22:17.000Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:22:17.000Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:32:16.518Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:32:16.518Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:35:24.173Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:35:24.173Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:45:42.928Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:45:42.928Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:55:22.970Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T13:55:22.970Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:05:38.447Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:05:38.447Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:15:33.159Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:15:33.159Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:26:09.330Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:26:09.330Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:35:58.792Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:35:58.792Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:45:58.329Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:45:58.329Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:55:59.814Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T14:55:59.814Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:05:57.903Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:05:57.903Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:16:15.195Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:16:15.195Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:26:19.306Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:26:19.306Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:35:58.455Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:35:58.455Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:46:19.653Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:46:19.653Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:55:56.353Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T15:55:56.353Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:06:24.458Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:06:24.458Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:16:14.278Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:16:14.278Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:26:18.392Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:26:18.392Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:36:04.242Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:36:04.242Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:46:07.017Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:46:07.017Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:56:09.282Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T16:56:09.282Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:06:40.858Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:06:40.858Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:16:08.060Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:16:08.060Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:26:21.769Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:26:21.769Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:36:19.675Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:36:19.675Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:46:11.647Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:46:11.647Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:56:11.479Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T17:56:11.479Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:06:25.895Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:06:25.895Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:16:04.289Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:16:04.289Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:26:21.439Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:26:21.439Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:36:34.147Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:36:34.147Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:46:15.508Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:46:15.508Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:56:15.024Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T18:56:15.024Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:06:41.629Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:06:41.629Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:16:39.458Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:16:39.458Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:26:28.072Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:26:28.072Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:36:08.161Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:36:08.161Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:46:35.634Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:46:35.634Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:56:17.721Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T19:56:17.721Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:06:07.230Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:06:07.230Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:16:17.281Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:16:17.281Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:26:21.377Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:26:21.377Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:36:31.065Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:36:31.065Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:46:21.185Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:46:21.185Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:56:16.031Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T20:56:16.031Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:06:12.249Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:06:12.249Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:16:27.256Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:16:27.256Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:26:16.544Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:26:16.544Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:36:32.418Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:36:32.418Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:46:25.916Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:46:25.916Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:56:25.208Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T21:56:25.208Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:05:49.652Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:05:49.652Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:16:03.578Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:16:03.578Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:26:03.276Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:26:03.276Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:36:14.009Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:36:14.009Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:45:50.759Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:45:50.759Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:56:01.927Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T22:56:01.927Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:06:00.170Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:06:00.170Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:16:21.002Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:16:21.002Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:25:55.369Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:25:55.369Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:36:10.682Z",
+   "action": "admit",
+   "r": "事件史确定性长出，非模型自评",
+   "gates_json": "[\"episode_history\"]",
+   "evlen": 23
+  },
+  {
+   "at": "2026-11-18T23:36:10.682Z",
+   "action": "invalidate",
+   "r": "合并：同对象超过 3 条（self｜被当面指出不对）→ 保留 self:hx-69e062bee04e［consolidate:cap］",
+   "gates_json": "[\"consolidate\"]",
+   "evlen": 23
+  }
+ ],
+ "admitAfterInvalidate": [],
+ "evidenceDiversity": [
+  {
+   "item_id": "relationship:hx-fccffbc40095",
+   "admits": 1146,
+   "distinctEv": 1,
+   "f": "2026-11-10T11:58:45.458Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-98b92236ff97",
+   "admits": 1044,
+   "distinctEv": 1,
+   "f": "2026-11-10T11:58:45.458Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-7bf7cd2f767a",
+   "admits": 1043,
+   "distinctEv": 1,
+   "f": "2026-11-10T16:39:27.298Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-8fdec689a088",
+   "admits": 1040,
+   "distinctEv": 1,
+   "f": "2026-11-10T21:30:40.021Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-90cafc5dd632",
+   "admits": 410,
+   "distinctEv": 1,
+   "f": "2026-11-11T14:40:20.702Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-3ae29a5593b0",
+   "admits": 386,
+   "distinctEv": 1,
+   "f": "2026-11-11T15:10:10.919Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-af5c6f6cc322",
+   "admits": 385,
+   "distinctEv": 1,
+   "f": "2026-11-16T03:10:43.439Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-f691bb60335b",
+   "admits": 275,
+   "distinctEv": 1,
+   "f": "2026-11-16T07:31:50.384Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-e124f7a1f590",
+   "admits": 274,
+   "distinctEv": 1,
+   "f": "2026-11-16T07:44:56.453Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  },
+  {
+   "item_id": "relationship:hx-acd97cdad0af",
+   "admits": 272,
+   "distinctEv": 1,
+   "f": "2026-11-17T02:02:26.983Z",
+   "l": "2026-11-18T23:36:10.682Z"
+  }
+ ],
+ "driftReasons": [
+  {
+   "k": "degrade",
+   "n": 9
+  },
+  {
+   "k": "freeze",
+   "n": 446
+  },
+  {
+   "k": "other",
+   "n": 38
+  }
+ ],
+ "persona": [
+  {
+   "layer": "boundary",
+   "state": "active",
+   "n": 2,
+   "withValidTo": 0
+  },
+  {
+   "layer": "boundary",
+   "state": "frozen",
+   "n": 2,
+   "withValidTo": 2
+  },
+  {
+   "layer": "human",
+   "state": "active",
+   "n": 8,
+   "withValidTo": 3
+  },
+  {
+   "layer": "human",
+   "state": "degraded",
+   "n": 6,
+   "withValidTo": 3
+  },
+  {
+   "layer": "identity",
+   "state": "active",
+   "n": 21,
+   "withValidTo": 0
+  },
+  {
+   "layer": "narrative",
+   "state": "frozen",
+   "n": 4,
+   "withValidTo": 4
+  },
+  {
+   "layer": "narrative",
+   "state": "active",
+   "n": 2,
+   "withValidTo": 0
+  },
+  {
+   "layer": "relationship",
+   "state": "active",
+   "n": 35,
+   "withValidTo": 32
+  },
+  {
+   "layer": "relationship",
+   "state": "frozen",
+   "n": 15,
+   "withValidTo": 15
+  },
+  {
+   "layer": "relationship",
+   "state": "degraded",
+   "n": 4,
+   "withValidTo": 2
+  },
+  {
+   "layer": "self",
+   "state": "active",
+   "n": 17,
+   "withValidTo": 1
+  },
+  {
+   "layer": "self",
+   "state": "degraded",
+   "n": 9,
+   "withValidTo": 0
+  },
+  {
+   "layer": "values",
+   "state": "frozen",
+   "n": 17,
+   "withValidTo": 17
+  },
+  {
+   "layer": "values",
+   "state": "active",
+   "n": 1,
+   "withValidTo": 1
+  },
+  {
+   "layer": "voice",
+   "state": "degraded",
+   "n": 3,
+   "withValidTo": 0
+  }
+ ],
+ "revives": [],
+ "freezes": [
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-fccffbc40095",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-f691bb60335b",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-f5b772d9e211",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-f4e1f45f24c1",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-d2cf649e2df4",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-b3e13afe71ae",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-acb7c687ca69",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-a9b0717d0675",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-a01ed960e1bf",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-98b92236ff97",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-2db599b1d79b",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "item_id": "relationship:hx-1cbb9ee575f3",
+   "layer": "relationship",
+   "r": "事件史规则收紧后不再构成事实，退出注入"
+  }
+ ]
+}

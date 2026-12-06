@@ -54,6 +54,16 @@ export interface CoreFixtureOptions {
   scenarios?: Array<{ path?: string; summary?: string }>;
   items?: Array<Record<string, unknown>>;
   /**
+   * 2026-12-04：identity candidates 面板（/v3/meta/team/list 与
+   * /v3/meta/agent/list）。缺省给测试三元组（team-test / agt-test）——resolveSilently
+   * 需要一次成功的 candidates 读取才能走到 staged-chip 规则（declined 提交的
+   * 前置），旧行为（fallback 'ok' 非 JSON）会把 declined 会话卡在 unresolved。
+   */
+  identity?: {
+    teams?: Array<Record<string, unknown>>;
+    agents?: Array<Record<string, unknown>>;
+  };
+  /**
    * Return a failure for a path instead of the canned success envelope. The
    * recorded call is passed too, so a test can emulate server-side contract
    * checks (e.g. "422 unless the isolation headers are present").
@@ -66,9 +76,38 @@ export interface CoreFixtureOptions {
    * i.e. "this Core has not set a persona layer" — the legacy soul path then
    * stays active, which is the pre-task-11 default every older test relies on.
    */
-  card?: { version: number; hash: string; text: string; textHash?: string; chars?: number; dirty?: boolean } | null;
+  card?: {
+    version: number;
+    hash: string;
+    text: string;
+    textHash?: string;
+    chars?: number;
+    dirty?: boolean;
+    /**
+     * v13 two-segment card. A Core that renders v13 answers with \`identity\` and
+     * \`anchor\` next to the whole-card \`text\`; a Core that predates it omits both
+     * and the plugin falls back to putting \`text\` in the identity segment.
+     */
+    identity?: { text: string };
+    anchor?: { text: string };
+    /** P5：红线单独成段（走卡 getter），旧 Core 没有这个字段。 */
+    redline?: { text: string };
+    /** P6：注入面并成 self 一段（第一人称长版）；旧 Core 没有这个字段。 */
+    self?: { text: string };
+    /**
+     * P7：注入面唯一的人格段（Core 渲染的九节 MD）。缺省 = 旧 Core 没有这一段，
+     * 插件就不再注入人格——不回退到 self / 身份段 / 整卡。
+     */
+    prompt?: { text: string };
+  } | null;
   /** GET /v3/soul/turn payload (per-turn mood + open loops + §6 运行时状态). */
-  turn?: { text: string; openLoops?: string[]; state?: Record<string, unknown> } | null;
+  turn?: {
+    text: string;
+    openLoops?: string[];
+    state?: Record<string, unknown>;
+    /** 2026-11-27（用户 m01230）：每轮实时的第四、五段，原样透传即可。 */
+    sections?: { character?: string; emotion?: string };
+  } | null;
   /**
    * Per-user session_init params served by /v3/meta/config/user/get.
    * Omitted = empty item list = "not configured" = the plugin asks.
@@ -100,6 +139,19 @@ export function coreFixture(options: CoreFixtureOptions = {}): { fetchImpl: type
     });
     const failure = options.fail?.(path, calls[calls.length - 1]);
     if (failure) return failure;
+    if (path.endsWith('/v3/meta/auth/verify')) {
+      // 2026-12-04：declined 测试链（resolveSilently → listCandidates）的第一跳。
+      // 旧行为（fallback 'ok' 非 JSON）把 candidates 卡死在 verify 一跳。
+      return envelope({ valid: true, user: { user_id: body?.user_key === 'uk-test' ? 'usr-test' : '', username: 'tester' } });
+    }
+    if (path.endsWith('/v3/meta/team/list')) {
+      const teams = options.identity?.teams ?? [{ team_id: 'team-test', name: 'Team Test' }];
+      return envelope({ items: teams, total: teams.length });
+    }
+    if (path.endsWith('/v3/meta/agent/list')) {
+      const agents = options.identity?.agents ?? [{ agent_id: 'agt-test', name: 'Agent Test', team_id: 'team-test' }];
+      return envelope({ items: agents, total: agents.length });
+    }
     if (path.endsWith('/v3/meta/config/user/get')) {
       const module = typeof body?.module === 'string' ? body.module : '';
       return envelope({
@@ -140,6 +192,11 @@ export function coreFixture(options: CoreFixtureOptions = {}): { fetchImpl: type
             text: card.text,
             chars: card.chars ?? card.text.length,
             dirty: card.dirty === true,
+            ...(card.identity === undefined ? {} : { identity: card.identity }),
+            ...(card.anchor === undefined ? {} : { anchor: card.anchor }),
+            ...(card.redline === undefined ? {} : { redline: card.redline }),
+            ...(card.self === undefined ? {} : { self: card.self }),
+            ...(card.prompt === undefined ? {} : { prompt: card.prompt }),
           },
       );
     }

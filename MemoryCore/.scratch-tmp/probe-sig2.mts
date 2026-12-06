@@ -1,0 +1,10 @@
+import { readFileSync } from "node:fs";
+import { extractSignaturePhrases } from "../src/core/soul/card-render-ledger.js";
+import { CARD_READER_NOTE } from "../src/core/soul/traits.js";
+const j = JSON.parse(readFileSync("/tmp/card.json", "utf8"));
+const live = j.data.text as string;
+console.log("live sigs", JSON.stringify(extractSignaturePhrases(live)));
+const bare = [CARD_READER_NOTE, "（未命名）", "我们\n他连着几轮问「你改这个干什么」，我先把根因说清。"].join("\n\n");
+console.log("bare sigs", JSON.stringify(extractSignaturePhrases(bare)));
+const quoteTest = ["性格\n句子短，爱用「说一声」「等你拍板」。", "我们\n他问「你改这个干什么」，我先把根因说清。"].join("\n\n");
+console.log("quote sigs", JSON.stringify(extractSignaturePhrases(quoteTest)));

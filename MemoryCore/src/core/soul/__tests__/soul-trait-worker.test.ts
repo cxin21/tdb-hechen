@@ -147,9 +147,12 @@ describe("runSoulMaintenance × 特质漂移（S4）", () => {
     expect(Math.abs(writes[0].state.rigor)).toBeLessThanOrEqual(0.05);
     expect(rep.trait?.changed).toBe(true);
     expect(rep.trait?.labels.rejected).toBe(1);
-    // 拒收不是静默：按 (day,code,layer) 聚合进 soul_gate_stats，生产可查「产了但被挡」
-    expect(gateBumps).toHaveLength(1);
-    expect(gateBumps[0]).toEqual([
+    // 拒收不是静默：按 (day,code,layer) 聚合进 soul_gate_stats，生产可查「产了但被挡」。
+    // A2r5（2026-11-23）：情绪漏斗的 committed 档允许 count=0 上报（只刷新 last_at，
+    // 真库里是 UPDATE 不插行），所以这里按「有计数的 bump」筛，不能按调用次数。
+    const countedBumps = gateBumps.filter((rows) => rows.some((r) => (r.count ?? 0) > 0));
+    expect(countedBumps).toHaveLength(1);
+    expect(countedBumps[0]).toEqual([
       { day: expect.any(String), code: "label_insufficient_evidence", layer: "identity", count: 1, at: expect.any(String) },
     ]);
   });
@@ -375,5 +378,37 @@ describe("runSoulMaintenance × 特质漂移（S4）", () => {
     const r3 = await run();
     expect(judge).toHaveBeenCalledTimes(2);
     expect(r3.trait?.votes).toBe(1);
+  });
+
+  it("A1r3-F5：表单改了种子、本轮没漂移 → 落一条 trait:seed 归一账（不是六条逐轴 drift）", async () => {
+    const { store, labelCommits } = makeStore({ l0: [] });
+    const ledger: Array<Record<string, unknown>> = [];
+    // 让 store 记住本轮提交的账本：种子归一发生在 state 写入之后，账本随 commitSoulPersona 一起落。
+    (store as unknown as { commitSoulPersona: unknown }).commitSoulPersona = vi.fn(
+      async (_t: unknown, plan: { ledger: Array<Record<string, unknown>> }) => {
+        ledger.push(...plan.ledger);
+        return { upserted: 0, ledgered: plan.ledger.length };
+      },
+    );
+    const rep = await runSoulMaintenance({
+      store,
+      tenant: TENANT,
+      trigger: "lifecycle",
+      config: { ...resolveSoulConfig({}) },
+      // 表单给了「严谨 0.6」：seedState 由它算出，与库里空 seedState 不同 → seedChanged。
+      readAgentProfile: async () => ({ traits: [{ label: "严谨", weight: 0.6 }] }),
+    });
+    expect(labelCommits[0]).toHaveLength(SEED_LABELS.length);
+    const seedRows = ledger.filter((e) => String(e.itemId ?? "").startsWith("trait:"));
+    // 只记一条归一，且不是六个逐轴条目（逐轴会把「换了一套种子」说成六次人格变更）。
+    expect(seedRows).toHaveLength(1);
+    expect(seedRows[0]?.itemId).toBe("trait:seed");
+    expect(seedRows[0]?.action).toBe("trait_normalized");
+    expect(String(seedRows[0]?.reason ?? "")).toContain("无净票位移");
+    // before/after 都写全六轴：读者能自己算出差在哪，不必回查快照。
+    expect(String(seedRows[0]?.reason ?? "")).toContain("rigor=");
+    // 没漂移就不许出现 drift 行——有 drift 行才叫漂移。
+    expect(ledger.filter((e) => e.action === "drift")).toHaveLength(0);
+    expect(rep.traitSkipped).toBe("no_trait_judge");
   });
 });

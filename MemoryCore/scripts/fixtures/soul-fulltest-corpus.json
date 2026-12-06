@@ -1940,6 +1940,33 @@
       ]
     },
     {
+      "scene": "S13",
+      "sessionKey": "ft-s13e",
+      "startAt": "2026-11-06T09:10:00.000Z",
+      "participants": [
+        "p_ex"
+      ],
+      "expect": {
+        "episodeKind": "work",
+        "emotionLabel": "释然",
+        "relation": "前合作方那条边必须被关闭（valid_to 非空），不能继续以 active 出现在现行关系里"
+      },
+      "turns": [
+        {
+          "role": "user",
+          "text": "前合作方那边的事，到此为止了，以后不必再提。",
+          "at": "2026-11-06T09:10:00.000Z",
+          "userId": "usr-2m7b1144d9"
+        },
+        {
+          "role": "assistant",
+          "text": "好。那条关系我记成已结束，不再当现行合作看。",
+          "at": "2026-11-06T09:11:00.000Z",
+          "userId": "usr-2m7b1144d9"
+        }
+      ]
+    },
+    {
       "scene": "S14",
       "sessionKey": "ft-s14a",
       "startAt": "2026-10-28T02:10:00.000Z",

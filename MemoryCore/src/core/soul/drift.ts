@@ -41,6 +41,27 @@ export function trackOf(layer: SoulLayer): DriftTrack {
   return layer === "values" || layer === "boundary" || layer === "narrative" ? "judgment" : "voice";
 }
 
+/**
+ * 声明层（boundary/values/narrative）：出处是「声明与整理」，不是「被证据挣来的倾向」。
+ *
+ * A1（2026-11-20 复核）生产实测：embedding 漂移把 boundary 4/4、narrative 5/5、values 17/18
+ * 判成 frozen，卡面却仍按 source:declared/confidence:high 注入 boundary——同一层
+ * 「判据说失效、卡面说不可协商」。冲突来自两处口径：boundary 的读侧本来就放行 frozen
+ * （card-service.ts），而 values/narrative 被冻会直接从卡上消失。
+ *
+ * 收敛口径：这三层可以被漂移**记账**（report.drift 与 meta.lastDrift 照写，可复核），
+ * 但不迁移状态、不折权重、不写 validTo。身份/自我/语体这类「挣来的」层维持冻结不变。
+ */
+export const DECLARED_LAYERS: ReadonlySet<SoulLayer> = new Set<SoulLayer>(["boundary", "values", "narrative"]);
+
+/**
+ * 这一条本次是否应「只记账、不冻结」。
+ * 三个条件缺一不可：本轮真迁移（act，method=embedding）、判成 freeze、层属声明层。
+ */
+export function isDeclaredLayerHold(layer: SoulLayer, verdict: DriftVerdictKind, act: boolean): boolean {
+  return act && verdict === "freeze" && DECLARED_LAYERS.has(layer);
+}
+
 export async function measureDrift(input: DriftInput): Promise<DriftVerdict> {
   const track = trackOf(input.layer);
   const cfg = input.config;

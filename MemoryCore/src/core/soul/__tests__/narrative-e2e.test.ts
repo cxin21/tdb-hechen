@@ -122,8 +122,11 @@ describe("P6 端到端：叙事章节落到真实 tick", () => {
     // 4) 卡面：新章进「最近」块并带事件 id；十二周前的轻事件衰减到注入门下，不注入。
     expect(narrativeDecayedSalience(oldChapter)).toBeLessThan(NARRATIVE_INJECT_MIN_SALIENCE);
     const card = await assembleSoulCard({ store, tenant: TENANT, persist: false });
-    expect(card.text).toContain(String(recentChapter.title));
-    expect(card.text).not.toContain(String(oldChapter.title));
+    // ADR-0030 D2：卡面只留「她是谁 / 她在这个人眼里的位置 / 一条红线」，章节残留在 blocks 里，
+    // 不再进卡面正文。这条用例要证的「新章进最近块、老化章不注入」仍然成立，读数位置换成块文本。
+    const recentText = card.blocks.find((b) => b.id === "recent")?.text ?? "";
+    expect(recentText).toContain(String(recentChapter.title));
+    expect(recentText).not.toContain(String(oldChapter.title));
     const recentBlock = card.blocks.find((b) => b.id === "recent");
     expect(recentBlock?.evidenceIds ?? []).toEqual(expect.arrayContaining(["ep-fix", "ep-work", "ep-decide"]));
 

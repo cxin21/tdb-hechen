@@ -119,6 +119,22 @@ describe("buildStructuredRelationshipLines：4 条结构化关系", () => {
   });
 });
 
+describe("缺陷 a：宠物边不进卡（渲梁口挡住，不删库里已有脏边）", () => {
+  it("「曾养的猫 → 团子」省略并给 obj_not_person，其余真人的边照常縸", () => {
+    const out = buildStructuredRelationshipLines({
+      relations: [
+        rel({ relId: "r1", objKey: "p_tuanzi", pred: "曾养的猫" }),
+        rel({ relId: "r2", objKey: "p_zhou", pred: "上级" }),
+      ],
+      personNames: new Map([...NAMES, ["p_tuanzi", "团子"]]),
+      persons: [HE],
+    });
+    expect(out.lines).toEqual(["你与周衡：上级"]);
+    expect(out.warnings).toEqual(["obj_not_person:r1"]);
+    expect(out.lines.join("\n")).not.toContain("团子");
+  });
+});
+
 describe("buildCardInput：按人过滤时 relationship 只认结构化行（fail-closed）", () => {
   const oldLine = "用户对我的要求：「这里别写死」——我只回了话，没改";
 

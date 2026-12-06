@@ -1,0 +1,14 @@
+import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true });
+const q = (s,...p)=>{try{return db.prepare(s).all(...p)}catch(e){return [{err:e.message.slice(0,60)}]}};
+const T=["team-2k12lgb650","usr-2m7b1144d9","agt-2m7buribzz"];
+const out={};
+out.snaps=q("select version, ts, trigger, substr(content_hash,1,12) h from soul_snapshots order by version desc limit 6");
+out.gateCols=q("PRAGMA table_info(soul_gate_stats)").map(c=>c.name).join(",");
+out.gateRecent=q("select code, count(*) c, max(at) last from soul_gate_stats where team_id=? and user_id=? and agent_id=? group by code order by last desc limit 8",...T);
+out.ledgerRecent=q("select action, substr(coalesce(before_hash,''),1,8) b, substr(coalesce(after_hash,''),1,8) a, coalesce(reason_code,'') rc, ts from soul_ledger where team_id=? and user_id=? and agent_id=? and action in ('update','drift','invalidate','admit','freeze','rollback') order by ts desc limit 10",...T);
+out.ledgerCols=q("PRAGMA table_info(soul_ledger)").map(c=>c.name).join(",");
+out.labels=q("select label,status,first_seen,last_seen from soul_trait_label where status!='seed' order by last_seen desc limit 8");
+out.rels=q("select subj_key,pred,obj_key,direction,status,valid_from,valid_to from soul_person_relation limit 8");
+out.personaUpdated=q("select layer,state,substr(text,1,26) t,updated_at from soul_persona where team_id=? and user_id=? and agent_id=? order by updated_at desc limit 8",...T);
+console.log(JSON.stringify(out,null,1).slice(0,3800));

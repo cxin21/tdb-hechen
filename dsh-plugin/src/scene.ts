@@ -29,14 +29,30 @@ export interface SceneResult {
   signals: Record<string, number>;
 }
 
-/** 三档固定话术，均 ≤60 字（判据）。写死常量：同一输入必须永远同一输出。 */
-export const SCENE_LINES: Record<SceneTone, string> = {
-  松: '对方在闲聊，短句接住，别提前交作业。',
-  常: '正常推进，先结论后理由。',
-  收: '对方在等你交付，先给结论，别铺陈。',
-};
-
+/**
+ * 2026-11-27（用户 m01467）：注入行不再下发档位结论与行为指令，只交一件模型自己看不见的
+ * 事实——距上一条多久。
+ *
+ * 为什么撤掉：原来这一行是「对方在闲聊，短句接住，活儿等他问了再交」这类判定句 + 指令。
+ * 判定来自七个代理量的加权猜测，却用陈述句写成事实；模型手里本来就有那条原话，
+ * 等于拿低分辨率结论盖住高分辨率原文。猜错时也不是「没帮上」，是主动把语气带偏。
+ * 档位照旧算（可解释、可回放），只进日志，不进注入面。
+ *
+ * 注入行 ≤60 字（判据），因为它要与其它片段共享 volatile 预算。
+ */
 const SCENE_LINE_MAX_CHARS = 60;
+
+/** 距上一条的人话：不足 1 分钟或无间隔信息时给空串（首轮不凭空编一个节奏）。 */
+export function formatSceneGap(gapMs: number | undefined): string {
+  if (gapMs === undefined || !Number.isFinite(gapMs) || gapMs <= 0) return '';
+  // 一律向下取整：不足一分钟就说「一分钟」是夸大，宁可不给这一行。
+  const minutes = Math.floor(gapMs / 60_000);
+  if (minutes < 1) return '';
+  if (minutes < 60) return '距上一条 ' + minutes + ' 分钟';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return '距上一条 ' + hours + ' 小时';
+  return '距上一条 ' + Math.floor(hours / 24) + ' 天';
+}
 const SCENE_SHOU = 0.62;
 const SCENE_SONG = 0.38;
 
@@ -158,14 +174,12 @@ export function computeScene(input: SceneInput): SceneResult {
   const signals = signalsOf(input ?? { lastUserText: '', recentUserTexts: [] });
   const score = scoreOf(signals);
   // 分数进 signals 是为了可回放：出问题时能直接看「哪个信号把它推到这一档」，
-  // 不用凭三档结论反猜。
+  // 不用凭档位结论反猜。
   const withScore: Record<string, number> = { ...signals, score };
   const last = normalized(input?.lastUserText ?? '');
-  if (last === '') {
-    return { tone: '常', line: SCENE_LINES['常'], signals: withScore };
-  }
-  const tone = toneOf(score);
-  const line = SCENE_LINES[tone].slice(0, SCENE_LINE_MAX_CHARS);
+  // 空输入不给档位含义：拿不到这一轮的话时，不凭空收紧或放松。档位只进日志。
+  const tone: SceneTone = last === '' ? '常' : toneOf(score);
+  const line = formatSceneGap(input?.gapMs).slice(0, SCENE_LINE_MAX_CHARS);
   if (input?.isGroup === true) {
     // 群聊不改档位，只留个可回放的标记（当前没有据此改变话术的证据）。
     return { tone, line, signals: { ...withScore, group: 1 } };
@@ -173,7 +187,7 @@ export function computeScene(input: SceneInput): SceneResult {
   return { tone, line, signals: withScore };
 }
 
-/** 注入时的一行：稳定前缀（`场合：`）只为可读，档位话术本身不带任何内部词。 */
+/** 注入时的一行：只有事实，不加「场合：」这类结论性前缀。 */
 export function formatSceneLine(result: SceneResult): string {
-  return '场合：' + result.line;
+  return result.line;
 }

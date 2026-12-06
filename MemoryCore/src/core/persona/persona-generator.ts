@@ -268,13 +268,17 @@ export class PersonaGenerator {
 
     // 11. Append fresh scene navigation and write final content
     const nav = generateSceneNavigation(index, undefined, false);
-    // M 演化留痕（设计 persona §4）：启用 duratives(M) 时记录本轮画像演化痕迹
-    const evoTrace = this.durativesProvider
-      ? `\n<!-- persona-evolution ${new Date().toISOString()} reason=${encodeURIComponent(triggerReason ?? "")} durativesInput=true -->\n`
-      : "";
-    const finalContent = nav
-      ? `${personaText}${evoTrace}\n\n${nav}\n`
-      : `${personaText}${evoTrace}\n`;
+    // M 演化留痕（设计 persona §4）：启用 duratives(M) 时记录本轮画像演化痕迹。
+    // 2026-11-22：不再写进 persona.md。那行 HTML 注释是给实现看的，但 persona.md 会被
+    // head pack 原样注入系统提示词 —— URL 编码的中文 reason 就成了模型读到的一段乱码
+    // 注释（生产实测在两个会话的提示词里各命中一次）。全仓也没有任何代码读回它，
+    // 所以落进日志才是它该去的地方；文件保持「只有给人读的人格」。
+    if (this.durativesProvider) {
+      this.logger?.info?.(
+        `${TAG} persona-evolution durativesInput=true reason=${triggerReason ?? ""}`,
+      );
+    }
+    const finalContent = nav ? `${personaText}\n\n${nav}\n` : `${personaText}\n`;
     if (this.storage) {
       await this.storage.writeFile(targetFile, finalContent);
     } else {

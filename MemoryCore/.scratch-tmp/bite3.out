@@ -1,0 +1,4 @@
+baseline groups 46 sample ["scripts/backfill-theme-aliases.ts\u0000TS2551","scripts/backfill-theme-aliases.ts\u0000TS2339"]
+HOLE baseline(-1 at "scripts/backfill-theme-aliases.ts\u0000TS2551" ) -> {"added":0,"removed":9,"reclassified":0} added: []
+SIM +3 new error drift.ts -> {"added":1,"removed":9,"reclassified":0} added: [{"file":"src/core/soul/drift.ts","code":"TS2532","before":0,"after":3,"newFile":true}]
+current: total 121 files 23 | drift.ts errors 0 | worker.ts 0

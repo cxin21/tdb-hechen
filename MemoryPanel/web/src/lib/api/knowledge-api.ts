@@ -469,12 +469,24 @@ export const knowledgeApi = {
     refetch: (wikiId: string): Promise<{ wiki_id: string; status: string }> =>
       panelPost('/wiki/source/refetch', { wiki_id: wikiId }),
 
-    /** @deprecated 使用 teamAssets */
-    list: async (teamId: string): Promise<WikiDetail[]> => {
+    /**
+     * 团队 Wiki 分页列表（W2 list）。
+     *
+     * 分页口径：BFF /wiki/list 透传 KS /v3/wiki/list 的 limit(默认 20，上限 100)/offset，
+     * 并原样返回 {items,total} —— total 是**过滤前**的全量条数，可直接算页数。
+     * status 过滤在 KS 侧生效（wikiService.count 同条件），所以 total 与 status 一致。
+     */
+    list: async (
+      teamId: string,
+      opts?: { status?: string; limit?: number; offset?: number },
+    ): Promise<{ items: WikiDetail[]; total: number }> => {
       const d = await panelPost<{ items: WikiDetail[]; total: number }>('/wiki/list', {
         team_id: teamId,
+        ...(opts?.status ? { status: opts.status } : {}),
+        ...(typeof opts?.limit === 'number' ? { limit: opts.limit } : {}),
+        ...(typeof opts?.offset === 'number' ? { offset: opts.offset } : {}),
       });
-      return d.items ?? [];
+      return { items: d.items ?? [], total: d.total ?? 0 };
     },
 
     /** 团队 Wiki 池（meta list-accessible visibility=team + KS join） */
@@ -655,12 +667,18 @@ export const knowledgeApi = {
         repo_name: opts.repoName,
       }),
 
-    /** @deprecated 使用 teamAssets */
-    list: async (teamId: string): Promise<CodeGraphDetail[]> => {
+    /** 团队 CodeGraph 分页列表（C2 list）；分页口径与 wiki.list 一致：{items,total}，total 为全量条数。 */
+    list: async (
+      teamId: string,
+      opts?: { status?: string; limit?: number; offset?: number },
+    ): Promise<{ items: CodeGraphDetail[]; total: number }> => {
       const d = await panelPost<{ items: CodeGraphDetail[]; total: number }>('/code-graph/list', {
         team_id: teamId,
+        ...(opts?.status ? { status: opts.status } : {}),
+        ...(typeof opts?.limit === 'number' ? { limit: opts.limit } : {}),
+        ...(typeof opts?.offset === 'number' ? { offset: opts.offset } : {}),
       });
-      return d.items ?? [];
+      return { items: d.items ?? [], total: d.total ?? 0 };
     },
 
     /** 团队 Code 池 */

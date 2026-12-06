@@ -1,0 +1,11 @@
+const { DatabaseSync } = await import("node:sqlite");
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true });
+const q = (s) => db.prepare(s).all();
+console.log("=== self:hx ledger by item+action");
+for (const r of q("SELECT item_id, action, COUNT(*) n, MIN(at) f, MAX(at) l FROM soul_ledger WHERE item_id LIKE 'self:hx-%' GROUP BY item_id, action ORDER BY n DESC")) console.log(JSON.stringify(r));
+console.log("=== self action totals");
+for (const r of q("SELECT action, COUNT(*) n FROM soul_ledger WHERE item_id LIKE 'self:hx-%' GROUP BY action")) console.log(JSON.stringify(r));
+console.log("=== self current rows");
+for (const r of q("SELECT item_id, state, weight, last_evidence_at, substr(text,1,34) t FROM soul_persona WHERE layer='self' ORDER BY weight DESC LIMIT 10")) console.log(JSON.stringify(r));
+console.log("=== any drift rows in ledger?");
+for (const r of q("SELECT action, COUNT(*) n FROM soul_ledger GROUP BY action ORDER BY n DESC")) console.log(JSON.stringify(r));

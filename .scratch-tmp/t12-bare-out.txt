@@ -1,0 +1,1 @@
+BARE {"before":{"hash":"#/legacy","consoleShell":true,"title":"Memory Hub / ? / 选择 team / 未选择 / 使用说明 / 回星图"},"res":"dispatched","after":{"hash":"#/","consoleShell":false,"starmap":true}}

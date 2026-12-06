@@ -1,0 +1,10 @@
+const Database = require('better-sqlite3');
+const db = new Database('D:/TDB/data/vectors.db', { readonly: true });
+const q = (sql) => { try { return db.prepare(sql).all(); } catch (e) { return { err: String(e.message) }; } };
+const out = {};
+out.tables = q("select name from sqlite_master where type='table' and name like 'soul_%'").map((r) => r.name);
+out.traitState = q("select agent_id, state, updated_at from soul_trait_state limit 5");
+out.life = q("select field, statement, confidence, status from soul_agent_life where status='active' order by field limit 40");
+out.profileCols = q("pragma table_info(agent_profiles)").map((r) => r.name);
+db.close();
+console.log(JSON.stringify(out, null, 1));

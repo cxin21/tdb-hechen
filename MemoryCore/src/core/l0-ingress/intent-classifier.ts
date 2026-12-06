@@ -1,4 +1,5 @@
 import { isClaudeCodeInternalPrompt, isDshRuntimeContextSnapshot } from "./user-query-extractor.js";
+import { isSubagentBrief } from "../../utils/sanitize.js";
 
 /**
  * #83 入口单点定源：对 handler 收到的 messages 数组做一次性分类，
@@ -237,6 +238,10 @@ function classifyOne(
 
   // ②行首头规则
   if (SCAFFOLD_HEAD_PREFIXES.some((h) => trimmed.startsWith(h))) return mk("scaffold", "");
+  // ②b A4r3：派给子代理的任务书。它是「我写给另一个模型的系统文本」，不是他本人的意图；
+  //     头部是精确短语（见 SUBAGENT_BRIEF_HEADS），不放宽成「含你是」。判 scaffold 后
+  //     L1 结构性挡掉，事件层也据此出局——两处都靠这一条判据，不再各自猜长度。
+  if (isSubagentBrief(trimmed)) return mk("scaffold", "");
   if (REPLAY_RE.test(raw)) return mk("scaffold", "");
 
   // ③内容级剥噪 → ④残差兜底

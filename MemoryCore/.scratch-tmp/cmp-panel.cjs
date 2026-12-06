@@ -1,0 +1,10 @@
+const fs=require('node:fs');
+const p=JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/panel-card.json','utf8'));
+const c=JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/card-final3.json','utf8'));
+const pd=p.data??p, cd=c.data??c;
+console.log('panel keys', Object.keys(pd).slice(0,25).join(','));
+const pick=(o)=>({version:o.version,chars:o.chars??(o.text?o.text.length:undefined),hash:o.hash,textHash:o.textHash});
+console.log('panel', JSON.stringify(pick(pd)));
+console.log('core ', JSON.stringify(pick(cd)));
+const t=JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/panel-trait.json','utf8'));
+console.log('trait', JSON.stringify(t).slice(0,400));

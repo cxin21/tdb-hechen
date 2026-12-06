@@ -161,8 +161,10 @@ describe("P4 端到端：自我模型 / 校准 / 反思落到真实 tick", () =>
 
     // 5) 卡面：低置信度的行带「（推测）」，不被写成定论。
     const card = await assembleSoulCard({ store, tenant: TENANT, persist: false });
-    expect(card.text).toContain("（推测）");
-    expect(card.text).toContain("测试");
+    // ADR-0030 D2：自我模型行进「记得」块，卡面正文只剩三段锚；读数换到块文本。
+    const memoryText = card.blocks.find((b) => b.id === "memory")?.text ?? "";
+    expect(memoryText).toContain("（推测）");
+    expect(memoryText).toContain("测试");
 
     // 6) 重放：同一批事件再跑一次，校准不翻倍、自我模型与反思都不新增。
     const moodEventsBefore = rows(db, "soul_mood_events").length;

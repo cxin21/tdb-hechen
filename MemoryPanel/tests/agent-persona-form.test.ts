@@ -128,6 +128,9 @@ describe('buildPersonaSaveBody', () => {
       selfImage: '  一个把话说明白的人。 ',
       voice: '   ',
       purpose: '',
+      appearance: '',
+      habitat: '  ',
+      belongings: '',
       traits: [{ label: '严谨', weight: 0.7 }],
       redlinesText: '不替用户做决定\n\n不编造没验过的结论\n',
     });
@@ -137,6 +140,9 @@ describe('buildPersonaSaveBody', () => {
       self_image: '一个把话说明白的人。',
       voice: undefined,
       purpose: undefined,
+      appearance: undefined,
+      habitat: undefined,
+      belongings: undefined,
       traits: [{ label: '严谨', weight: 0.7 }],
       redlines: [
         { text: '不替用户做决定', active: true },
@@ -165,6 +171,63 @@ describe('读回解析与空表单判定', () => {
     ]);
     expect(retiredRedlinesOf(record).map((r) => r.text)).toEqual(['旧红线']);
     expect(draftFromPersona(record).redlinesText).toBe('不替用户做决定');
+  });
+
+  it('载体三项：填了就按原值提交，读回来能落进表单', () => {
+    const draftIn = {
+      ...emptyPersonaDraft(),
+      appearance: '  三十来岁，戴一副旧黑框眼镜。 ',
+      habitat: '靠窗那张桌子前',
+      belongings: '一本卷了边的便签本',
+    };
+    const body = buildPersonaSaveBody('agt-1', '小艾', draftIn);
+    expect(body.appearance).toBe('三十来岁，戴一副旧黑框眼镜。');
+    expect(body.habitat).toBe('靠窗那张桌子前');
+    expect(body.belongings).toBe('一本卷了边的便签本');
+
+    const back = draftFromPersona(
+      parseAgentPersona({
+        agent_id: 'agt-1',
+        name: '小艾',
+        appearance: '三十来岁，戴一副旧黑框眼镜。',
+        habitat: '靠窗那张桌子前',
+        belongings: '一本卷了边的便签本',
+      }),
+    );
+    expect(back.appearance).toBe('三十来岁，戴一副旧黑框眼镜。');
+    expect(back.habitat).toBe('靠窗那张桌子前');
+    expect(back.belongings).toBe('一本卷了边的便签本');
+  });
+  it('生活三栏（P2）：填了就按原值提交，读回来能落进表单；空着不发字段', () => {
+    const draftIn = {
+      ...emptyPersonaDraft(),
+      likes: '  白米饭，最爱没有之一 ',
+      dislikes: '菜太多盖住饭了',
+      routine: '窝着追剧、打游戏，或者刚睡醒在吃饭',
+    };
+    const body = buildPersonaSaveBody('agt-1', '大肥鱼', draftIn);
+    expect(body.likes).toBe('白米饭，最爱没有之一');
+    expect(body.dislikes).toBe('菜太多盖住饭了');
+    expect(body.routine).toBe('窝着追剧、打游戏，或者刚睡醒在吃饭');
+
+    const back = draftFromPersona(
+      parseAgentPersona({
+        agent_id: 'agt-1',
+        name: '大肥鱼',
+        likes: '白米饭，最爱没有之一',
+        dislikes: '菜太多盖住饭了',
+        routine: '窝着追剧、打游戏，或者刚睡醒在吃饭',
+      }),
+    );
+    expect(back.likes).toBe('白米饭，最爱没有之一');
+    expect(back.dislikes).toBe('菜太多盖住饭了');
+    expect(back.routine).toBe('窝着追剧、打游戏，或者刚睡醒在吃饭');
+
+    // 空着就不发字段（不写空串覆盖已有值）。
+    const empty = buildPersonaSaveBody('agt-1', '大肥鱼', emptyPersonaDraft());
+    expect(empty.likes).toBeUndefined();
+    expect(empty.dislikes).toBeUndefined();
+    expect(empty.routine).toBeUndefined();
   });
 
   it('未设定（null）→ 空表单起步，不预填名字/形象', () => {

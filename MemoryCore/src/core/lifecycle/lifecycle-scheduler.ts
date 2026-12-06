@@ -15,6 +15,7 @@ import type { GoalMaintenanceResult } from "../soul/goals.js";
 import type { SelfModelMaintenanceResult } from "../soul/self-model-maintenance.js";
 import type { NarrativeMaintenanceResult } from "../soul/narrative.js";
 import type { ValueMaintenanceResult } from "../soul/value-maintenance.js";
+import type { AgentLifeMaintenanceResult } from "../soul/agent-life-maintenance.js";
 import { createTraitJudge } from "../soul/trait-judge.js";
 import { createPersonProfiler, type PersonProfileReport } from "../person/profile-distiller.js";
 
@@ -202,6 +203,11 @@ export interface SoulTickSummary {
    * 注意 gateHits 是「判了会拦」不是「拦了」——shadow 期输出一个字符都没改。
    */
   values?: ValueMaintenanceResult;
+  /**
+   * P2（2026-11-24）她自己的生活账（跨租户求和）：看了几条生活事件、写了几条、
+   * 因证据对不上原文丢了几条。undefined = 本轮没接 agentLifeLlm 或 store 没有写面。
+   */
+  agentLife?: AgentLifeMaintenanceResult;
   /** 本轮告警码（语言未覆盖 / 标签长尾）。调度器必须打出来，不能只留在 worker 报告里。 */
   alerts?: string[];
 }
@@ -361,6 +367,9 @@ export async function runSoulMaintenanceTick(deps: SoulTickDeps): Promise<SoulTi
         // P2-H：人物档案通道与 soul 共用同一个 runner，但有自己的调用节奏（一人一次、
         // 每 tick ≤ min(8, maxUpdatedPerCycle*2) 人，A12）。runner 缺失时整条通道缺席。
         personProfiler: deps.llmRunner ? createPersonProfiler(deps.llmRunner, { logger: deps.logger }) : undefined,
+        // P2（2026-11-24）：她自己的生活提炼（soul_agent_life）。同一个 runner、独立一次调用，
+        // 不吃 llmCallBudget；runner 缺失时整条通道缺席，worker 的 report.agentLife 保持 undefined。
+        agentLifeLlm: deps.llmRunner ?? undefined,
         // 漂移检测要向量器；缺省时 worker 如实标注 driftSkipped，不用词面相似伪造分数。
         embed: deps.embeddingService
           ? async (text: string) => Array.from(await deps.embeddingService!.embed(text))
@@ -566,6 +575,29 @@ export async function runSoulMaintenanceTick(deps: SoulTickDeps): Promise<SoulTi
         values.gateHits += res.values.gateHits;
         values.gateLogged += res.values.gateLogged;
         values.dilemmas += res.values.dilemmas;
+      }
+      // P2（2026-11-24）：她自己的生活账也要进 summary——「写了 0 条」与「没接线」
+      // 靠这个字段区分，只看日志会以为是模型没给。
+      if (res.agentLife) {
+        if (!summary.agentLife) {
+          summary.agentLife = {
+            scanned: 0,
+            prompted: 0,
+            items: 0,
+            rejectedNoEvidence: 0,
+            rejectedShape: 0,
+            written: 0,
+            retired: 0,
+          };
+        }
+        const life = summary.agentLife;
+        life.scanned += res.agentLife.scanned;
+        life.prompted += res.agentLife.prompted;
+        life.items += res.agentLife.items;
+        life.rejectedNoEvidence += res.agentLife.rejectedNoEvidence;
+        life.rejectedShape += res.agentLife.rejectedShape;
+        life.written += res.agentLife.written;
+        life.retired += res.agentLife.retired;
       }
       // S4：特质漂移是本轮唯一会改「我是谁」的写径，必须进 summary 而不是只留在日志里。
       if (res.trait || res.traitSkipped) {

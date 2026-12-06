@@ -19,6 +19,7 @@
     "typecheck:gate": "node scripts/typecheck-gate.mjs",
     "typecheck:baseline": "node scripts/typecheck-gate.mjs --update",
     "typecheck:gate:test": "node --test scripts/typecheck-gate.test.mjs",
+    "soul:card-score": "node scripts/soul-card-score.mjs",
     "format": "node scripts/format-changed.mjs --write",
     "format:check": "node scripts/format-changed.mjs",
     "test:oss": "vitest run -c vitest.oss.config.ts",

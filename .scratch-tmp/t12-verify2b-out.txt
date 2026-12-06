@@ -1,0 +1,113 @@
+BOOT {"hash":"","consoleShell":false,"starmap":true}
+CASES [
+  {
+    "want": "#/legacy/wiki",
+    "got": "#/legacy/wiki",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/code",
+    "got": "#/legacy/code",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/skills",
+    "got": "#/legacy/skills",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/memory",
+    "got": "#/legacy/memory",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/soul",
+    "got": "#/legacy/soul",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/team/members",
+    "got": "#/legacy/team/members",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/team/agents",
+    "got": "#/legacy/team/agents",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/team/api-keys",
+    "got": "#/legacy/team/api-keys",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/settings",
+    "got": "#/legacy/settings",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy",
+    "got": "#/legacy",
+    "hashKept": true,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/chat_memory",
+    "got": "#/legacy/memory",
+    "hashKept": false,
+    "consoleShell": true,
+    "starmap": false,
+    "error": false,
+    "text": "Memory Hub ? 选择 team 未选择 使用说明 回星图 中文 何 何晨 组织与权限 成员管理 Agents 管理 API Key 设置 资产管理 W"
+  },
+  {
+    "want": "#/legacy/unknown-page",
+    "got": "#/",
+    "hashKept": false,
+    "consoleShell": false,
+    "starmap": true,
+    "error": false,
+    "text": "团队列表没有取到：接口失败或当前账号无可见团队。 重试 记忆星图 团队 无团队 Agent 无 agent 记忆块 新建 重算星图 何晨 旧控制台 登出 观测对"
+  }
+]
+BACK {"clicked":"clicked","hash":"#/soul","starmap":true,"consoleShell":false,"err":false,"text":"团队列表没有取到：接口失败或当前账号无可见团队。 重试 记忆星图 团队 无团队 Agent 无 agent 记忆块 新建 重算星图 何晨 旧控制台 登出 观测对"}
+MENU {"navClicked":"no-menu:22","hash":"#/legacy/soul","consoleShell":true,"starmap":false}

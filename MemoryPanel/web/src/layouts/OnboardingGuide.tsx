@@ -422,7 +422,8 @@ export function OnboardingGuide({
   // tea Guide 内置 mask 基于 react-popper 定位：在内部滚动容器（tea-layout__content）
   // 下存在固定偏差（约 3~5px），且不随滚动更新（滚动后偏差进一步放大），导致高亮框
   // "漏边"。这里改用 getBoundingClientRect 实时计算（capture 监听内部容器滚动 +
-  // resize），并用全局 CSS 隐藏 Guide 自带 mask（见 index.css `.tea-overlay[style*="z-index: 9999"]`）。
+  // resize）。Guide 自带 mask 在源头关闭（下方 <Guide showMask={false}>），
+  // 不再依赖 index.css 里的属性选择器 hack。
   const anchorSelector =
     current >= 0 && steps[current] ? steps[current].selector : FALLBACK_SELECTOR;
   const [anchorBox, setAnchorBox] = useState<{
@@ -481,6 +482,7 @@ export function OnboardingGuide({
         finishText={t('onboarding.finish')}
         startFinishText={t('onboarding.start')}
         autoScrollIntoView
+        showMask={false}
       />
       {anchorBox && (
         <div className="_guide-mask" aria-hidden="true">

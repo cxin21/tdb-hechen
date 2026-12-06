@@ -1,0 +1,11 @@
+const { DatabaseSync } = await import("node:sqlite");
+const db = new DatabaseSync("D:/TDB/data/vectors.db", { readOnly: true });
+const q = (s, ...a) => db.prepare(s).all(...a);
+console.log("=== self:hx 账本在 11-19 之后的分布");
+for (const r of q("SELECT substr(at,1,10) d, action, COUNT(*) n FROM soul_ledger WHERE item_id LIKE 'self:hx-%' AND at >= '2026-11-19' GROUP BY d, action ORDER BY d")) console.log(JSON.stringify(r));
+console.log("=== 全库最后一次 self drift");
+for (const r of q("SELECT MAX(at) m FROM soul_ledger WHERE item_id LIKE 'self:hx-%' AND action='drift'")) console.log(JSON.stringify(r));
+console.log("=== 全库最后一条账本");
+for (const r of q("SELECT MAX(at) m FROM soul_ledger")) console.log(JSON.stringify(r));
+console.log("=== 当前时间进程侧：soul_persona self 层");
+for (const r of q("SELECT state, COUNT(*) n FROM soul_persona WHERE layer='self' GROUP BY state")) console.log(JSON.stringify(r));

@@ -57,6 +57,27 @@ describe("meta_agent_persona：建表幂等 + F7 单向写回名称", () => {
     store.close();
   });
 
+  it("载体三项（外貌/常驻场景/随身物）落库并原样读回", () => {
+    const store = makeStore();
+    const agent = seedAgent(store);
+    store.saveAgentPersona(agent.agent_id, {
+      team_id: agent.team_id,
+      name: "砚舟",
+      appearance: "三十来岁，戴一副旧黑框眼镜",
+      habitat: "靠窗那张桌子前",
+      belongings: "一本卷了边的便签本",
+      fingerprint: "e".repeat(64),
+    });
+    const back = store.getAgentPersona(agent.agent_id)!;
+    expect(back.appearance).toBe("三十来岁，戴一副旧黑框眼镜");
+    expect(back.habitat).toBe("靠窗那张桌子前");
+    expect(back.belongings).toBe("一本卷了边的便签本");
+    // 未给的载体字段是空串，不是 undefined —— 渲染层据此判断「没声明」。
+    store.saveAgentPersona(agent.agent_id, { team_id: agent.team_id, name: "砚舟二", fingerprint: "f".repeat(64) });
+    expect(store.getAgentPersona(agent.agent_id)!.appearance).toBe("");
+    store.close();
+  });
+
   it("agent 不存在时返回 null，不建孤儿行", () => {
     const store = makeStore();
     const saved = store.saveAgentPersona("ghost", {

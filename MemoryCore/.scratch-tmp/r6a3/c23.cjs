@@ -1,0 +1,11 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db',{readOnly:true});
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{error:e.message}]}};
+const T='team-2k12lgb650',U='usr-2m7b1144d9',A='agt-2m7buribzz';
+const o={};
+o.ledger_actions=all("select action, count(*) c from soul_ledger where team_id=? and user_id=? and agent_id=? group by action order by c desc",T,U,A);
+o.ledger_recent=all("select action, reason, at from soul_ledger where team_id=? and user_id=? and agent_id=? order by at desc limit 8",T,U,A);
+o.persona_state=all("select layer, state, count(*) c, sum(case when valid_to is null then 1 else 0 end) open_, sum(case when instr(coalesce(meta_json,''),'supersededBy')>0 then 1 else 0 end) sup from soul_persona where team_id=? and user_id=? and agent_id=? group by layer,state order by layer",T,U,A);
+o.l1_dup_by_day=all("select substr(created_time,1,10) d, count(*) n, count(distinct content) u from l1_records where team_id=? and user_id=? and agent_id=? group by d having n>1 order by d desc limit 12",T,U,A);
+o.meta_key_samples=all("select substr(created_time,1,10) d, sum(case when json_extract(metadata_json,'$.contentKey') is not null then 1 else 0 end) ck, count(*) n from l1_records where team_id=? and user_id=? and agent_id=? group by d order by d desc limit 10",T,U,A);
+console.log(JSON.stringify(o,null,1));

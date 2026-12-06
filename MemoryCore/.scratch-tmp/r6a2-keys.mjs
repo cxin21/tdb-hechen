@@ -1,0 +1,13 @@
+const u = "http://127.0.0.1:8420/v3/soul/turn?team=team-2k12lgb650&user=usr-2m7b1144d9&agent=agt-2m7buribzz";
+const r = await fetch(u, { signal: AbortSignal.timeout(20000) });
+const j = await r.json();
+const d = j.data ?? j;
+console.log("turn keys:", Object.keys(d).join(","));
+console.log("state keys:", Object.keys(d.state ?? {}).join(","));
+console.log("mood:", JSON.stringify(d.state?.mood));
+console.log("text:", JSON.stringify(String(d.text)));
+const c = await (await fetch("http://127.0.0.1:8420/v3/soul/card?team=team-2k12lgb650&user=usr-2m7b1144d9&agent=agt-2m7buribzz", { signal: AbortSignal.timeout(20000) })).json();
+const cd = c.data ?? c;
+console.log("card keys:", Object.keys(cd).join(","));
+console.log("card state keys:", Object.keys(cd.state ?? {}).join(","));
+console.log("card state.mood:", JSON.stringify(cd.state?.mood ?? cd.mood ?? null));

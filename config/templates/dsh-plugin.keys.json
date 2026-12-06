@@ -394,41 +394,6 @@
       "consumed": true
     },
     {
-      "path": "volatile.knowledge.enabled",
-      "type": "bool",
-      "default": true,
-      "env": null,
-      "source": "dsh-plugin/src/config.ts:537",
-      "consumed": true,
-      "defaultNote": "2026-11-07 重锚：原 :526 指向 volatile.wiki.enabled（同名 enabled 误配），knowledge.enabled 实际在 :537"
-    },
-    {
-      "path": "volatile.knowledge.maxChars",
-      "type": "int",
-      "default": 3000,
-      "env": null,
-      "source": "dsh-plugin/src/config.ts:538",
-      "consumed": true,
-      "defaultNote": "2026-11-07 重锚：原 :530 落在 wiki.maxChars，knowledge.maxChars 实际在 :538"
-    },
-    {
-      "path": "volatile.knowledge.maxResources",
-      "type": "int",
-      "default": 8,
-      "env": null,
-      "source": "dsh-plugin/src/config.ts:539",
-      "consumed": true
-    },
-    {
-      "path": "volatile.knowledge.timeoutMs",
-      "type": "ms",
-      "default": 2500,
-      "env": null,
-      "source": "dsh-plugin/src/config.ts:540",
-      "consumed": true,
-      "defaultNote": "2026-11-07 重锚：knowledge 块内 timeoutMs 在 :540（原 :531 属 wiki 块）"
-    },
-    {
       "path": "writeback.enabled",
       "type": "bool",
       "default": true,
@@ -598,14 +563,6 @@
       "default": false,
       "env": null,
       "source": "dsh-plugin/src/config.ts:616",
-      "consumed": true
-    },
-    {
-      "path": "skill.headPackChars",
-      "type": "int",
-      "default": 8000,
-      "env": null,
-      "source": "dsh-plugin/src/config.ts:618",
       "consumed": true
     },
     {
@@ -809,8 +766,8 @@
     }
   ],
   "coverage": {
-    "sourceKeys": 98,
-    "templateKeys": 97,
+    "sourceKeys": 93,
+    "templateKeys": 92,
     "ignoredKeys": 1,
     "note": "98 个叶子全部进模板；其中 6 个 consumed:false 是孤儿/死接线（见各自 orphan+reason），仍留在 keys[] 以便使用者看得见 2026-11-07：行号锚点按源码最近字面量重锚（模板长期漂移），并补登漏登记键 0 个。"
   }

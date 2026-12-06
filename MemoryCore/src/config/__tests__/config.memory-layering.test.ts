@@ -71,11 +71,33 @@ describe("A3 extraction.atomicMaxChars / atomicityRewrite / actorTagging", () =>
   });
 });
 
+describe("r7a3 F1 extraction.intraBatch", () => {
+  // 这是缺陷修复的开关，不是实验开关：缺省必须是「开」，否则同批近重复继续双双落库。
+  it("缺省开：enabled=true, minCos=0.95", () => {
+    expect(parseConfig({}).extraction.intraBatch).toEqual({ enabled: true, minCos: 0.95 });
+  });
+
+  it("单一事实源：config 缺省 minCos 与 l1-dedup 的 DEFAULT_INTRA_BATCH_SIM 相等", async () => {
+    const { DEFAULT_INTRA_BATCH_SIM } = await import("../../core/record/l1-dedup.js");
+    expect(parseConfig({}).extraction.intraBatch.minCos).toBe(DEFAULT_INTRA_BATCH_SIM);
+  });
+
+  it("可显式关闭、minCos clamp 0..1", () => {
+    expect(parseConfig({ extraction: { intraBatch: { enabled: false } } }).extraction.intraBatch.enabled).toBe(false);
+    expect(parseConfig({ extraction: { intraBatch: { minCos: 1.7 } } }).extraction.intraBatch.minCos).toBe(1);
+    expect(parseConfig({ extraction: { intraBatch: { minCos: -0.2 } } }).extraction.intraBatch.minCos).toBe(0);
+  });
+});
+
 describe("B4 extraction.dedupPrefilter", () => {
   // 2026-11-03：minCos 缺省 0.90 → 0.82。0.90 落在"应合并对 0.8587~0.9918"的偏内区，
   // 只开 enabled 不配 minCos 会把真重复放过（门恒空转）——0.82 才是 ADR 0023 的校准值。
-  it("缺省关：enabled=false, minCos=0.82", () => {
-    expect(parseConfig({}).extraction.dedupPrefilter).toEqual({ enabled: false, minCos: 0.82 });
+  // 2026-11-21：缺省由「关」改为「开」（用户指令：修好即开，不以缺省关表达未放量）。
+  // 语义是「值不值得问 LLM」——被拦候选仍走 attachTopCandidates 挂相似边，只省调用不丢数据。
+  it("缺省开：enabled=true, minCos=0.82", () => {
+    expect(parseConfig({}).extraction.dedupPrefilter).toEqual({ enabled: true, minCos: 0.82 });
+    // 回滚阀门：显式 false 仍生效
+    expect(parseConfig({ extraction: { dedupPrefilter: { enabled: false } } }).extraction.dedupPrefilter.enabled).toBe(false);
   });
 
   it("单一事实源：config 缺省值与 l1-dedup 的 DEFAULT_PREFILTER_MIN_COS 相等", async () => {

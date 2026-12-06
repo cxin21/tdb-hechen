@@ -27,6 +27,19 @@ function emptyLayer(layer: string) {
 import { buildStarmapGraph, type PersonLike, type StarmapGraph } from '../data/graph';
 import type { MapNode } from '../engine/geometry';
 
+/**
+ * 首屏分层拉取的每页条数——**必须落在内核上限内**。
+ *
+ * 内核 paginationSchema（MemoryCore/src/gateway/generated/schemas.ts:41-44）是
+ * `z.int().min(1).max(100)`；BFF /chat-memory/layer 按同一上限截断
+ * （MemoryPanel/src/panel/http/routes/chat-memory.ts 的 clampLayerLimit）。
+ * 旧值 L1 1200 / L2 140 必然越界被截，前端却以为「拿到了这么多」；
+ * 旧 L3 80 虽在界内，但没有独立理由（只是早期随手取的余量），
+ * 设计要求 R20 明确「L2 / L3 统一 <= 100 且语义一致」，故三层一律取满内核上限 100。
+ * 这里显式声明真正生效的取值，并用「本页条数是否顶满」判断服务端是否已截断。
+ */
+export const LAYER_PAGE_LIMITS = { L1: 100, L2: 100, L3: 100 } as const;
+
 const AGENT_KEY = 'tdai-memory.starmap.agent';
 const BLOCK_KEY = 'tdai-memory.starmap.block';
 
@@ -202,9 +215,9 @@ export function StarmapProvider({ children }: { children: ReactNode }) {
       });
     const load = async () => {
       const [l1, l2, l3, persons] = await Promise.all([
-        settle(chatMemoryApi.layer(activeBlockId, 'L1', 1200), emptyLayer('L1')),
-        settle(chatMemoryApi.layer(activeBlockId, 'L2', 140), emptyLayer('L2')),
-        settle(chatMemoryApi.layer(activeBlockId, 'L3', 80), emptyLayer('L3')),
+        settle(chatMemoryApi.layer(activeBlockId, 'L1', LAYER_PAGE_LIMITS.L1), emptyLayer('L1')),
+        settle(chatMemoryApi.layer(activeBlockId, 'L2', LAYER_PAGE_LIMITS.L2), emptyLayer('L2')),
+        settle(chatMemoryApi.layer(activeBlockId, 'L3', LAYER_PAGE_LIMITS.L3), emptyLayer('L3')),
         settle(fetchSoulPersons({ teamId, userId, agentId: activeAgentId ?? undefined }), {
           persons: [],
           edges: [],
@@ -216,12 +229,19 @@ export function StarmapProvider({ children }: { children: ReactNode }) {
         display_name: p.displayName,
         relation_count: p.relationCount,
       }));
+      // 本页条数顶满请求上限 ⇒ 服务端还有下一页没给，图必然不全。
+      // 只按条数判断，不读响应里的 limit/applied_limit（前端不依赖 BFF 回传字段）。
+      const pageTruncated =
+        l1.items.length >= LAYER_PAGE_LIMITS.L1 ||
+        l2.items.length >= LAYER_PAGE_LIMITS.L2 ||
+        l3.items.length >= LAYER_PAGE_LIMITS.L3;
       setGraph(
         buildStarmapGraph({
           l1: l1.items as never[],
           l2: l2.items as never[],
           l3: l3.items as never[],
           persons: personList,
+          pageTruncated,
         }),
       );
       setGraphLoading(false);

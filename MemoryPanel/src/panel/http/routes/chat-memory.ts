@@ -107,6 +107,30 @@ function isRangeTooLarge(
   return total > 0 && returned === 0 && offset < total;
 }
 
+/**
+ * layer 分页参数对齐内核 paginationSchema。
+ *
+ * 内核约束见 MemoryCore/src/gateway/generated/schemas.ts:41-44 的 paginationSchema：
+ * `z.int().min(1).max(100).default(20)` —— 上限 100，下限 1。
+ *
+ * 本路由旧实现是「>0 且 <=200 才采用，否则回落默认 50」：
+ *   - 上限 200 与内核 100 不一致，101–200 会被内核拒或静默截断；
+ *   - 超限一律回落 50（而不是截断到上限），前端要 1200 只拿到 50 条却无从知晓。
+ * 现在统一为：超上限截断为 100、非正数/非整数回落默认 50，并把真正生效的值
+ * 由响应体的 applied_limit 透出（每个分支都带），让调用方不必猜。
+ */
+const LAYER_LIMIT_DEFAULT = 50;
+const LAYER_LIMIT_MAX = 100;
+
+function clampLayerLimit(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return LAYER_LIMIT_DEFAULT;
+  }
+  const n = Math.floor(raw);
+  if (n < 1) return LAYER_LIMIT_DEFAULT;
+  return n > LAYER_LIMIT_MAX ? LAYER_LIMIT_MAX : n;
+}
+
 // ── 内核 raw 类型（只列本文件用到的字段，避免依赖 SDK） ────────────
 interface AssetRaw {
   asset_id: string;
@@ -1094,10 +1118,7 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
     const blockId = requiredBlockId(body);
     const layerRaw =
       typeof body?.layer === "string" ? body.layer.toUpperCase() : "";
-    const limit =
-      typeof body?.limit === "number" && body.limit > 0 && body.limit <= 200
-        ? body.limit
-        : 50;
+    const limit = clampLayerLimit(body?.limit);
     const offset =
       typeof body?.offset === "number" && body.offset >= 0 ? body.offset : 0;
     // before_ts: L0 游标分页参数（ISO8601）。第二页起由前端传「最后一条消息的 created_at」，
@@ -1121,7 +1142,14 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
       // 用户自建 UserAsset —— 没有关联 agent，无 layer 数据可拉，直接返空
       return respondEnvelope(
         c,
-        okEnvelope(c, { layer, items: [], total: 0, limit, offset }),
+        okEnvelope(c, {
+          layer,
+          items: [],
+          total: 0,
+          limit,
+          offset,
+          applied_limit: limit,
+        }),
       );
     }
 
@@ -1248,6 +1276,7 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
             total: data.total ?? (data.messages ?? []).length,
             limit,
             offset,
+            applied_limit: limit,
           }),
         );
       }
@@ -1331,6 +1360,7 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
             total: data.total ?? (data.items ?? []).length,
             limit,
             offset,
+            applied_limit: limit,
           }),
         );
       }
@@ -1378,6 +1408,7 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
               total: content ? 1 : 0,
               limit: 1,
               offset: 0,
+              applied_limit: 1,
             }),
           );
         }
@@ -1419,6 +1450,7 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
             total: data.total ?? entries.length,
             limit,
             offset,
+            applied_limit: limit,
           }),
         );
       }
@@ -1456,6 +1488,7 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
           total: content ? 1 : 0,
           limit,
           offset,
+          applied_limit: limit,
         }),
       );
     } catch (err) {

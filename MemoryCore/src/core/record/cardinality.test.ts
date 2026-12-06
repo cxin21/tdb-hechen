@@ -23,8 +23,15 @@ describe("#136 cardinality 契约", () => {
     }
   });
 
-  it("多值：泛化系动词/动作谓词（不是函数依赖——#136 实测残留）", () => {
-    for (const p of ["has", "feels", "is currently reading", "uses", "replaced", "has made"]) {
+  it("Round42（r7a3 F2）：泛化系动词/动作谓词不再是多值——它们是当前状态，只能有一个值", () => {
+    // 依据：判据是「能否同时为真」。用 A 仓库与用 B 仓库不能同时成立 → single。
+    // 旧实现把它们当 multi，导致「用户用 A」永远不被「用户用 B」取代（生产 multi 率 12.8%、
+    // cos≥0.95 双活 62 对 dedup 已判 merge 却全部保活）。
+    for (const p of ["has", "feels", "is currently reading", "uses", "replaced", "has made", "recall", "ready", "found"]) {
+      expect(classifyCardinality(p, "something")).toMatchObject({ cardinality: "single", reason: "default-single" });
+    }
+    // 真正能并存的仍是 multi（回归保护：不能把多值词表删空）。
+    for (const p of ["is considering", "wants to create", "likes", "plans", "interested", "thinks"]) {
       expect(classifyCardinality(p, "something").cardinality).toBe("multi");
     }
   });

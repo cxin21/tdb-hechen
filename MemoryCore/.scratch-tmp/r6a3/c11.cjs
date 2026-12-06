@@ -1,0 +1,10 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const out={};
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{error:e.message}]}};
+out.relation_all=all("select rel_id, team_id, agent_id, subj_key, pred, inverse_pred, obj_key, obj_name, direction, status, tense, valid_from, valid_to, event_id, ended_by_event_id, confidence, visibility, length(coalesce(evidence_json,'')) evl from soul_person_relation");
+out.rel_stats=all("select count(*) total, sum(obj_name is null or obj_name='') objname_null, sum(valid_to is null) open_rows, sum(valid_to is not null) closed_rows, sum(ended_by_event_id is null) ebe_null, sum(event_id is null) ev_null, sum(status='ended') ended_status, sum(status='active') active_status, sum(status='unverifiable') unver, sum(tense='past') past from soul_person_relation");
+out.l1_by_day=all("select substr(coalesce(recorded_at,''),1,10) d, count(*) c from l1_records where team_id='team-2k12lgb650' and user_id='usr-2m7b1144d9' and agent_id='agt-2m7buribzz' group by d order by d desc limit 8");
+out.l1_recent=all("select count(*) c from l1_records where team_id='team-2k12lgb650' and user_id='usr-2m7b1144d9' and agent_id='agt-2m7buribzz' and recorded_at > '2026-11-19T10:44:39.719Z'");
+out.persona_by_layer=all("select layer, state, count(*) c from soul_persona where team_id='team-2k12lgb650' and user_id='usr-2m7b1144d9' and agent_id='agt-2m7buribzz' group by layer, state order by layer");
+console.log(JSON.stringify(out,null,1));

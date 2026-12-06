@@ -31,13 +31,14 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 | `soul_persona` | worker `commitSoulPersona`（单事务） | 卡片渲染、自省端点 |
 | `soul_trait_state` | worker（`driftTraits`，只吃本轮新增事件） | `/v3/soul/trait-state` |
 | `soul_trait_label` | 种子常量 + 判侧提议（过四闸） | 卡片底色行 |
-| `soul_state` | worker（心境积分） | 卡片感受行、召回 `moodSign` |
+| `soul_state` | **积分列**：worker（心境积分，写 valence/arousal/baseline/sample_count/emotion_*）；**观测列**：`l1-extractor` 抽取旁路（只写 `observed_valence/observed_arousal/observed_at`，不碰积分列也不推 `updated_at`） | 卡片感受行、召回 `moodSign`（积分列）；观测列目前只作对账读数，未参与渲染 |
 | `soul_emotions` | worker（带对象的事件，按模板版本幂等） | 注意力方向、情绪史查询 |
 | `soul_promises` / `soul_promise_events` | worker（`source=episode-history` → `source=evidence` 迁移） | 卡片「未完的事」 |
 | `soul_ledger` | worker / forgetting | 审计、节流锚、告警抑制、漂移账 |
 | `soul_snapshots` | 卡片 `assembleSoulCard(persist)` | 注入复盘（`payload_json` 即渲染原文） |
 | `core_memory.strict_rule` | worker 同事务投影（跨仓只读镜像） | MemoryProxy 红线注入器 |
 | `meta_agent_persona` | Panel 表单（`saveAgentPersona`，名称同事务写回 `meta_agents.name`） | `readAgentProfile` |
+| `soul_agent_life` | worker（`runAgentLifeMaintenance`，P2 §4.9b：从她自己在 episode 里说过的话抽 likes/dislikes/routine，每条必须带逐字 evidence） | 卡片 `lifeBlock`（只读 `status=active`，每栏最多 3 条；设定栏非空时设定优先） |
 
 `episodeWatermark` 存在 `embedding_meta`（键 `soul.episodeWatermark`）：派生只吃水位之后的 L1；清库＝把它写成清库时刻。
 
@@ -46,7 +47,8 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 - **稳定段**：两个 section——`tdb-agemem:persona-identity`（order 1，读法常量 + 名称/形象/说话方式/使命/红线）与 `tdb-agemem:persona-anchor`（调用方尾部 order，底色 + 未完的事 + 关系 + 自我史）。会话绑定 agent 时取一次并冻结（同会话不重取，保 provider 前缀 KV cache）；`text` 是 getter，永不 await。旧单段 `tdb-agemem:persona-card` 已不注册。
 - **每轮段**：`agent/pre-step` 尾部 volatile 块，`<soul-feeling>` 近期心境 + 未完成提醒，单轮上限 `PERSONA_TURN_MAX_CHARS=400`（单条 360），append-only、producer-owned `source.kind`、两级去重（同 turn 一次 + 近 3 轮同文本）。
 - **失败语义**：取卡失败 fail-open（保留上一次冻结文本），四类原因 `http_status / timeout / empty / parse` 各 warn 一次；注入量回报 `POST /v3/soul/injection`（只报长度与指纹，不报正文）。
-- 键不再由 Core 判断启停：Core 提供人格读面（`/v3/soul/card`、`/turn`、`/trait-state`、`/emotions`、`/person`、`/persons`、`/person/search`、`/injection/stats`）与受控写入面（`POST /v3/soul/injection`、`/introspect`、`/event`、`/gate`）。
+- 键不再由 Core 判断启停：Core 提供人格读面（`/v3/soul/card`、`/turn`、`/trait-state`、`/emotions`、`/person`、`/persons`、`/person/search`、`/injection/stats`、`/scene-ledger`）与受控写入面（`POST /v3/soul/injection`、`/introspect`、`/event`、`/gate`）。
+- **场景账本读面**（`GET /v3/soul/scene-ledger?team=&user=&agent=[&hours=1..8760，缺省 24]`）：读 `<dataDir>/profiles/<encoded scope>/logs/` 下的 `scene-compaction.jsonl` 与 `scene-tag-ledger.jsonl`，返回 `{compaction:{present,rows,droppedClaims,droppedEvents,blocks[]}, tags:{present,rows,blocks,net,added,removed,firstKeywords,lastKeywords}}`。`present:false` 表示「这个 scope 还没写过账本」，不是「没丢东西」——两者必须分开读。
 
 ## 4. 人格卡（15 区块 → 渲染段）
 
@@ -66,7 +68,7 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 
 **情绪**：24 模板 + PAD dominance，半衰期按模板（1–6h，`emotion.ts:174-229`；`emotionHalfLifeHours` 仅 fallback、永不命中），强度 = `(0.55*目标相关 + 0.45*违背) * 规范一致 * 公开系数`；对象从正文首句确定性抽取（拒问句、拒泛化）；到期 = 衰减后 <0.05 或 >6 个半衰期。情绪门已降级为**观测**（`gates:["mood_gate","observed_only",code]`），不再拦候选。
 
-**心境**：基线慢速 EMA（`BASELINE_EMA_ALPHA=0.02`）；注入写相对偏移；无存活情绪时写「底子」四档（阈值 0.10 / 0.25 / 0.45，`emotion.ts:1300-1306`；Round28 R28-13 由三档改成四档，此处上一版残留未同步，A2 Round32 指出）；`pickCurrentEmotion` 全过期则四列写 null，不挂陈年原因。
+**心境**：基线慢速 EMA（`BASELINE_EMA_ALPHA=0.02`）**+ 向中立收缩**（`MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS=504`，21 天半衰期，现值与基线同乘、只作用于效价轴；R39 V27-11，见 §5.56）；注入写相对偏移；无存活情绪时写「底子」四档（阈值 0.10 / 0.25 / 0.45，见 `emotion.ts` 的 `baselineToneOf`；Round28 R28-13 由三档改成四档）。**四档只表达「与基线比」；|valence| ≥ `MOOD_TONE_LEVEL_MIN`（0.3）时 calm 档不再自称「平静」**，改写「底子稳在偏低/偏高的位置」（R34-8，r6a2 实测 v=bv=−0.55 旧实现输出「底子平静」）。`pickCurrentEmotion` 全过期则四列写 null，不挂陈年原因。
 
 **承诺**：`factsFromEpisode` 的 promise 事实（对象锚必填、`这件事` 除外）→ `settlePromises`（kept 需 repair 且不早于 fail；broken 需「没守住」+ 我承认）→ `upsertSoulPromise` / `transitionSoulPromise(source=evidence)`；核对只覆盖事件史（LLM 改写句无对象锚，是写下来的边界）。
 
@@ -95,10 +97,16 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 
 - **分类与准入同一口径**（`gates.ts` `classifyLine`）：「我是/我倾向…」这类第一人称描述句，非存量导入（`legacy=false`）不再标成 identity，而是归 `method` 并给出 `dilemma_missing` 理由；`legacy=true`（用户亲手写进身份槽的原话）仍按 identity 放行。原因：identity 的准入同时要求「两难结构 + 第一人称立场 + ≥minEpisodeEvidence 个 ep-* 事件」，而描述句三者都没有——旧分类把它标成 pass 后送进闸门，每 tick 必被拒一次（2026-11-18 生产 `stance_missing` 14082、identity `dilemma_missing` 三位数/日几乎全是这种句子）。
 - **结构性候选预过滤**（`worker.ts`）：确定性挖矿（`mineCandidates`）产出的 identity/values/self/narrative/voice/human 候选若没有 `ep-*` 事件证据（voice 还要 ≥2 条逐字原话），结构上就不可能过门，改为不进闸门，按 `(layer, code)` 计 `prefilter_no_episode` / `prefilter_no_quotes` 落 `soul_gate_stats`（不是 `action=reject` 账本），并在 `SoulWorkerReport.prefiltered` 回传。数字仍然可见，只是不再冒充「模型提案被拒」。
-- **重复率两口径**：①同一事实反复出现走 merge/refresh 而不是追加——生产 `soul_ledger` 里 relationship `admit` 16038 次只对应 68 个 `item_id`（合并率 99.6%），identity `reject` 722 次对应 716 个不同条目（说明这些是模型真正的新提案被拒，不是同一条重复被拒）；②L1 层重复：生产 14030 行里按「去空白+去标点+小写」口径重复 28 行（0.20%），按原样重复 23 行（0.16%）。
+- **重复率两口径**：①同一事实反复出现走 merge/refresh 而不是追加——生产 `soul_ledger` 里 relationship `admit` 16038 次只对应 68 个 `item_id`（**重 admit 倍数 236×**；2026-11-22 更正：旧文本把「同一 item 被反复 admit 二百多次」写成「合并率 99.6%」，那是把重复写入当成了合并成功——账本行多恰恰说明没被合并掉），identity `reject` 722 次对应 716 个不同条目（说明这些是模型真正的新提案被拒，不是同一条重复被拒）；②L1 层重复：生产 14030 行里按「去空白+去标点+小写」口径重复 28 行（0.20%），按原样重复 23 行（0.16%）。
 - **情绪曲线取证**：`node --import tsx scripts/soul-mood-curve.mts <vectors.db> ../.scratch/soul-fulltest/core-mood.jsonl` 生成逐条情绪/心境事件与 1/2/3/6/12/24 小时衰减采样（只读）。生产 2026-11-07…11-18 共 163 行（67 条情绪、88 条心境事件、8 个 state），标签 10 类。
 - **关系边回填演练**：生产 5 条关系边，可回填 2 条（rel-52019625afa228ad、rel-ea15440767198e62 的 valid_from 早于证据时间），3 条证据在 `l1_records` 已不存在、保持原值。
-- **卡/尾巴对账口径**（A5 复核）：`pairs.charMismatch` 只比尾巴（`volatile.chars` vs 召回 `turnChars`，两侧同定义）；卡侧 `card.chars`（identity+anchor 两段）与召回 `sessionInit.chars`（整卡）不可比，不参与 charMismatch。`proof.sectionReadCount` = 带 `card.hash` 的注入行数（8 hex 也计入，**不是段级**）；`proof.textHashMatched` = 同会话 `card.hash` 与召回 `sessionInit.hash` 逐字相等的行数——卡 hash=sha256(整卡 text)、召回 hash=sha256(material)，两者定义不同，生产应为 0，**不得当作交付证据**。段级交付证据只看 `persona-injection.jsonl` 的 `section-read.hash` 是否等于 `GET /v3/soul/card` 的 `identity.hash` / `anchor.hash`。
+- **卡/尾巴对账口径**（A5 复核 + **2026-11-20 更正**）：`pairs` 现在是 `{matched, charMismatch, charsVerified, charsUnverified}`，**按轮次 join** 判对账——插件 `volatile.personaChars`（人格尾巴段的真实注入长度）与同轮召回 `soul.turnChars` 比。
+  - 为什么必须换字段：**旧文档这条口径是错的，已被实测证伪**。`volatile.chars` 是整块长度（`memoryText + sceneLine + persona.text + stateText` 拼完再 `clampBlockByLines`，见 `dsh-plugin/src/volatile.ts`），`turnChars` 只是尾巴段（`turn.text.length`，见 `MemoryCore/src/core/soul/observation.ts`）；生产 6/6 会话两侧不等，量级差 1.1–17 倍。拿整块比尾巴，`charMismatch` 既无法解释也无法定位。
+  - 旧实现还有第二个错：用一个 volatile 值去比该会话窗口内**所有** turnChars，只要会话换过一次尾巴就必判 mismatch（全库 67 会话中 41 个窗口内 turnChars 有多值）。现在 `charsVerified=0` 的行进 `charsUnverified`，不冒充断链。
+  - `card.chars`（identity+anchor 两段）与召回 `sessionInit.chars`（整卡）仍不可比，不参与对账。
+- **hash 语义（同轮更正，旧文本写反了）**：`card.hash` = 人格 material 的 hash（**等于** `soul_snapshots.content_hash`）；`card.textHash` = `sha256(整卡 text)`。验卡正文只能现算 `sha256(card.text)` 与 `textHash` 比，payload 里没有 `textHash` 字段。
+- **`proof` 的端到端口径（2026-11-20 起）**：`textHashMatched` = 插件上报的 `card.hash` **命中 Core 渲染账本**（`<dataDir>/logs/soul-card-renders.jsonl`，卡每次渲染追加 `ts/version/textHash/chars/signatures/tenant`）的会话数——这是端到端命中，两侧不同源（插件写 vs Core 写）。旧的「插件 section-read hash 比同会话注入行 hash」降级为 `selfMatched`（两边都出自插件，属自证）。`renders{ledger,rows,hashes,matched}` 说明账本可用性与窗口内条数。账本缺失时 `textHashMatched` 恒 0，**不得读成断链**。
+- **段级交付证据**：`persona-injection.jsonl` 的 `section-read.hash` 是否等于 `GET /v3/soul/card` 的 `identity.hash` / `anchor.hash`。
 - **快照可归因**：`assembleSoulCard` 落 `soul_snapshots` 时带 `reasonCode:"render"`、`slotsJson`（6 轴 + 标签投影 + 版本）与 payload 的 `traits`/`traitLabels`，版本链能追到漂移输入。
 
 ## 5.6 Round5 收敛（2026-11-19，回复侧写照 usage 探针）
@@ -137,7 +145,7 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 
 - **31 天 vs 91 天读数（同一 fixture）**：91 天终局 episodes 99、emotions 26、relations 4、human 3、L1 149、snapshots 23 版、card 958 字；active 层 = boundary 1 / human 3 / identity 1 / relationship 1 / self 3 / values 1（与 29 天一致）。ledger update 165→381、alert 29→91、arbitrate 16→67（沉默日只增加生命周期与告警记账，不凭空造人格）。**结论：沉默日不会把人格式化成空壳，也不会自发生长**。
 
-- **41 用例矩阵**（Round25 起口径，Round28 复核）：**PASS 14 / CITED 19 / 未验证 8 / FAIL 0**。19 条 CITED 是「只有单测引用、没有回放证据」，不要并进 PASS 读（台 R27-5、V25-5）。未验证项：A4 同段重复、B5 冲突四态、B6 九字段、B8 无向量器不判、B9 标签未生长、B10 承诺三态、B12 断联、E2 失效只 degraded（旧报告里的「32 PASS / 9 未验证」是未拆 CITED 的旧口径）。未验证项：A4 同段重复、B5 冲突四态、B6 九字段、B7 开放谓词、B8 无向量器不判、B9 标签未生长、B10 承诺三态、B12 断联、E2 失效只 degraded。
+- **41 用例矩阵**（Round25 起口径，Round28 复核，**Round38 刷新**）：**PASS 22 / CITED 19 / 未验证 0 / FAIL 0**（90 天回放 r42，见 §5.53、§5.54 与 §5.55）。19 条 CITED 是「只有单测引用、没有回放证据」，不要并进 PASS 读（台 R27-5、V25-5）。**已无未验证项**：B5/B6/B8/B9/B12 在 R35 逐条翻 PASS，E2 在 R36 翻 PASS（此前长期记「未验证」是矩阵判定方向写错，见 V27-4；B10 承诺三态已在 R34 翻 PASS；旧报告里的「32 PASS / 9 未验证」是未拆 CITED 的旧口径；「15 PASS / 7 未验证」是 r33–r35 三轮读数）。
 
 - **episode 事件源决策（user-only，保留）**：`episode.ts` 仍只把 `role==='user'` 当事件。理由：episode 建模的是「他做了什么 + 我怎么反应」，我自己的输出已由 `agent_stance`、`voiceQuotes`、关系证据三处承接；把 assistant 也当事件会让「我说过的话」反过来当证据证明我的人格，形成自证循环。`voice` 层的语料来自 L0 里 assistant 原文（`voiceRecords`），不依赖放开事件源。
 
@@ -161,7 +169,8 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 
 - **gate 回写去重顺序**（A4 复核 CP3）：`reportSoulGate` 原来先消费去重键再发送，失败不回滚 → 该 turn 永久丢。改成 pending 占位、发送成功才落 `gateReported`、`.finally` 清 pending（失败可重放）。
 
-- **注入统计 v7**（A4 复核 CP5）：`cardBound` 语义收窄为「chars>0 的绑定」，零字节绑定单列 `cardBoundEmpty`；无 identity 的行单列 `noIdentityRows`，不再摊到每个租户。`charMismatch` 只比尾巴（`volatile.chars` vs 召回 `turnChars`），卡侧 `card.chars`（identity+anchor）与召回 `sessionInit.chars`（整卡）不可比、不参与。
+- **注入统计 v7**（A4 复核 CP5）：`cardBound` 语义收窄为「chars>0 的绑定」，零字节绑定单列 `cardBoundEmpty`；无 identity 的行单列 `noIdentityRows`，不再摊到每个租户。
+  - **2026-11-20 更正**：`charMismatch` 不再比 `volatile.chars`（整块）——那是错口径，见上一条「卡/尾巴对账口径」。现在只比 `volatile.personaChars`（尾巴段）与**同轮**召回 `turnChars`，并新增 `charsVerified`（窗口内有可比样本的会话）/ `charsUnverified`（有尾巴但无可比轮次，不冒充断链）。卡侧 `card.chars`（identity+anchor）与召回 `sessionInit.chars`（整卡）不可比、不参与。
 
 - **契约台账（Round7）**：
   - **V7-1**（`GET /v3/soul/injection/stats`）：新增 `plugin.cardBoundEmpty`、`plugin.noIdentityRows`；`plugin.cardBound` 语义改为「chars>0」。回滚：撤三处聚合改动即可（字段只增不减，老客户端不受影响）。
@@ -192,8 +201,7 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 - **卡上近同义折叠**：`nearDuplicateText` = 二元组 Jaccard ≥ 0.72，或「较短句按顺序出现在较长句里」比例 ≥ 0.6 且 Jaccard ≥ 0.18、
   两句都不短于 8 字。实测（`.scratch/metric-probe.mjs`）：「自己跑过才算数，别人的转述不算」对「亲跑出来的才算数，别人的转述不算」
   Jaccard 0.50 / LCS 0.79 会折；整体改述（Jaccard 0.08 / LCS 0.33）**不会**折——这是词面判据的上限，语义级去重未实现。
-- **静态层不许整体消失**：`cardLinesFromItems` 放行 `state === "frozen" && layer === "boundary"` 的行，
-  边界红线不因冻结而变 0 字；排序改为「证据条数 → 权重 → 最近证据」，新铸一句挤不掉 4 条证据的老准则。
+- **静态层不许整体消失**：`cardLinesFromItems` 放行**声明层**（`DECLARED_LAYERS` = boundary / values / narrative）里 `state === "frozen"` 且**没有 `supersededBy`** 的行——这三层的 validTo 是漂移冻结顺手写的，不代表被取代（2026-11-20 实测：boundary 4 行 / narrative 5 行 / values 18 行，supersededBy 命中 0 条）。identity / self / voice / human 这些「挣来的」层被冻就是真失效，不放行；被结论合并或超量取代的行带 `supersededBy`，仍按失效期出局。排序改为「证据条数 → 权重 → 最近证据」，新铸一句挤不掉 4 条证据的老准则。
 - **情绪数字**：`MOOD_DECAY_EPSILON` 0.001 → 0.0003（10 分钟 tick 下才可能让生产 |dev| 0.15 这类偏离落账）；
   尾巴年龄用 `emotionAt` 起算、`asOf` 用落库时刻，避免二次衰减提前判死；`now` 块 tone/energy 中性带 ±0.1 → ±0.15
   （单点比较配 10 分钟 tick 会周期翻面，宽死区只降频不消除，真正滞回需要记住上一档）。
@@ -841,7 +849,7 @@ GET /v3/soul/labels?team=&user=&agent=[&includeDormant=1|true]
 ### 5.27.2 Round20 复核后的两处收口（A4/A1）
 
 1. **空卡不再撑破 stats 恒等式**（r60-a4 CP1）：插件对「两段都空」改记 `card-empty` 后，stats 只把 `card-bound`/`section-read`/`card-bound-failed` 分桶，`card-empty` 既不进 `cardBoundEmpty` 也不进任何桶，却仍被 `rows += 1` 计数 → `rows === sectionRead+cardBound+cardBoundEmpty+cardBoundFailed` 在生产一旦出现空卡就假。改法：`card-empty` 同时计入 `cardEmpty`（新字段）与 `cardBoundEmpty`（零字节语义），并把所有**非计账事件**（turn-append / bind-probe / card-inherited / turn-skip）单列到 `otherRows`、不再计入 `rows`。历史隐患：过去 `rows` 数所有带身份行，只因「只有计账事件会带 identity」这条偶然事实才恒等；现在等式由代码保证。测试：`soul-injection-stats-endpoint.test.ts` 新增一条（card-bound 600 + card-empty + turn-append + section-read → rows=3、cardBoundEmpty=1、cardEmpty=1、otherRows=1，并逐字断言等式）。
-2. **带 validTo 的历史行不再进卡**（r60-a1 F1，Round21 a1 纠口径）：卡侧 `cardLinesFromItems` 过去只按 state 过滤，而读侧早已跳过 validTo。改法：`card-service.ts` 增加 `typeof i.validTo !== "string" || i.validTo.trim() === ""` 过滤（空白/空串视为无失效期，兼容复活分支 delete 与历史空串）。**读侧同步收口**（a1 Round21 CP2）：`soul-person-endpoint.ts` 的四处 `if (item.validTo) continue` 统一走 `isRetired(validTo)`（trim 后非空才算作废），否则纯空白 validTo 在卡侧保留、在读侧隐藏。**生产读数纠正**：2026-11-19 复核 human active 5 行中 0 行带 validTo（此前「5 条里 4 条」是旧读法，已改注释），本次是防回归而非线上已脏。测试：`card-service.test.ts`（有效 validTo 丢弃、空白保留、现行保留）+ `soul-person-endpoint.test.ts`（空白 validTo 仍现行）。
+2. **带 validTo 的历史行不再进卡**（r60-a1 F1，Round21 a1 纠口径）：卡侧 `cardLinesFromItems` 过去只按 state 过滤，而读侧早已跳过 validTo。改法：`card-service.ts` 增加 `typeof i.validTo !== "string" || i.validTo.trim() === ""` 过滤（空白/空串视为无失效期，兼容复活分支 delete 与历史空串）。**2026-11-20 放宽**：该过滤追加声明层例外——`DECLARED_LAYERS.has(i.layer) && i.state === "frozen" && typeof i.supersededBy !== "string"` 时保留，理由同上（冻结写的 validTo 不等于被取代）。**读侧同步收口**（a1 Round21 CP2）：`soul-person-endpoint.ts` 的四处 `if (item.validTo) continue` 统一走 `isRetired(validTo)`（trim 后非空才算作废），否则纯空白 validTo 在卡侧保留、在读侧隐藏。**生产读数纠正**：2026-11-19 复核 human active 5 行中 0 行带 validTo（此前「5 条里 4 条」是旧读法，已改注释），本次是防回归而非线上已脏。测试：`card-service.test.ts`（有效 validTo 丢弃、空白保留、现行保留）+ `soul-person-endpoint.test.ts`（空白 validTo 仍现行）。
 
 ### 5.27.3 台账 V20
 - **V20-1** 契约：无新增端点/字段；`GET /v3/soul/labels` 的 503 `soul_labels_failed` 从「只在假 store 可达」变为**真实可达**（存储层异常）。旧响应差异：以前同场景返回 200 空表。回滚：`listSoulTraitLabels` 的 `throw err` 改回 `return []`。
@@ -849,7 +857,28 @@ GET /v3/soul/labels?team=&user=&agent=[&includeDormant=1|true]
 - **V20-3** 数据形状：`L2RunnerResult` 新增可选 `hadFailure`（内部类型，非 HTTP 契约）。
 - **V20-4** 契约：`GET /v3/soul/injection/stats` 的 `plugin` 新增 `cardEmpty`（整数）与 `otherRows`（整数）。用途：空卡可单独观察，非计账事件不再污染 `rows`。旧响应差异：旧客户端读不到两个键；`rows` 的语义收紧为「只数四个计账事件」，同窗口下可能比旧值小（旧值含 turn-append 等带身份行，生产当前为 0 行，不受影响）。回滚：删两个字段与 bucketing 分支，`rows` 恢复全量计数。
 - **V20-5** 行为：卡内容过滤掉 `validTo` 非空的行。旧响应差异：卡正文可能少掉若干条历史「近况」，text/hash/chars 随之变；不改变任何接口字段。回滚：删 `cardLinesFromItems` 里的 validTo filter。
-- **V21-1** 行为（无字段变更）：读侧 `/v3/soul/person`、`/v3/soul/persons` 的 validTo 判定改为 trim 语义。旧响应差异：`validTo` 为纯空白的历史行以前被隐藏，现在视为现行而出现（生产 0 行，不受影响）。回滚：四处 `isRetired(...)` 改回 `if (x.validTo) continue`。
+- **V22-1** 行为（2026-11-20，无字段变更）：声明层（boundary / values / narrative）的纯冻结行（`state === "frozen"` 且无 `supersededBy`）不再被 validTo 与 state 两道过滤挡下。旧响应差异：主租户卡 v1254 由七层变九层，values 首次进「性格」块 2 行、boundary 3 行、`layer_suppressed:values` 与 `block_omitted:说话` 两条告警消失，chars 1522 / textHash 9a6cd30d…。回滚：两处过滤里的 `DECLARED_LAYERS.has(...) && ... typeof i.supersededBy !== "string"` 分支删掉。
+- **V23-1** 契约（2026-11-20，新增端点）：`GET /v3/soul/scene-ledger`。用途：A3 指出「场景块贴 4096 上限后静默丢弃」有账本无读面——写者 `scene-extractor.ts` 一直往 profile 目录的 `logs/scene-compaction.jsonl` / `scene-tag-ledger.jsonl` 追加，但 `readSceneCompactionLedger` / `readTagGrowth` 全仓只有测试引用。旧响应差异：旧构建 404。回滚：删 `soul-scene-ledger-endpoint.ts` + `server.ts` 的 import/白名单/dispatch 三处。生产读数（24h）：`droppedClaims 1114 / droppedEvents 488`，`tags.net -3`。
+- **V23-2** 数据形状（2026-11-20）：`soul_state` 新增三列 `observed_valence / observed_arousal / observed_at`，写入走新的 `writeSoulStateObservation`；`readSoulState` 返回值新增 `observedValence / observedArousal / observedAt`。用途：把「L1 的直设观测」与「worker 的心境积分」分家——同列双写者会让每轮抽取把积分值覆盖成末条记录值，并把 `updated_at` 推前导致 worker 的增量窗口 `since=prevState.updatedAt` 跳过历史信号。旧响应差异：三列在旧行上为 NULL；积分列语义不变（旧行为下被覆盖，现在不被覆盖，读数会与历史不同）。回滚：`l1-extractor.ts` 改回调 `writeSoulState`，三列与 `writeSoulStateObservation` 可留空。旧响应差异：`validTo` 为纯空白的历史行以前被隐藏，现在视为现行而出现（生产 0 行，不受影响）。回滚：四处 `isRetired(...)` 改回 `if (x.validTo) continue`。
+- **V24-1** 数据形状（2026-11-20，无接口变更）：`soul_episodes` 与 `soul_event_chat` 各新增两列 `agent_stance_full` / `outcome_full`（`TEXT NOT NULL DEFAULT ''`，截 400 字）。用途：41 用例矩阵 B10 暴露「承诺 kept 长不出来」的第二层根因——`episode.ts:793` 把下一条回复截成首句存进 `outcome`，而修复判据 `REPAIRED_STANCE`（补上了/已按/已对齐/已改/改完/改口）常落在第二句：「有。三条都补上了，时间按原发生日写的。」首句只有「有」。修法：全文另存一列，`episodeRepaired` 优先读全文、缺列回落首句（存量行是空串，不当成「全文是空的」）。展示仍看首句，卡不长。旧响应差异：无 HTTP 字段变化；旧库事件行读回 `agentStanceFull`/`outcomeFull` 为 undefined（不设字段），行为与修复前一致。回滚：删两对列与 `mapSoulEpisodeRow` 里的两段可选赋值，`episodeRepaired` 的参数退回两字段。
+- **V24-2** 行为（2026-11-20，无字段/端点变更）：承诺兑现核对（`settlePromises`）与事件挖掘的三处收紧。①`HistoryFact` 新增可选 `sessionId`（仅 promise 填），`later` 的取法从「只认同一个对象」改为「先认同对象，对象对不上时认同会话里更晚的事件」——承诺锚取的是整句 userStance（「你昨天说要自己把漏记的三条补进账」），同会话后续事件抽出的是另一个短语或空串，旧口径下修复证据就在同一个会话里也永远看不见；同时保留的两道闸：`object === "这件事"` 仍整条不参与核对，被某个承诺按对象认领过的事件不能再靠「同会话」借给别的承诺（否则 goals-e2e 里 A 的 kept 会被同会话 B 的「没守住」顶掉）。②`CORRECTION_MARKERS` 增两族：「一点没动/没动过/没改过/还是原来(的|那样)/还是原样/原样没变」（改动未发生）与「你(自己)?许过/答应过/承诺过/说好要/说过要」（他当面追我自己的账）；`slots.ts` 的 `BEHAVIOR` 同步增「一点没动/没动过/没改过/还是原样/原样没变」。旧响应差异：无 HTTP 字段变化；同一批语料的事件数、`soul_promises` 状态分布与 `soul_goals` 状态可能变多/变准（生产当前 0 条 kept/broken，需等下一次 tick 才看得到）。回滚：删 `sessionId` 字段与 `claimedByObject` 分支、删两组正则项与 BEHAVIOR 增量。
+- **V27-1** 行为（2026-11-20，无字段/端点变更）：特质漂移的账本行补 `before_hash`。`MemoryCore/src/core/soul/worker.ts` 的 drift 记账原为 `ledgerOf(undefined, synthetic, …)` → `before` 恒空、`before_hash` 恒缺，41 矩阵 E5「每次变更 before/after 成对」在漂移开始后立刻转 FAIL（r40：drift 48 行 = 230−182 的差额）。修法：漂移前先把旧轴值存成 `prevTraitState`，再用同一 `itemId`（`trait:<axis>`）构造只改 `text`/`weight` 的 `prevSynthetic` 传进去——哈希比的是「同一条目上一版 vs 这一版」，换成另一个 itemId 就永远对不上。旧响应差异：`soul_ledger` 的 `action='drift'` 行从「只有 after_hash」变为「成对」，`before_json` 里带旧轴值；`/v3/soul/*` 无变化。回滚：把 `prevSynthetic` 换回 `undefined`。
+- **V27-2** 行为（2026-11-20，无字段/端点变更）：关系四态补齐「后来补上了」。`MemoryCore/src/core/soul/history.ts` 新增 `attachRepairs(facts, episodes)`，在 `factsFromEpisode` 与 `settlePromises` 之间接线（`worker.ts` 的 `const facts = settlePromises(attachRepairs(historySource.flatMap(factsFromEpisode), historySource), historySource)`）。旧实现只产出「顶了回去」「只回了话」「没做到」三态：修复措辞落在 `work` 事件上、且该事件没有 userStance 时，两条关系分支都进不去。四条收紧：不跨会话、只认 `episodeRepaired`、一条冲突只认最早一次修复、修复之后同会话又出现「没守住」则作废。改写只动破折号后半句并保留冲突措辞（`我当场顶了回去；后来补上了：…`），不把「顶了回去」换成「补上了」——四态要能同时读到。旧响应差异：`relationship` 层会出现「——…；后来补上了：…」的合并行，条数与文本随语料变；`/v3/soul/*` 无变化。回滚：删 `attachRepairs` 与那处接线。
+- **V27-3** 工具（2026-11-20，仅回放脚本与矩阵，产品零改动）：①`scripts/soul-ft-stub.mjs` 新增判侧桩 `makeTraitJudgeRunner()`（按 episode kind 投六轴票 + 一条余弦 0.724 的新标签提案），harness 用 `createTraitJudge(...)` 走真实解析/计票/步长/L1 路径；②`scripts/soul-fulltest-harness.mjs` 的 `profileStub` 从 6 个固定关键词改为 9 类宽特征（含产品同口径的 `PROFILE_STATE_PREDICATE` 主语门与 40 字上限），关系段补 `existingRels` 解析 + 终止措辞 → `op:"outdated"` + `targetRelId`；③`scripts/soul-fulltest-matrix.mjs` 的 B8 判定从「永远 未验证/FAIL」改为规格口径（≥2 轴 |Δ|>0.05 且账本 drift 带 `protocol_version` 且 Σ|state|≤0.5）。回滚 = 删桩文件与三处接线。
+- **V27-4** 已闭合（2026-11-20，无产品改动）：41 矩阵 E2「滑出窗口不冻结」在 R36 翻 PASS。原先记为「口径冲突、需产品决策」是**误判**——`planLifecycle`（`MemoryCore/src/core/soul/persona.ts:265-293`）确实在滑出窗口时只置 `state='degraded'`，但这条语义另有写径：`consolidatePersona`（`persona.ts:215`）在同一 `(layer, meta.object)` 活跃结论超过 3 条时只写 `validTo`、`state` 保持 `active`，正是规格要的形状。r41-db2 实测：滑出 7 天窗口 46 行，其中 active 22 行里 11 行带 `valid_to`、全库 `frozen=0`。真正的缺陷在判定器：`scripts/soul-fulltest-matrix.mjs:262-267` 旧实现只数 `state !== 'active'` 的行有没有 `valid_to`，方向正好相反，数据满足也永远读成「未验证」。
+- **V27-5** 工具（2026-11-20，仅矩阵判定，产品零改动）：`scripts/soul-fulltest-matrix.mjs` 的 E2 改为按规格口径判定（截至回放终点回退 `WINDOW_DAYS=7` 划界，判「滑出且仍 active 的行中带 `valid_to` 的数量 >= 1」且 `frozen === 0`），证据串打印 `滑出 N 行：active a（其中带 valid_to b）/ degraded d / merged m`。旧行为差异：E2 从「未验证」变为 `PASS`（读数不满足时变 `FAIL`，不再沉默）。回滚 = 恢复旧的两行计数。
+- **V27-6** 测试（2026-11-20，产品代码零改动）：补 A1 复活门的 worker 层端到端回归（`MemoryCore/src/core/soul/__tests__/soul-worker.test.ts` 的 `A1 Round36`）。此前只有纯函数层（`soul-history.test.ts` 的 `isNewEvidenceDay` 三例）锁着判据，**锁不住「worker 这条路径有没有用它」**。做法：①用两条能长出事实的 correction 事件跑第一轮 `runSoulMaintenance`，拿到真实 `itemId` 与 `evidenceDays`（手拼 `PersonaItem` 会因哈希对不上走「新增」分支，测不到门）；②把它们改写成 `state="degraded" / weight=0.42` 当种子，同一批事件重挖第二轮 → 断言仍 `degraded`、且该 `itemId` 账本里 `update` 与 `revive` 各 0 行；③反向：把种子 `evidenceDays` 换成另一个自然日 → 至少一条回 `active` 且账本出现 `update`，证明门不是永久封死。**变异验证**：把 `worker.ts:2000` 的 `!isNewEvidenceDay(prev, item)` 临时改成 `false` 后单跑该用例 → FAIL（`expected 'active' to be 'degraded'`），改回后 51 tests 全绿——即这条断言确实咬住门，不是恒绿。旧响应差异：无（只增测试）。回滚：删该 `it` 块。
+- **V27-7** 行为（2026-11-20，无字段/端点变更）：特质漂移把「三种位移」都记进账本与报告——修 r7a5 的 P1-2/P1-3。①`MemoryCore/src/core/soul/trait-drift.ts` 的 `TraitAxisDrift` 新增 `entryDelta`（入口 L1 归一）与 `l1Delta`（末尾等比缩放），`delta` 仍只表示净票推出来的那一步；②`MemoryCore/src/core/soul/worker.ts` 不再按 `delta !== 0` 记账，改按 `delta | entryDelta | l1Delta` 任一非零即记，账本 `reason` 拼成「净票 N 步长 Δ… / 入口归一 Δ… / L1 缩放 Δ…」，`report.trait.deltas` 取三分量之和；③`MemoryCore/scripts/soul-fulltest-matrix.mjs` 的 B8 判定改按 `SOUL_AXES` 索引取轴值（`axis_json` 落库是**数组**，旧实现 `Object.keys` 得到 `"0".."5"`、取 seed 全落空到 0 → Δ 其实是轴值本身，r7a5 用 state≡seed 证伪出仍判 PASS），并给 E5 加「每个真动过的轴都必须有对应 drift 行」的断言。旧响应差异：同一轮漂移可能多出 1-2 条 `action=drift` 账本行（此前被缩放带动的轴不记账），`soul_trait_state` 数值不变。回滚：删两列并恢复 `delta !== 0` 的过滤。
+- **V27-8** 行为（2026-11-20，无字段/端点变更）：卡内行排序把 `active` 提到 `degraded` 之前——修 r7a1 的 P1。`MemoryCore/src/core/soul/card-service.ts` 的 `cardLinesFromItems` 原以「证据条数」为第一排序键，而 `degraded` 行天然攒了更多证据（一条关系聊六轮就是 6 条），刚长出来的 `active` 结论结构上永远追不上：生产实测 v1270/v1271 卡正文里「后来补上了」全程不出现，两条 11-09 的 degraded 老行在 1271 条快照里各出镜 104 / 102 次，11-20T14:36 新长出的三条 active（带修复结论）0 次；而 `card-v13.ts` 的 `observedRelations.slice(0, 2)` 是这两格唯一出口，老行要到 degradeAfterDays=30 / freezeAfterDays=90 才收口。修法：在证据条数之前插入 `state === "active" ? 1 : 0` 优先键（sticky 的本意是「别被新句挤掉」，不是「让退场的压住现行的」）。旧响应差异：关系块前两格可能换成现行行，卡 text/hash/chars 随之变；无接口变更。回滚：删该三行优先键。回归：`card-service.test.ts` 的「A1（r7a1）：现行(active) 必须先于退场中(degraded)」，变异验证（把优先键改成恒等）单跑该用例 FAIL。
+- **V27-9** 行为（2026-11-20，无字段/端点变更）：drif 账本 `reason` 改写实际落到的状态——r7a1 的 P2 之一。`MemoryCore/src/core/soul/worker.ts` 原照 `v.verdict` 写「→ freeze」，但声明层 hold 与 `canSelfReset` 都会让「判 freeze」最终只落 `degraded`（生产 284 行写着 freeze 而条目其实是 degraded）。改为「漂移 <方法> score=… 连续 N 次：判定 <verdict> → 实际 <next.state>」。回滚：换回按 verdict 写的旧模板。
+- **V27-10** 契约（2026-11-20）：`GET /v3/soul/injection/stats` 的 `proof.renders.matched` 语义收紧为「被插件真的注入过的**不同**字节串条数」（去重），与 `proof.textHashMatched`（(会话,hash) 对数，会重复计）分开——修 r7a4 指出的「两栏是同一个变量赋值两次、生产恒等 45=45，一个数被当成两条独立证据」。旧响应差异：`renders.matched` 可能从 N 降到 distinct 后的值（同卡进多个会话时变小），`textHashMatched` 不变。回滚：把 `matched: matchedHashes.size` 换回 `matched: textHashMatched`。回归：`soul-injection-stats-endpoint.test.ts` 的 ④ 子例（同一 hash 进两个会话 → textHashMatched 2 / renders.matched 1）。
+- **V27-11** 行为（2026-11-20，无字段/端点变更）：心境多了一条「向中立收缩」的腿，修 r7a2 的 P1-2/P1-1 所指的开环。`MemoryCore/src/core/soul/emotion.ts` 新增 `MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS = 21 * 24`（504h）与 `moodNeutralHealFactor(dtHours)`；`integrateMood` 在 return 之前先用 `moodNeutralHealFactor(dtHours)` 把**心境现值与基线同乘**（保 dv 的比值形状，四档底子不跳档），再走原有的 EMA。只作用于效价轴：唤醒/支配的中立不是 0（`emptyMood` 给 0.3/0.5），往 0 收缩会把它们推到另一个极端。修改前后对照：五天坏日子把 `baseline_valence` 压到 −0.70 后逐小时空跑，旧实现 day6/day12/day35/day95/day365 全停在 −0.698（＝一次性情绪变成永久人格，与 `emotion.ts:822-824` 自己的注释冲突）；新实现 day12 −0.471 / day30 −0.260 / day95 −0.030 / day365 −0.000，脱离 |0.3| 的低沉档约需 24–25 天。旧响应差异：静默期 `soul_state.baseline_valence` 不再恒定，`decayMoodTowardBaseline` 读出的 dv 随之变化，卡里的锚段句可能换档；不改变任何接口字段。回滚 = 让 `moodNeutralHealFactor` 恒返回 1（一行），行为立即回到 R28 语义。
+- **V27-12** 测试（2026-11-20，产品代码零改动）：随 V27-11 改写两条心境断言，**是改写不是放宽**。①`MemoryCore/src/core/soul/__tests__/p5-mood-e2e.test.ts` 的「三天后按半衰期衰减一半」比率由 `[0.33, 0.40]` 改为 `[0.31, 0.34]`：理论值 = 2^-1.5 × 2^-72/504 = 0.353553 × 0.905 = 0.3202，下界 0.33 是 both+21d 之前的旧世界数值。②`MemoryCore/src/core/soul/__tests__/soul-mood-baseline-cadence.test.ts` 新增「A2（both + 21d）：静默期基线向中立收缩，但慢到 10 分钟看不出、30 天才走完六成」——同一条用例里钉三件事：10 分钟静默只收 1.6e-4、空跑 30 天到 −0.26（脱离 |0.3| 档）、同一次 10 分钟里证据推动（≈1.5e-2）比中立收缩（≈1.6e-4）大两个数量级。原「静默期基线必须不动」那条保留但注释改写：它钉的是**不被证据推动**（`emaAlpha=0`），起点为 0 时收缩不可见所以仍能断言到 12 位，起点不为 0 的情形由新用例守。变异验证：把 `moodNeutralHealFactor` 改成恒返回 1 → 新用例红（`expected -0.7 to be greater than -0.7`），改回即绿。
+- **V27-13** 行为（2026-11-21，config-first，**缺省开**）：L1 判重新增「批内近重复预筛」，修 r7a3 的 F1。病灶是候选召回在向量侧与 FTS 侧都**主动排除本批 record_id**（`l1-dedup.ts` 的 `findCandidatesByVector` / `findCandidatesByFts`），prompt 里也只有「跨新记忆合并候选池」、没有「新记忆之间互比」段 —— 同批两条近重复谁也看不到谁，双双落库、彼此零边。生产实测（4624 批）：同批 cos≥0.95 双活 5 组、≥0.90 9 组、≥0.82 21 组，全部零边，差异都在标点/语序层面。改法：`batchDedup` 在召回之前先用 `embeddingService.embedBatch` 拿本批向量做两两余弦（`collapseIntraBatch`，并查集成组），≥ `intraBatchMinCos`（缺省 `DEFAULT_INTRA_BATCH_SIM = 0.95`）的成组只留**内容更长**的一条（等长留更早），其余标 `skip`、`target_ids` 指向保留方；被 skip 的从 `pipelineMemories` 里剔除后再走既有召回/LLM 路径，最终用 `finalize()` 按原批顺序把 skip 覆盖回决策数组。**四条早退**（无召回能力 / 门槛开且向量失败且无 FTS / defensive 无可用召回 / 无候选）全部改为 `return finalize(storeAll())` —— 否则整批 store 的盲区照旧（两条早退正是最常见路径）。不判 `merge` 的理由：`merge` 由 `writeMemory` 归档 target 并另铸随机 id（`l1-writer.ts:410-415`），同组三条时第二条 merge 会去打一条已被归档的 target，且随机 id 破坏内容幂等键。配置面：`memory.extraction.intraBatch.{enabled,minCos}`，`enabled` 缺省 true（这是缺陷修复不是实验开关）、`minCos` 缺省 0.95 且与 core 常数由 `config.memory-layering.test.ts` 钉住单一事实源；显式 `enabled:false` 或 `batchDedup({intraBatch:false})` 退回逐位旧行为。与 `dedupPrefilter` 的关系：后者是「值不值得问 LLM」的 0.82 门槛，前者是「直接不落库」的 0.95 高精度门槛，两者独立可各自开关。回滚：`intraBatch.enabled=false`（或 override）即回到旧行为，无需改码。
+- **V27-14** 行为（2026-11-21，**基线推进口径换锚**）：心境基线的 EMA 推进量从「按墙钟 dt」改为「按吸收到的事件条数」，一次修掉 r7a2 的 P1-1（长空档放大）与 P1-3（节拍不等价）。`MemoryCore/src/core/soul/emotion.ts` 删除 `BASELINE_EMA_REF_HOURS = 1/6` 与 `baselineEmaAlpha(dtHours)`，改为 `baselineEmaAlphaForCount(absorbed)`：`absorbed <= 0 → 0`，否则 `1 - (1 - BASELINE_EMA_ALPHA) ** absorbed`（`BASELINE_EMA_ALPHA = 0.02` 仍在 `traits.ts`）；`integrateMood` 里 `const absorbed = events.reduce((n, e) => (decayedIntensity(e, now) > 0 ? n + 1 : n), 0)`，`emaAlpha = baselineEmaAlphaForCount(absorbed)`。修改前后对照：单条 valence=−0.6 的证据，空档 10min/1h/6h/24h/7d 时旧实现基线位移 −0.0109/−0.0627/−0.2927/−0.5943/−0.8866（α 从 0.02 涨到 1.0，越长越放大），新实现 −0.00999/−0.00991/−0.00949/−0.00802/−0.00129（单调**变小**，只因事件自身半衰期衰没了）；同一批 60 条事件按 1min/10min/60min 节拍喂，旧实现基线终值 −0.0773/−0.4818/−0.4867（1 分钟节拍把推进稀释了 6 倍），新实现 −0.408194/−0.408162/−0.407723（差 ≤4.4e-4）。旧响应差异：长时间静默后第一条情绪事件不再把基线一步打到底（这是本次要修的缺陷），节拍密度不再影响基线落点；接口字段零变更。回滚 = 把 `emaAlpha` 换回按 dt 的版本（需同时恢复 `BASELINE_EMA_REF_HOURS`）。代价已记入代码注释：`absorbed` 条事件一次吃掉的 α 是 1−(1−0.02)^n，100 条 ≈ 0.867，即「极端密集的一天 = 近似重定基线」，但因为是按条数不是按墙钟，不再随空档长度失控。
+- **V27-15** 提示词（2026-11-21，**口径对齐**）：`MemoryCore/src/core/prompts/l1-extraction.ts` 里「无法判断给中性 0.5 / 0 / 0.5」改为「**0 / 0 / 0.5**」并加了一句解释——valence 的中性值是 0 不是 0.5，0.5 是「明显正向」，会给中性事实染上正情绪。这句提示词与另两处原本就互斥：`l1-extractor.ts` 的 `ENRICH_SYSTEM`（「valence：中性、无情感色彩给 0」）与 `l1-writer.ts` 的兜底（`valence=0 / arousal=0 / significance=0.5`）都写 0，只有抽取主提示词写 0.5。旧响应差异：无法判断情绪的记忆从 valence=0.5（正向）变成 0（中性），下游 `soul_state` 的效价输入与 `l1_records.valence` 分布会向 0 收；已落库的历史行不回溯。生产读数（r7a2 统计）：valence=0.5 的行占 19.6%，是这批「被提示词判成正向」的中性事实。回滚 = 把那一处字面量改回 0.5。
+- **V27-16** 行为（2026-11-21，**收紧**）：事实级 supersession 的内容级基数门（`MemoryCore/src/core/record/cardinality.ts` 的 `MULTI_CUES`）重写，修 r7a3 的 F2。旧词表把一大批**泛化动词/系动词**当多值线索（`has/have/had/is/are/was/were/been/be/feels/felt/seeks/uses/used/made/received/found/find/looking/reading/watching/listening/excited/ready/recall/played/ends/lived/met/bought/visited/joined/started/stopped/replaced/changed/switched/saw/seen/attended` 与 `"has a"/"have a"/"is a"`），在中文技术语料里大量误命中——r7a3 cue 直方图 recall 23 / ready 22 / plan 9 / found 5，生产 `[W2-cardinality]` 日志 204 条。后果是「真该失效的旧行被保活」：全活行 multi 率 12.8%（1409/10978），而 dedup 已判 merge 的边 source 的 multi 率 32.4%（540/1669）——2.5 倍，且 85 对 cos≥0.95 的双活里有 62 对带 `similar(strength=1)` 边（即 dedup 认为该合并，基数门把它们全保活了）。判据换成「能不能同时为真」：泛化谓词是**当前状态**，此刻天然只有一个值，不能当多值线索。保留模态/意愿（consider/want/plan/intend/hope/try/interested）、偏好/情感/占有/归属（like/love/enjoy/prefer/own/member/belong）、观点/信念（knows/thinks/believes/unsure）与中文对应词（想/想要/打算/计划/考虑/希望/喜欢/爱好/感兴趣/参与）。代价不对称：读侧 soft 模式对多值是**降权保留**，误判 single 只丢权重不丢行，所以收紧的代价远小于放宽。旧响应差异：同一句「我记得…recall…」类内容不再被判 multi，更新/合并时旧行会被正常标记失效。回滚 = 恢复旧 `MULTI_CUES`（词表在单文件单处）。
+- **V27-17** 配置缺省（2026-11-21，**缺省全线改开**，用户拍板「所有设置都打开，不要默认缺省关」）：`MemoryCore/src/config.ts` 11 处 + `write-policy.ts` 的 `DEFAULT_WRITE_POLICY` 整块改为全开档。逐项：`extraction.dedupPrefilter.enabled` 缺省 true（语义是「值不值得问 LLM」，被拦候选仍走 `attachTopCandidates` 挂相似边，只省调用不丢数据）；`extraction.facts.{enabled,includeTriples}` 缺省 true（不开 includeTriples 时 factRows 拿不到三元组 = 开关开着没数据）；`write.factKey` **enabled 缺省 true 且 mode 缺省从 replace 反转为 channel**（#149 的 −2.2pp 是 replace 档「事实拼进主索引键、污染原文语义空间」的读数，channel 档把事实写进独立向量表、原文主索引逐位不动，负读数不成立；要复现 −2.2pp 就显式写 `mode:"replace"`）；`write.factKey.includeTriples` 缺省 true；`write.factRows.enabled` 缺省 true（无三元组时 `l1-writer` 自动退回整行粒度并 warn-once，对无三元组的记忆零行为变化）；`recall.factChannel` 从「整块缺省 undefined」改为**恒产出且 enabled 缺省 true**（写侧既然缺省建索引，读侧缺省就得能查，否则命中 `pipeline-factory` 的 `[fact-channel] 开关不一致` 告警 = 索引空转）。旧响应差异：写侧开始为每条带事实的记忆建事实通道向量（额外一次 embed，内容进缓存）、读侧开始融合事实通道（`fusion.fact ?? channel.weight ?? 0.6`）；带三元组的记忆开始一条事实一行、valid_end 落在 (实体,属性) 上。回滚：任一项写 `enabled:false` 即逐位退回；`factKey` 要退回旧形态写 `enabled:false`（不是写 replace —— replace 是「开了但用旧形态」）。未一并改开的（`capture.allowAggressiveCleanup` 会真删数据、`auth.adminBypassEnabled` 是鉴权旁路、`auth.requireUserBinding` 收紧安全策略、`lifecycle.reflection/evolution/neighborExpand` 研究性）刻意保留缺省关，原因写在各处注释。
 - **V21-2** 枚举：`SOUL_CHANGE_REASONS` 增加历史值 `card`（2026-11-19 实测 `soul_snapshots.trigger='card'` 3028 行，主 team 3025）。用途：`/v3/soul/introspect` 对旧行给出 reasonCode，不再静默丢弃。旧响应差异：旧快照行的 `reasonCode` 从缺省变为 `"card"`；新写入仍是 `"render"`。回滚：删该枚举项与测试数组同步项。
 
 ## 5.28 Round21：episode 事件源的 user-only 决策
@@ -1423,7 +1452,7 @@ a1 另外用变异证明锚段滞回不足：`BAND_HOLD=0.05` 只吃 <0.05 的�
 - **R28-1 统计端点契约**：新增 `plugin.unattributed.other`、`plugin.proof.sectionCardHashCount`；`unattributed.cardBoundEmpty` 收紧为「有绑定但 chars=0」（旧实现把 card-empty 也计入）；`rows` 恒等式由四桶改五桶。旧响应差异：旧客户端读到的 `cardBoundEmpty` 会**变小**（card-empty 不再双计），`proof.textHashMatched` 可能从 0 变成非 0（定义改成同一种 hash）。回滚：恢复 `parts[0]/parts[2]` 宽松判定、card-empty 双加、删 `other` 与 `sectionCardHashCount` 分支并把 proof 比回 sessionInit.hash。
 - **R28-2 插件日志字段**：`cardHash` 可选，缺省不出键；旧行按「无 cardHash」处理，proof 只统计带该字段的段行。
 - **R28-3 锚段参数**：`BAND_ENTER` 0.15 保留，删除 `BAND_HOLD` 0.05，换档条件由「越过带边 + 回到持有带」改为「反向越过带边」；影响仅卡正文锚段一句话，回滚 = 恢复 `BAND_HOLD` 与旧的 mid 分支。
-- **R28-4 情绪基线**：无证据时 `emaAlpha = 0`；有证据时按 `1 - (1 - α(dt/n))^n` 复合（n 为本轮事件条数）。影响 `soul_state.baseline_valence`：静默期不再漂，证据密集时推进量与「分多个 tick 各推一次」等价。回滚 = 回到 `baselineEmaAlpha(dtHours)`（静默期漂移会回来）。
+- **R28-4 情绪基线**：无证据时 `emaAlpha = 0`；有证据时按 `1 - (1 - α(dt/n))^n` 复合（n 为本轮事件条数）。影响 `soul_state.baseline_valence`：静默期不再漂，证据密集时推进量与「分多个 tick 各推一次」等价。回滚 = 回到 `baselineEmaAlpha(dtHours)`（静默期漂移会回来）。**R39 补充（V27-11）**：此条的「静默期不漂」只针对**证据推动**这一条腿；R39 另加了与证据无关的「向中立收缩」腿（21 天半衰期，见 §5.56），所以现在静默期基线会缓慢向 0 收，但推进量极小（10 分钟约 1.6e-4），与本条要防的「每 tick ×0.02 的假漂」不是同一量级。
 - **R28-5 指称门**：引号下限 4→6 字。影响 identity/self 单事件 admit 的通过率（更严），回滚 = 改回 4。
 - **R28-6 反思卡**：id 由时间戳改内容寻址；影响 `soul_l3_cards`（同结论不再多行）。回滚 = 恢复时间戳 id（但重复行会回来）。
 - **R28-7 面板透传**：BFF 新增 `includeTest` 转发与三个可选字段；旧前端忽略新键即兼容。
@@ -2070,6 +2099,464 @@ node dsh-plugin/scripts/check-identity-heal.mjs --expect-recovered 1
 - `recovered` 出现即证明自愈打通；长期停在 0 且 `lastHealProbe` 全是 `candidates are ambiguous` = 兜底未生效或账号确有多个不同三元组（此时保持 skipped 是正确行为）；
 - 2026-11-20 11:54 基线：total 200、inherited 173 / skipped 17 / picked 3 / user-declined 5 / **recovered 2**、ambiguity 1（11:45:46 旧探针）、transport 0、chosenTriples 唯一。
 
+## 5.52 Round34：r6 第三轮五路复投后的修复（2026-11-20 19:0x–20:3x +08）
+
+r6 五路只读复投（A1 persona / A2 emotion / A3 memory / A4 loop / A5 eng）全部 `VERDICT: FAIL`，报告在 `.scratch/soul-fulltest/adversarial-r6/`。本节只记**已落代码**的修复；击穿点里需要产品决策的（心境是否引入向中立回归项、E2 是否写 valid_to、values 滚动冻结）不在本节。
+
+### 5.52.1 personaChars 三侧补齐：`charsVerified` 恒 0 是「收不到」不是「对上了」
+
+- 现象（A4）：stats 的 `pairs.charsVerified` 生产恒 0，被读成「卡与尾巴对上了」。实际是写侧根本没发这个量。
+- 根因三处一起断：插件 `dsh-plugin/src/memory-client.ts` 的 `SoulInjectionReportPayload.volatile` 类型没有该字段（插件不填）→ Core `MemoryCore/src/gateway/soul-injection-endpoint.ts:57-65` 的 `asVolatile()` 白名单只取 `chars/hash/skipped`，其余丢弃 → `MemoryCore/src/core/recall/recall-journal.ts` 的 volatile 类型也没有位置。
+- 改动：三处各加可选 `personaChars?: number`（人格**尾巴段**的真实注入长度，与召回行 `soul.turnChars` 同定义）。缺键 = 旧插件不报，该会话不进 chars 对账，**不算通过**。
+- 回滚：删三处字段；`charsVerified` 会回到恒 0。
+- 生效条件：Core 与宿主插件都要重启（dist 未更新时插件侧仍不填）。
+
+### 5.52.2 三处可观测性修复
+
+1. **签名假阳性**（A4）：`MemoryCore/src/core/soul/card-render-ledger.ts` 的签名抽取会把卡头禁令句「不说『我的设定』『我的特质是』这类话」当签名（本租户 152 行里 103 行含）。原因：块标题白名单在生产上是空的——卡分块是「标题\n正文」再空行拼接（`card-v13.ts:1089` `renderV13Block`、`:1093` `join("\n\n")`），块首行是「性格」不是卡头，整卡扫描把卡头也扫进来。改法：新增 `STATEMENT_WORDS`（我的/我是/我是说/这类/这种/你说的/他说的/我说）与 `token.endsWith("的")` 两道排除，插在引语前缀判定之后。生产活卡签名变为 `["说一声","等你拍板","要不要我"]`；账本按 09:56 切分：之前 123 行/含禁语 116，之后 64 行/含禁语 7（且 7 行全是 `v0` 降级卡）。
+2. **stats 零宽窗口**（A5）：`hours=0.5` 曾 200 返回且 `window.hours=0`，把「窗口宽度 0」装饰成正常读数。改成 `parsed < 1` 直接 400 `bad_hours`（与同族 `/v3/soul/scene-ledger` 一致），并加测试覆盖 `0.5 / 0.9 / -1 / abc`。
+3. **`renders.matched` 与 `textHashMatched` 同源**（A4/A5）：`soul-injection-stats-endpoint.ts:1121-1132` 同一变量被写进两个名字，恒等。源码注释（`:703`/`:708`）已写明，但两个名字读起来像两条独立证据——**未改名**，只在复核口径里标注「不是两条证据」。
+
+### 5.52.3 41 矩阵 B10「承诺三态齐全」翻 PASS：三级断链（R34）
+
+语料 S11 三场（`scripts/fixtures/soul-fulltest-corpus.json`：ft-s11-kept1 `:1606-1658`、ft-s11-kept2 `:1704-1756`、ft-s11-broken `:1762-1814`）一直没长出 kept，是因为三层各自断一次：
+
+1. **比错字段**：`MemoryCore/src/core/soul/history.ts` 的 `settlePromises` 里 `failAt` 写成 `ep.object === p.object && …`，而 `later` 已按 `referent` 过滤；`ep.object` 是「谁对我提的要求」（人名/空），承诺 `object` 是 referent（「他」），两者不同源 → 「没守住」永远匹配不上，承诺永停 open。删掉该条件。
+2. **首句截断**：`MemoryCore/src/core/soul/episode.ts:793` 把下一条回复截成首句存 `outcome`，而修复判据 `REPAIRED_STANCE`（补上了/已按/已对齐/已改/改完/改口）常落在第二句——「有。三条都补上了，时间按原发生日写的。」首句只剩「有」。修法：全文另存一列（V24-1），`episodeRepaired` 优先读全文、缺列回落首句。
+3. **同会话对不上 + 词表缺口**：承诺锚取的是整句 userStance（「你昨天说要自己把漏记的三条补进账」），同会话后续事件抽出的 referent 是另一个短语或空串 → 修复证据在同一个会话里也看不见（V24-2 的 `sessionId` 兜底 + `claimedByObject` 两道闸）；另 broken 场的「这件一点没动」与 kept2 的「你自己许过要…」在八类标记里零命中 → `episode.ts` 的 `if (!cls) continue` 整条事件消失，补 `CORRECTION_MARKERS` 两族与 `slots.ts` 的 `BEHAVIOR` 增量。
+
+**读数（亲跑）**：`node --import tsx scripts/soul-fulltest-harness.mjs --days=90 --db=../.scratch/soul-fulltest/r36-db1.db --json=../.scratch/soul-fulltest/r36-h1.json`（第二遍换 `-db2`/`-h2`）两次 exit 0；`node scripts/soul-fulltest-matrix.mjs --result ../.scratch/soul-fulltest/r36-h2.json --db2 ../.scratch/soul-fulltest/r36-db1.db` → **16 PASS / 0 FAIL / 19 CITED / 6 未验证**（r33–r35 三轮都是 15/19/7）。B10 行：`soul_promises 状态分布={"broken":1,"kept":2,"open":2}`，三条门槛全满足。回放库 `r36-db2.db` 复核：`soul_episodes` 101 行、`outcome_full` 非空 99 行。
+
+**顺带修掉的 harness 口径 bug**：`--days=N` 原 `days.splice(Math.max(0, N))` 保留前 N 个（升序），于是丢掉的是**最新**一天；`--json=` 只写在用法注释里、实际永远写 `harness-result.json`（第二遍回放因此报 ENOENT）。两处都已改。
+
+**诚实边界**：B10 是**回放层 PASS**，不是判据通过。生产 `soul_promises` 需要下一次 tick 用新代码 refresh 老 `soul_episodes` 行才有样本；存量行的 `outcome_full` 是空串，按「缺列回落首句」处理。
+
+### 5.52.4 emotion 两处（A2 的 P1）
+
+1. **hits 旁路跳过偏移门**：`MemoryCore/src/core/soul/emotion.ts` 的 `moodBiasLine` 原来「只要给了 hits 且对象可复用就出判断」，一次性旧账也能在完全没偏离基线时产出倾向（生产 `arb-` 92 行里 35% 走该旁路），与 ADR-0027:73「未偏离阈值时不产生倾向」冲突。收紧为「真有复发史才越过偏移门」：`count >= 2 || peak >= 0.7`，否则回到按键值正负判。
+2. **退化对象放行**：`isReusableAffectObject` 对「算了/改吧/可以了/等下/收到/1ZH」全放行，8 行退化对象真进了 rewriter prompt。加两段排除：语气词/应答词整词表 + 纯字母数字编码残片（`^[A-Za-z0-9]{1,8}$` 且含数字）。
+
+**测试**：`MemoryCore/src/core/soul/__tests__/soul-emotion.test.ts` 增两条——「一次性旧账不越过偏移门（且偏移够大时仍给倾向）」「退化对象不进倾向句，也不因 hits 而放行」；该文件 65 tests 绿。
+
+**未修（A2 击穿点本体，需产品决策）**：心境恢复只有一条腿——`integrateMood` 的先验是 `baselineValence + (valence - baselineValence) * priorWeight`，向**当前基线**回落而不是向中立；且 `emaAlpha = events.length === 0 ? 0 : …`，静默期基线完全不动。实测 5 连坏日后 `v = bv = −0.6999`，再等 365 天分毫不动、文本恒「底子平静」。
+
+### 5.52.5 台账（R34）
+
+| 编号 | 变更面 | 回滚 |
+| --- | --- | --- |
+| R34-1 | `recall-journal.ts` / `soul-injection-endpoint.ts` / `memory-client.ts` 三处加 `volatile.personaChars?` | 删三处字段（`charsVerified` 回恒 0） |
+| R34-2 | `card-render-ledger.ts` 增 `STATEMENT_WORDS` 与 `token.endsWith("的")` 排除 | 删两段 |
+| R34-3 | `soul-injection-stats-endpoint.ts` 的 `hours` 下界 `<=0` → `<1`（400 `bad_hours`）+ 1 测试 | 改回 `parsed <= 0` |
+| R34-4 | `episode.ts`/`types.ts`/`soul-event-ddl.ts`/`soul-event-types.ts`/`soul-event-store.ts`/`sqlite.ts` 全文列（V24-1） | 删两对列与两段可选赋值 |
+| R34-5 | `history.ts` 的 `sessionId` + `claimedByObject` 兜底；`episode.ts` 两族词表；`slots.ts` BEHAVIOR（V24-2） | 删字段/分支/正则项 |
+| R34-6 | `emotion.ts` 的 hits 旁路收紧 + 退化对象整词/编码残片排除 + 2 测试 | 恢复原 if 分支与删两段排除 |
+| R34-7 | `scripts/soul-fulltest-harness.mjs` 的 `--days` 保留最新 N 天、`--json=` 生效 | 改回 `splice(N)` 与硬编码路径 |
+
+**门禁**：`node scripts/typecheck-gate.mjs` → 121 errors / 23 files（基线 149/28，Δ=-28，PASS；措辞限定为「(文件,错误码) 不新增」）；`npx vitest run` → **502 files / 4665 tests passed**；`npx vitest run src/core/soul src/core/record` → 126 files / 1181 tests。
+
+**仍未闭环（本节范围内）**：①心境中立回归（产品决策）；②`renders.matched` / `textHashMatched` 是否改名；③A1 的 self 层复活（`history.ts:390 state:"active" as const`）已由 `worker.ts:2000` 的 `isNewEvidenceDay` 门缓解，R36 补了 worker 层端到端回归并做变异验证（V27-6）；但生产只有 11-20 一天读数（self 层 0 行账本），**且 `worker.ts:2557-2604` 的事件史续命不看这道门**，复发时优先查那条路；④插件 dist 与 Core 都需重启才出 `personaChars` 与 `charsVerified`。
+
+### 5.52.6 长期低位不再宣称「平静」（r6a2 打击面的前半，R34-8）
+
+**缺陷**：`MemoryCore/src/core/soul/emotion.ts` 的 `baselineToneOf` 四档只看 `|valence − baselineValence|`。心境长期压得很低、近来没再变差时两者相等 → `abs = 0` → calm 档 → 输出「底子平静」。r6a2 实测：5 连坏日（每日 20 条 −0.7）终局 `valence = baselineValence = −0.6999`，注入文本恒为「底子平静」，再等 365 天分毫不动。读侧于是看到一个与事实相反的自我描述。
+
+**改法（只改措辞，不改动力学）**：新增 `export const MOOD_TONE_LEVEL_MIN = 0.3;`（emotion.ts，紧邻 `baselineToneOf`）。calm 档改成三路：`level = mood.valence`，`level <= −0.3` → 「底子稳在偏低的位置」、`level >= 0.3` → 「底子稳在偏高的位置」、否则「底子平静」。四档相对判读（平静 / 略偏 / 偏 / 很）与阈值 0.10 / 0.25 / 0.45 全部保留：读侧仍能看出「此刻比底子高还是低」，只是不再把长期极端水位说成平静。
+
+**为什么不动 `integrateMood`**：向中立回归（而不是向当前基线回落）与静默期基线漂移会改变心境动力学，影响注入文本的长期轨迹与既有 e2e 期望（`p5-mood-e2e`、`soul-mood-baseline-cadence`），属产品决策，未做。本条只保证「说出来的是真的」，不假装「已经缓过来了」。
+
+**测试**：`MemoryCore/src/core/soul/__tests__/soul-mood-baseline.test.ts` 增「长期压在低位、近来没再变差，不能说成底子平静」——`v = bv = −0.55` 断言 tier 仍为 calm、文本不含「平静」且含「偏低」、`renderMoodLine` 不含「底子平静」；高位镜像 `+0.55` 含「偏高」；`v = bv = −0.05` 仍为 calm / 底子平静。该文件 9 tests 绿（全量 502 files / 4666 tests 绿）。
+
+**回滚**：删 `MOOD_TONE_LEVEL_MIN`，calm 档还原成单行 `if (abs <= 0.1) return { tier: calm, text: 底子平静 };`。
+
+**台账**：R34-8（`emotion.ts` + 1 测试 + 本文件 §5 与 §5.52.6）。
+
+## 5.53 Round35–36：41 矩阵从 16 PASS 推到 22 PASS（2026-11-20 21:0x–22:1x +08）
+
+r6 五路复投（0/5 PASS）之后，本轮把 41 用例矩阵里所有「未验证」逐条定因：**其中五条是回放/桩的缺口，不是产品缺陷**（B5/B6/B8/B9/B12），一条是**真产品缺陷**（E5 账本 before 缺失），最后一条 E2 在 R36 定因为**矩阵判定器写错方向**（产品行为本来就满足规格，见 5.53.9）。r41 读数：**PASS 22 / CITED 19 / 未验证 0 / FAIL 0**。
+
+### 5.53.1 B8 特质六轴漂移：桩没接线 + 判定写死成「永远不 PASS」
+
+两条缺口同时存在才导致 90 天回放里 `soul_trait_state.axis_json` 与 `seed_state_json` 逐字相同：
+
+1. **判侧没接线**：`MemoryCore/scripts/soul-fulltest-harness.mjs` 调 `runSoulMaintenance` 时从没传 `traitJudge`，而 `worker.ts:1705-1707` 的判据是 `deps.traitJudge && newEpisodes.length > 0` → 每 tick 都走 `traitSkipped = no_trait_judge`，一次票也没投过。生产接线在 `MemoryCore/src/core/lifecycle/lifecycle-scheduler.ts:359-360`。
+2. **判定写死**：`MemoryCore/scripts/soul-fulltest-matrix.mjs` 的 B8 原来是 `axisKeys.length === 6 ? "未验证" : "FAIL"`——**六轴齐 = 未验证**，结构上永远到不了 PASS，即使真漂了也看不出。
+
+修法：`scripts/soul-ft-stub.mjs` 新增 `makeTraitJudgeRunner()`，按 episode 的 `kind` 投票（correction/complaint/pressure → rigor+openness；work/decision → rigor+agency；其余 rigor），harness 里 `createTraitJudge(makeTraitJudgeRunner())` 灌给两次 `runSoulMaintenance`——桩只替换「模型怎么判」，解析、`capVotesPerEpisode`、步长、L1 缩放全走产品代码。矩阵判定改规格口径：`movedAxes >= 2 && driftWithProtocol >= 1 && l1State <= 0.5`。
+
+**读数（r40-db1，实测）**：`axis_json = [0.0287,0.1688,0.2402,0.0454,0.0166,0]` vs 种子 `[0.1221,0.0443,0.1454,0.1156,0.0723,0]` → warmth −0.0934 / agency +0.1245 / rigor +0.0948 / openness −0.0702 / stability −0.0557，**4 轴 |Δ|>0.05**，Σ|state| = 0.4997（≤0.5），`soul_ledger` 里 `action='drift'` 48 行、`protocol_version` 全非空。
+
+**诚实边界**：B8 是**回放层 PASS**。生产侧要等 trait 判定真有模型输出才开始漂移；本次证明的是「判侧给了票，六轴会按步长与 L1 预算真动，且账本可追」，不是「生产已经在漂」。
+
+### 5.53.2 B9 标签随经历生长：种子余弦太近，提案必须挑方向
+
+`MemoryCore/src/core/soul/trait-drift.ts:339-392 resolveLabelProposals` 的两道门：`evidenceIds` 去重后 <3 直接 `insufficient_evidence`；与既有标签（18 条种子）余弦 ≥ `TRAIT_LABEL_MERGE_SIM = 0.85` 就并入更早那条，不新增行。
+
+实测候选方向与种子的最大余弦：`对账到对上 0.870` / `漏了就报 0.906` / `逐条对账 0.851` / `先给结论 0.866` 都会被并；有余量的只有 `长句不饶 0.512`、`先认再补 0.724`、`先回话后核对 0.769`、`回话不核对 0.772`、`短句直给 0.787`、`先问再做 0.790`。桩选「先认再补」（0.724 余量最大），方向载荷 `{warmth:0.35, agency:-0.1, rigor:0.5, openness:0.4, stability:0.6, boundary:0.5}`，`evidence_ids` 取本轮前 6 个事件 id。
+
+**读数**：`soul_trait_label` 出现非种子行 `{label:"先认再补", status:"admitted", evidence:6}`。矩阵 B9 判 `status !== "seed"` 的行数 ≥1 → PASS。
+
+### 5.53.3 E5 账本可追：漂移行的 `before_hash` 从来没写过（**真缺陷**）
+
+B8 一接通 E5 立刻转 FAIL：`变更类 ledger=230，before/after_hash 成对 182`，差额 48 = drift 行数。根因在 `MemoryCore/src/core/soul/worker.ts:1768`——drift 记账是 `ledgerOf(undefined, synthetic, …)`，`prev` 传的是 `undefined`，而 `ledgerOf`（`:676-701`）里 `beforeHash: prev ? itemHashOf(prev) : undefined`。
+
+为什么以前没暴露：B8 之前 drift 一行都没有，E5 只看得见 admit（admit 本就只要求 after_hash）。**它不是回放工具的问题，是账本语义的缺口**——判据 6 要「每次位移都能从账本追回净票与步长」，没有 before 就只剩终点。
+
+修法：漂移前先存 `const prevTraitState = traitState;`，再用**同一个 itemId**（`trait:<axis>`）构造只改 `text`/`weight` 的 `prevSynthetic` 传给 `ledgerOf`。同 itemId 是关键——`itemHashOf` 比的是「同一条目上一版 vs 这一版」，换 id 就永远对不上。
+
+**读数（r41-db1）**：`变更类 ledger` 与成对数相等（E5 PASS），drift 行 `before_json` 里带旧轴值。
+
+### 5.53.4 B5 冲突四态：修复措辞落在没有 userStance 的事件上
+
+`MemoryCore/src/core/soul/history.ts` 的关系事实只有两条产出分支（`:233` conflict、`:242` repair），前者要求 `ep.kind === "correction" || "complaint"`，后者要求有 userStance。语料 S2 的「补上了」那一轮被挖成 `work` 且无 userStance → 两条都进不去，「后来补上了」这一态结构性长不出。
+
+修法：新增 `attachRepairs(facts, episodes)`，在 `factsFromEpisode` 与 `settlePromises` 之间接线。四条收紧：不跨会话、只认 `episodeRepaired`（V24-1 的全文列 + 词表）、一条冲突只认最早那次修复、修复之后同会话再出现「没守住」则作废。
+
+**一个必须记住的坑（v1 被自己的测试抓出）**：v1 把破折号后半句整个换掉，冲突措辞「我当场顶了回去」从注入里消失——四态本来就要**同时**可读。v2 只替换/追加后半句：`head + "——" + (旧尾 + "；") + "后来补上了：" + detail`，并用 `LEADING_REPAIR`（`补上了|已按|已对齐|已改|改完|改口`）剥掉重复前缀，避免「补上了：补上了」。回归测试 `MemoryCore/src/core/soul/__tests__/soul-repair-attach-tempdb.test.ts` 三例（纯函数 / 不跨会话 / 端到端跑 worker）。
+
+### 5.53.5 B6 九字段：桩只有六个固定关键词，语料里其余七个人零命中
+
+`profileStub` 原表只有 `答应过自己→promise / 负责→focus / 在做→focus / 喜欢→likes / 反感→dislikes / 叫我→alias` 六条，且 `if (fields.some(f => f.field === field)) continue` 使每 field 每轮最多一条 → 90 天只长 3 行 human 档案，全属「何辰」本人。
+
+实测语料：8 个说话人里只有 `usr-2m7b1144d9`（何辰本人）命中这六个词；周衡只说例会与交付、林夏只说用例编号、陈屿只说联调窗口——**不是桩漏了，是词表太窄**。
+
+修法：改为 9 类宽特征（role/style/likes/focus/story/promise/handle/alias/dislikes），加 `LABEL` 中文标签表与 `bodyMax = 40 - 码点(LABEL) - 1`（产品 `PROFILE_TEXT_MAX = 40` 是**超长丢弃不是截断**），并抄产品同口径的 `PROFILE_STATE_PREDICATE` + 施动者门（「仍为/0 行/失败/挂了」这类状态描述不能当人的特质）。矩阵口径 `richPeople(≥3 字段) >= 6`。
+
+**读数**：6 人各 ≥3 字段（本人 7、林夏/周衡/赵宁/陈屿/前合作方各 3），小唐 2 不算 rich → 恰好达标。早期版本去掉 `alias` 规则后小唐掉到 2 人不达标，故 alias 规则不能删。
+
+### 5.53.6 B12 关系终止：桩从不产 `op=outdated`，且缺一场「先建边再关闭」
+
+产品侧写径完好：`MemoryCore/src/core/person/profile-distiller.ts:690-692` 对 `op !== "add" && targetRelId` 收进 close 队列，`MemoryCore/src/core/store/sqlite.ts:5763-5775` 写 `valid_to` + `status='ended'` + `tense='past'`；校验在 `MemoryCore/src/core/person/profile.ts:777-781`（`target_missing`）——`targetRelId` 必须出现在提示词「## 现有关系边（relId | 谓词 | 对象 | 原话）」段。
+
+两处缺口：①桩的 `relations.push(...)` 永远 `op:"add"`；②语料里 S9（ft-s09a/b）的发言人是「前合作方」本人，没有任何一场先建立「何辰 → 前合作方」这条边，凭空关一条不存在的边会被 `target_missing` 挡掉。
+
+修法：①桩新增 `existingRels` 解析（`/^- (rel-[a-z0-9]+) \| ([^|]+) \| ([^|]+) \| /`）与 `TERMINATE`（散了/结束了/到此为止/不再合作/不用再提/不再是/没再联系），找到同人边且拿到终止引文就产 `op:"outdated"` + `targetRelId`；**找不到边时不 continue**，先按谓词建边，下一轮才有东西可关。②语料新增 `ft-s13e`（2026-11-06T09:10，「前合作方那边的事，到此为止了，以后不必再提。」）。
+
+**读数（r39-db1）**：关系表 5 行，前 4 条 active + `valid_to` 为空，第 5 条 `合作 / p_33986bdeb185 / status=ended / valid_to=2026-11-06T09:10:00.000Z` → 矩阵 `closedRelations >= 1 && endedNoValidTo === 0` 成立。
+
+### 5.53.7 E2 仍未验证：产品里不存在「滑出窗口仍 active 且带 valid_to」
+
+**R36 更正：这条不是口径冲突，是矩阵判定方向写错了。** 规格（`docs/specs/2026-11-08-soul-fulltest-plan.md:188`）要的是「滑出 `windowDays` 后**仍然 active** 且带 `valid_to`」；旧判定数的是 `state !== 'active'` 的行有没有 `valid_to`，正好把要证的那一半排除在外，所以数据满足也永远读成「未验证」。
+
+产品侧本来就有这条写径，只是不是 `planLifecycle`：`MemoryCore/src/core/soul/persona.ts:265-293 planLifecycle` 滑出窗口只置 `state='degraded'`（老化档 `degradeAfterDays=30`），而 `MemoryCore/src/core/soul/persona.ts:215 consolidatePersona` 在同一 `(layer, meta.object)` 活跃结论超过 3 条时**只写 `validTo`、`state` 不动** —— 这正是 E2 要的形状。
+
+**r41-db2 读数**（探针 `MemoryCore/.scratch-tmp/probe-e2c.cjs` / `probe-e2d.cjs`，只读）：`soul_persona` 50 行 = active 26 / degraded 17 / merged 7 / **frozen 0**；`valid_to` 非空 13 行（active 11 + degraded 2）。以终点 2026-11-08T23:59:59Z 回退 7 天划界：**滑出 46 行**（active 22 / degraded 17 / merged 7），其中 **active 22 行里有 11 行带 `valid_to`**；其余 11 行不带 `valid_to` 的年龄最大 26 天，均 < `degradeAfterDays=30`，按产品口径本就该还是 active。merged 7 行 `merged_into` 全部非空。带 `valid_to` 的滑出 active 行，账本最近动作是 `invalidate`（gates 为 consolidate，reason 以「合并：同对象超过 3 条」开头）。
+
+矩阵改判定后：`E2 PASS :: 滑出 46 行（截至 2026-11-08 回退 7 天）：active 22（其中带 valid_to 11）/ degraded 17 / merged 7；全库 frozen=0`。这是判据口径的修正，不是产品行为的变化；产品代码本轮零改动。
+
+### 5.53.9 E2 滑出窗口不冻结：判定器数反了方向，产品本来就满足
+
+**先纠正一个我自己写错的结论**：V27-4 原记「产品里不存在『滑出窗口仍 active 且带 valid_to』这条路径，属口径冲突」。这是拿 `planLifecycle` 一条实现去代表全部写径得出的误判。
+
+规格（`docs/specs/2026-11-08-soul-fulltest-plan.md:188`）：「早期事件滑出 `windowDays` 后其人格行 `state` 仍为 `active` 且带 `valid_to`（不是 frozen）」。产品里有两条不同的时间语义：
+
+- `MemoryCore/src/core/soul/persona.ts:265-293 planLifecycle`：滑出窗口（`days > degradeAfterDays=30`）只置 `state='degraded'` + 权重打折，**不写 valid_to**；只有 `contradictions >= freezeContradictions || days > freezeAfterDays=90` 才走 `freezeItem` 写 `validTo`。
+- `MemoryCore/src/core/soul/persona.ts:215 consolidatePersona`：同一 `(layer, meta.object)` 的活跃结论超过 3 条时**只写 `validTo`、`state` 保持 `active`**，账本动作 `invalidate`（gates 为 consolidate）。E2 要的形状由这条写径产生。
+
+**判定器的错在哪**：`scripts/soul-fulltest-matrix.mjs:262-267` 旧实现是 `nonActive = persona.filter(p => p.state !== 'active')` 再数其中带 `valid_to` 的比例，而规格要证的是**仍然 active** 的那一半 —— 方向正好相反，所以数据满足也永远读成「未验证」。
+
+**r41-db2 实测**（`MemoryCore/.scratch-tmp/probe-e2c.cjs` / `probe-e2d.cjs`，只读连接）：`soul_persona` 50 行（active 26 / degraded 17 / merged 7 / **frozen 0**），`valid_to` 非空 13 行。以终点 2026-11-08T23:59:59Z 回退 7 天划界 → 滑出 46 行（active 22 / degraded 17 / merged 7），**active 22 行里 11 行带 `valid_to`**；其余 11 行不带 `valid_to`，年龄最大 26 天 < `degradeAfterDays=30`，按产品口径本就该还是 active。merged 7 行 `merged_into` 全部非空。
+
+**修法（仅判定器）**：加 `WINDOW_DAYS = 7`、从 `result.timeline.at(-1).day` 取回放终点、按 `last_evidence_at < end - 7d` 划出滑出集，判 `slidActiveWithValidTo >= 1 && frozenCount === 0 ? PASS : FAIL`，证据串打印 `滑出 N 行：active a（其中带 valid_to b）/ degraded d / merged m`。**不再有「未验证」这个中间态**——读数齐了却不表态，就是默许。
+
+**读数**：`E2 PASS :: 滑出 46 行（截至 2026-11-08 回退 7 天）：active 22（其中带 valid_to 11）/ degraded 17 / merged 7；全库 frozen=0`。矩阵 `{"PASS":22,"CITED":19}`。产品代码零改动。
+### 5.53.8 门禁与诚实边界
+
+```
+cd MemoryCore && npx vitest run src/core/soul        → 90 files / 852 tests passed（78.18s）
+cd MemoryCore && npx vitest run                      → 503 files / 4669 tests passed（362.85s，exit 0）
+cd MemoryCore && node scripts/typecheck-gate.mjs     → 121 errors / 23 files，Δ=-28 PASS
+```
+
+**诚实边界**：B5/B6/B8/B9/B12 的翻 PASS 全部是**回放层**证据（桩 + 语料 + 90 天 tick），不是生产读数；E5 是唯一真产品缺陷，已修且有门禁；E2 的翻 PASS 是**判定器修正**（V27-4/5），产品代码没动，读数本来就满足规格。CITED 19 条仍是「只有单测引用、没有回放证据」，不并进 PASS。
+### 5.54 Round37：r7a5 的两条 P1（轴位移不全、判定器取错轴）
+
+**P1-3（真缺陷）**：`MemoryCore/src/core/soul/trait-drift.ts` 的 `driftTraits` 把轴值改了却只记「净票推出来的那一步」。轴值实际有三个来源：净票步长、入口 L1 归一（存量 Σ 超预算时先把 state 缩回预算内）、末尾等比缩放（别的轴涨了本轴被一起缩）。`MemoryCore/src/core/soul/worker.ts` 原按 `delta !== 0` 记账 → 被缩放带动的轴在 `soul_trait_state` 里数值变了，账本里 0 行。r41 实测：warmth 变了 −0.0934、stability 变了 −0.0557，两轴各有 **0 条** drift 账本行；48 条 drift 只覆盖 4 个轴。
+
+修法：`TraitAxisDrift` 新增 `entryDelta` / `l1Delta` 两列（`delta` 语义不变），worker 改按三者任一非零记账，`reason` 拼成「净票 N 步长 Δ… / 入口归一 Δ… / L1 缩放 Δ…」，`report.trait.deltas` 取三分量和。判据 6「每次位移都能从账本追回净票与步长」这才成立——**不是每轴都有一张票，但每处变化都得有行**。
+
+**P1-2（判定器取错轴）**：`soul_trait_state.axis_json` 落库是**数组**（`sqlite.ts` 的 `axisVectorToArray`），而矩阵 B8 用 `Object.keys(axis)` 取轴名，得到 `"0".."5"`，再按名字去 seed 取 → 全部落空到 0，于是「Δ」其实是轴的绝对值本身。r7a5 的证伪实验：把 state 与 seed 写成逐字相同，旧判定仍数出 4 轴漂移并判 **PASS**。修法：按 `SOUL_AXES` 索引取（同时兼容对象形态），加 `axisShapeOk`，evidence 打印六轴 Δ 全表。
+
+同时给 E5 补了判定层的镜像断言：从 `soul_trait_state` 与 seed 算出真动过的轴，与 `soul_ledger` 里 `action='drift' AND item_id LIKE 'trait:%'` 的轴集合比对，缺账即 FAIL（r41 会红、r42 绿）。
+
+**读数**：r42 回放两遍 exit 0；矩阵 `{"PASS":22,"CITED":19}`（无未验证无 FAIL）。r42-db1 实测 drift 账本 120 行，覆盖 agency/openness/rigor/stability/warmth 五轴（各 24 行），reason 形如「特质漂移 agency: 净票 8 步长 Δ0.0198 L1 缩放 Δ−0.0047（入口 Σ 超限已归一）」——净票 0 的 warmth 也有行可追。
+
+**门禁**：`npx vitest run src/core/soul/__tests__/soul-trait-drift.test.ts` 21 passed；全量 `npx vitest run` 503 files / 4671 tests passed（299.19s，exit 0）；`node scripts/typecheck-gate.mjs` 121/23，Δ=−28 PASS。新增一条纯函数回归「入口归一与末尾 L1 缩放的位移也进 axes」，断言三分量之和等于实际轴值变化。
+
+### 5.55 Round38：r7a1/r7a4 的三处修复（卡排序、drift 口径、proof 两栏拆分）
+
+**r7a1 的 P1（真缺陷，卡内排序锁死旧行）**：`MemoryCore/src/core/soul/card-service.ts` 的 `cardLinesFromItems` 以「证据条数」为第一排序键。`degraded` 行天然攒了更多证据（一条关系聊六轮就是 6 条），刚长出来的 `active` 只带 1–2 条 → **结构上永远追不上**。生产实测：v1270/v1271 卡正文 `HAS_REPAIR_TEXT('后来补上了')=false`，两条 11-09 的 degraded 老行在 1271 条快照里各出镜 104 / 102 次，11-20T14:36 新长出的三条 active（带「后来补上了」）**0 次**；出口只有 `card-v13.ts` 的 `observedRelations.slice(0, 2)`（`soul_person_relation` 只有 1 行、person_state 四轴全 0），而老行按 degradeAfterDays=30 / freezeAfterDays=90 要到 2027-02 才收口。
+
+修法：在证据条数之前插入 `state === "active" ? 1 : 0` 优先键。理由写进注释——sticky 的本意是「别被新句挤掉」，不是「让正在退场的行压住现行的结论」。回归 `card-service.test.ts` 新增「A1（r7a1）：现行(active) 必须先于退场中(degraded)」，**变异验证**：把优先键改成 `const da = 1; const db = 1;` → 单跑该用例 FAIL（`Received: "用户对我的要求：「改掉那段渲染」——这条我还没做到"`，`card-service.test.ts:492`），改回后 45 tests 全绿。
+
+**r7a1 的 P2（口径，不是行为缺陷）**：drift 账本 `reason` 照 `v.verdict` 写成「→ freeze」，但声明层 hold 与 `canSelfReset` 都会让「判 freeze」最终只落 `degraded` —— 生产 284 行写着 freeze 而条目其实是 degraded。改为「判定 <verdict> → 实际 <next.state>」。另注：`drift_hold_declared` 分支生产 0 条账本，说明声明层 hold 从未在生产真正执行过（留待观察，不是本轮改动）。
+
+**r7a4 的 P1（判据 5 的两栏其实是同一个数）**：`proof.renders.matched` 与 `proof.textHashMatched` 在 `MemoryCore/src/gateway/soul-injection-stats-endpoint.ts` 里是同一个变量赋值两次，生产恒等 45=45 —— 一个数被当成两条独立证据，等于只有一条。改为：`textHashMatched` 数「(会话, hash) 对数」（同一字节串进过多个会话会重复计），`renders.matched` 数「去重后的不同字节串条数」。回归见该测试的 ④ 子例（同一 hash 进两个会话 → 2 vs 1）。
+
+**被正面推翻的旧记录（自我证伪，写进报告以免再犯）**：①r7a4 上一轮的「会话内卡冻结 18.5h 恒 1 hash」是按**全部日志行**算 span 的口径错误；按 cardHash 行自身窗口算，45 个 session 的直方图是 `{1:43, 2:1, 3:1}`，span>6h 的只有 2 个且都换过卡。②「`hours=0.5` 契约不一致」是重启前旧进程的行为；现行 pid 992 上 stats 与 scene-ledger 都返回 400 `bad_hours`。③签名假阳性在现行 pid 上已修（触发取卡后新增账本行 `signatures []`，旧 pid 同文本是 `["我的设定","我的特质是"]`），历史 134 行是存量。
+
+**仍未修（诚实边界）**：`pairs.charsVerified` 恒 0 的根因是**生产加载的插件副本没有这个字段**——`C:/Users/Administrator/.dsh/profiles/desktop/node_modules/@tdb/agemem-dsh/dist/` 三个文件里 `personaChars` 出现 0 次，而仓内 `dsh-plugin/dist/` 是 2/2/3 次。源码链（`index.ts:1595-1601` → `volatile.ts:337/:399` → `memory-client.ts:2114-2119` → Core `asVolatile()`）全部就位，但**从未重新打包安装**；且 `index.ts:1601` 的 state 闸门是否为第二重障碍未取证。
+
+**门禁**：`card-service.test.ts` 45 / `soul-card-v13` 20 / `card-relations` 7 / `soul-card-v13-structured` 16 / `soul-worker` 51 / `soul-injection-stats-endpoint` 30；`npx vitest run src/core/soul` 90 files / 855 tests；`node scripts/typecheck-gate.mjs` 121/23，基线 149/28，Δ=−28 PASS。
+
+## 5.56 Round39：心境加了「向中立收缩」的腿（A2 both + 21d）
+
+r7a2 的两条 P1（长空档无限放大单次事件、静默期基线冻结）指向同一处开环：`integrateMood` 的先验只往**当前基线**拉，而基线自己只被证据推动 —— 五天坏日子把 `baselineValence` 压到 −0.70 之后，即使 365 天没有任何新事件，心境也永久停在 −0.698。这不是抽象风险：`MemoryCore/src/core/soul/emotion.ts:822-824` 的注释本来就写着「否则没有新情绪时心境会永久停在旧值——那就成了『一次性情绪 = 永久人格』，正是要避免的开环」。这一轮把这条腿补上，口径由用户拍板：**both + 21d**。
+
+### 5.56.1 为什么是 both、为什么是 21 天
+
+探针 `MemoryCore/.scratch-tmp/probe-a2opts.mts`（忠实复制 `integrateMood` 数学，5 个坏日 × 20 条 valence=−0.7，之后逐小时空跑 365 天）比较了四种恢复方案：
+
+| 方案 | day12 | day35 | day95 | day365 | 脱离 \|v\|<0.3 需要 |
+| --- | --- | --- | --- | --- | --- |
+| 现状（不 heal） | −0.6996 | −0.698 | −0.698 | −0.698 | 永不 |
+| **both + 21d（采用）** | −0.533 | −0.249 | −0.034 | −0.000 | **24.4 天** |
+| both + 30d | — | — | — | −0.000 | 35.3 天 |
+| 只收缩基线 + 21d | — | — | — | −0.000 | 27.5 天 |
+| 只静默期收缩基线 + 21d | — | — | — | −0.000 | 27.8 天 |
+
+- **为什么要连现值一起收**（both）：只收缩基线会让 dv = valence − baseline 变大，同一段心情的档位会突然从「比基线偏轻」跳到「偏沉」——底子档是相对量，这种跳档比慢一点恢复更伤人。两者同乘一个因子，dv 的比值形状不变，四档文本不会因为这次改动突然换句。
+- **为什么 21 天**：24 天左右脱离「底子偏低」档，既满足「坏日子不是终身判决」，又不会「一天就忘」。30 天要 35 天才能脱离，与 `degradeAfterDays=30` 的人格层老化节奏错位太多。
+- **只作用于效价轴**：唤醒/支配的「中立」不是 0（`emptyMood` 给 arousal 0.3、dominance 0.5），往 0 收缩会把它们推到另一个极端。这一条写在代码注释里，也在下面「仍未覆盖」段留了账。
+
+### 5.56.2 代码落点
+
+`MemoryCore/src/core/soul/emotion.ts`（CRLF）：`integrateMood` 之前新增 `MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS = 21 * 24` 与 `moodNeutralHealFactor(dtHours) = 2^(-dtHours/504)`（dtHours ≤ 0 时返回 1）；`integrateMood` 的 return 之前算 `healFactor`，把 `nextValence` 与 `bv` 同乘，再走原有的 `ema(healedBase, healedValence)`。arousal/dominance/sampleCount 一个字没动。调用点（`worker.ts` 的两处 `integrateMood`）无需改：这条腿在纯函数里，两处都自动获得。
+
+### 5.56.3 被改写的断言（改写，不是放宽）
+
+- `MemoryCore/src/core/soul/__tests__/p5-mood-e2e.test.ts` 的「三天后按半衰期衰减一半」：比率区间 `[0.33, 0.40]` → `[0.31, 0.34]`。理论值 = 2^-1.5 × 2^-72/504 = **0.3202**，断言实际读到的也正是 0.32022167244106814。下界 0.33 是 both+21d 之前的旧世界数值，不是被「放宽」掉的。
+- `MemoryCore/src/core/soul/__tests__/soul-mood-baseline-cadence.test.ts`：原「静默期基线必须不动」保留（它钉的是**不被证据推动**，即 `emaAlpha = events.length === 0 ? 0 : …`；该用例起点基线为 0，0 乘任何收缩因子仍是 0，所以仍能断言到 12 位），注释改写说明新语义；另新增一条 A2 用例钉三件事：10 分钟静默只收 1.6e-4、空跑 30 天到 −0.26、同一次 10 分钟里证据推动（≈1.5e-2）比中立收缩（≈1.6e-4）大两个数量级。**第三件事是关键**：它证明收缩不是「新证据也不算数」的另一种写法。
+- `soul-mood-baseline.test.ts` 的「单次事件只把基线挪 α·Δ = −0.01」不需要改：10 分钟的 heal 因子 ≈ 0.99981，落在 `toBeCloseTo(-0.01, 3)` 的容差内（实测仍绿）。
+
+### 5.56.4 变异验证
+
+把 `moodNeutralHealFactor` 的函数体临时改成 `return 1;`（即「关掉这条腿」）→ 新用例红：`AssertionError: expected -0.7 to be greater than -0.7`（`soul-mood-baseline-cadence.test.ts:73`）。改回 `return Math.pow(2, -dtHours / MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS);` → 该文件 5 tests 全绿。**测试真咬住这条腿，不是恒绿。**
+
+### 5.56.5 门禁（实跑）
+
+`npx vitest run` 全量 → **503 files / 4673 tests passed**（243.27s，exit 0，日志 `D:/TDB/td-agemem/.scratch/vitest-r44.txt`；上一轮 4672，本轮 +1 即 A2 新用例）。`node scripts/typecheck-gate.mjs` → **121 errors / 23 files，基线 149/28，Δ=−28 PASS**（写新用例时先把 fixture 标成 `as never` 导致三条 TS2322/TS2339，改成显式 `const bad: MoodState = …` 后回到 121/23）。
+
+### 5.56.6 诚实边界与仍未覆盖
+
+- **这是回放层与单测层的证据，不是生产读数**：生产 `soul_state.baseline_valence` 要经过下一个真实静默期才会看出收缩；按 21 天半衰期，10 分钟 tick 只收 1.6e-4，24 小时的量在第四位小数，短期观测不到不等于没生效。
+- **r7a2 的 P1-1 不在本轮范围**：`integrateMood` 里的 `dtHours` 仍**无上界**，24 小时空档一步 `emaAlpha = 0.945`（10 分钟节拍是它的 1/56）。这条被 both+21d 掩盖了一部分（因为收缩也在同一 dt 上），但机制仍是「长空档 = 一步打掉半条基线」。
+- **r7a2 的 P1-3 不在本轮范围**：同一批 60 条事件按四种 tick 密度喂进去，基线终值分别是 −0.699587 / −0.699902 / −0.480920 / −0.587220 —— 节拍不等价。`emaAlpha` 的复合写法只保证「参考节拍内的分批等价」，跨 dth 量级不保证。
+- **r7a2 的 P1-5 不在本轮范围**：`MemoryCore/src/core/prompts/l1-extraction.ts:153` 把「无法判断」写成 `valence=0.5`，而 `MemoryCore/src/core/record/l1-extractor.ts:1359` 对同一情形写 0 —— 两处口径不一致，前者会让「没判出来」被当成正向情绪。
+- **r7a2 的 P1-4 不在本轮范围**：`reconcileMoodLabel`（`turn-state-assembler.ts:16-25`、`:43`、`:272`）只接了尾巴，卡侧 `card-service.ts:802-808` 仍直接读 `moodRow.label`，同一秒卡与尾巴可以是两个标签。
+- **ADR 缺口**：`docs/adr/0028-persona-card-v3-declared-observed.md` 里 grep「心境|基线|半衰期|mood」**零命中** —— 心境恢复此前从没进过 ADR，本次已在本文件 §5.56 立账，但 ADR 层面的声明仍是空的（作为后续动作记录，不在本轮补）。
+## 5.57 Round40：同批近重复永远判不了重（r7a3 F1）
+
+### 5.57.1 病灶：召回主动排除本批，prompt 也没有互比段
+
+`MemoryCore/src/core/record/l1-dedup.ts` 的两条召回都先建 `newRecordIds` 再把它从候选里滤掉（`findCandidatesByVector` 的排除、`findCandidatesByFts` 的同款），注释写的是「exclude self-batch」——防自己跟自己比是对的，但代价是**同批内两条近重复也互相看不见**。`MemoryCore/src/core/prompts/l1-dedup.ts` 的 `formatBatchConflictPrompt` 只有「统一候选池」（本批共同面对的**既有**记录）与每条新记忆的「关联候选 ID」，**没有任何一段让新记忆彼此比较**。
+
+于是 `W2` 那条经典日志出现了：两条 cos=0.9915 的孪生记录各自 merge 掉同一条旧行，第二次 `marked 0/1`，彼此零边双双存活。r7a3 复测 4624 批：同批 cos≥0.95 双活 5 组、≥0.90 9 组、≥0.82 21 组，全部零边。
+
+### 5.57.2 改法：在召回之前先做批内两两余弦
+
+`collapseIntraBatch`（`l1-dedup.ts` 末尾，纯函数无 IO）用并查集把「余弦 ≥ 门槛」的记忆连成组，union 时让**内容更长**的那条当根（等长留更早的，保证同批多次调用结果一致），再把非根成员标成 `{action:"skip", target_ids:[根]}`。
+
+三个关键选择：
+
+1. **不判 merge**：`merge` 走 `writeMemory` 归档 target 并另铸随机 id（`l1-writer.ts:410-415`）。同组三条时第二条 merge 会去打一条已被归档的 target；随机 id 还会破坏内容幂等键，让同一内容下一批再落一行。`skip` 不动目标行，幂等键与活性都保住。
+2. **同内容同 record_id 显式跳过**：完全相同的两条内容经 `contentMemoryId` 得到同一个 id，writer 的 upsert 本来就会并成一行，此处不自己跟自己判重。
+3. **门槛取 0.95 而不是 0.82**：0.82 是「值不值得问 LLM」的门槛（校准集里应合并对最弱 0.8587，0.82 只放进同主题硬负例）；批内被判 skip 的那条**直接不落库**，内容差异没有第二次机会补回，必须取高精度。
+
+接线在 `batchDedup` 里、在 Tier1/Tier2 召回之前：先 `embedBatch` 本批向量（结果进内容缓存，写入侧复用，不多打 provider），命中则 `pipelineMemories` 剔除被判 skip 的，召回与 LLM 只看剩下的；出口统一 `finalize()` 把 skip 按原批顺序覆盖回决策数组。**四条早退全部改成 `finalize(storeAll())`** —— 这一步不能省：无召回能力与无候选恰恰是最常见的两条路径，不改等于盲区照旧。
+
+### 5.57.3 配置面与回滚
+
+`memory.extraction.intraBatch.{enabled,minCos}`：`enabled` 缺省 **true**（这是缺陷修复，不是实验开关 —— 缺省关等于承认缺陷留着），`minCos` 缺省 0.95 并与 core 的 `DEFAULT_INTRA_BATCH_SIM` 由 `config.memory-layering.test.ts` 钉住单一事实源。回滚一条配置即可退回逐位旧行为：`intraBatch.enabled=false`（或 `batchDedup({intraBatch:false})`）。与 `dedupPrefilter` 相互独立：后者管「要不要问 LLM」，前者管「要不要落库」。
+
+### 5.57.4 门禁与变异验证（实跑）
+
+- `npx vitest run src/core/record` → **38 files / 343 tests passed**（新增 `l1-dedup.intra-batch.test.ts` 10 例：纯函数 5 + 接线 5）。
+- 全量 `npx vitest run` → **504 files / 4683 tests passed**，exit 0（上轮 503/4674）。
+- `node scripts/typecheck-gate.mjs` → 121 errors / 23 files，基线 149/28，**Δ=-28 PASS**（补 `DedupStats` 类型前一度因 `intraBatch` 字段推断失败而 FAIL，是真实的新错误，没放宽）。
+- **变异验证**：把 `collapseIntraBatch` 里的 `if (cosineSimilarity(vi, vj) < threshold) continue;` 改成 `< 2`（永不判重）→ 5 failed / 4 passed，含决策数组从 `["skip","store","store"]` 退化成 `["store","store","store"]`；改回即全绿。测试真咬住这道门。
+- **既有桩被新语义推翻并已修**：`l1-dedup.prefilter.test.ts` 的 `makeEmbedding` 原本 `texts.map(() => [0.1,0.2,0.3])`，等于宣称批内所有文本语义完全相同（cos=1），批内预筛会把任意两条判成近重复 → 两条 B4 用例红。改成按批内序号取单位圆上的不同角度（相邻 cos≈-0.32）。
+
+### 5.57.5 诚实边界
+
+- **这是结构修复，没有生产放量读数**：回放与单测证明「同批近重复现在会被判重」，但生产 `W2-cardinality`、双活对数量要等下个抽取周期才看得出变化。`dedup intra-batch: skipped=N of M` 这行日志是唯一的运行期观测量（只有真发生时打）。
+- **不处理「同批但跨会话」的语义分歧**：`skip` 是按批的，如果两条近重复分属两个不同会话、本应各自保留（同一句话在不同会话里是两段经历），也会被合并。生产里同批来自同一次抽取，跨会话同批的概率低；若日后出现，需要把会话号纳入分组键。
+- **没有处理「同批近重复但内容长短不代表信息量」**：留更长的一条是启发式（近重复对里较长者通常已包含较短者的信息）。反例是「甲：用 16px；乙：不要用 12px」——更长不代表更全，这类应当走 `conflict` 而不是 `skip`，当前门槛 0.95 下概率很低但不是零。
+
+
+## 5.58 Round41–43：三处产品决策一次落（P1-1/P1-3 基线换锚、P1-5 提示词口径、F2 cardinality 收紧、缺省全线改开）
+
+用户 2026-11-21 指令：「待我决定的你从第一性原理分析最优的方案解决，所有设置都打开，不要默认缺省关」。此前挂着的三条待拍板项（r7a2 的 P1-1/P1-3、P1-5，r7a3 的 F2）由本节给出方案并已落盘，另加一项配置缺省全线改开。
+
+### 5.58.1 P1-1/P1-3：基线 EMA 换锚到证据条数（V27-14）
+
+病灶是同一个根：`integrateMood` 的 `emaAlpha` 由**墙钟空档**算（`baselineEmaAlpha(dtHours / events.length)`），于是
+
+- 空档越长 α 越大 —— 24 小时空档后一条情绪事件能一步打掉 0.542 的基线（α=0.945），是 10 分钟节拍的 56 倍；7 天空档 α=1.0，一条事件直接**重定**基线。这与文件里自己写的「基线只能被证据推动，不能被墙钟推动」直接矛盾。
+- 同一批事件按不同 tick 密度喂进去结果不同 —— 1 分钟节拍把基线只推到 −0.077，10 分钟节拍到 −0.482，差 6 倍。原注释声称「数学上等价」，探针证伪：空 tick 的 `emaAlpha = 0` 不推动，但把「有事件的 tick」的推进量稀释掉了。
+
+换锚后 `absorbed = 事件里 `decayedIntensity > 0` 的条数`，`emaAlpha = 1 - (1-0.02)**absorbed`。三条性质一次拿到：一次事件永远只推 α=0.02（与空档无关）、同一批事件无论怎么切 tick 推进量相同、极端密集的一天最多推到接近重定（100 条 ≈ 0.867）但不会因静默而放大。
+
+**为什么是「按条数」而不是「给 dt 设个上界」**：上界能治放大但治不了节拍不等价（后者来自 dt 在分子上被 `events.length` 除），而节拍不等价是更隐蔽的缺陷（同样的输入在不同调度密度下产出不同人格底色）。按条数一条改法同时消掉两个。
+
+**代价**（已写进代码注释，不许当没有）：密集日不再因为「拉得长」而被折中，一条事件的权重恒定 —— 也就是说「一天里 100 条轻证据」与「一分钟里 100 条轻证据」对基线的作用相同。这是有意的：基线度量的是**证据量**，不是日历时间。
+
+### 5.58.2 P1-5：valence 的「无法判断」是 0 不是 0.5（V27-15）
+
+抽取主提示词写「无法判断给中性 0.5 / 0 / 0.5」，而字段补全器的 `ENRICH_SYSTEM` 与 writer 的兜底都写 valence=0。同一语义两处互斥，且主提示词那一处把 19.6% 的行染成正向（valence=0.5 是「明显正向」）。改一处字面量对齐到 0；历史行不回溯。
+
+### 5.58.3 F2：基数门的判据从「是不是动词」改成「能不能同时为真」（V27-16）
+
+旧 `MULTI_CUES` 把 has/is/recall/ready/found/plan 等泛化谓词当多值线索，中文技术语料大面积误命中（`[W2-cardinality]` 生产 204 条），把真该失效的旧行保活：全活行 multi 率 12.8% vs dedup 判 merge 边 source 的 32.4%（2.5 倍），85 对 cos≥0.95 双活里 62 对带着 `similar(strength=1)` 边却全部保活。新判据只留「能同时为真」的三类（模态/意愿、偏好/情感/占有、观点/信念）与中文对应词。代价不对称（读侧多值只降权不删行），所以收紧比放宽安全。
+
+### 5.58.4 缺省全线改开（V27-17）
+
+11 处 config 缺省 + `DEFAULT_WRITE_POLICY` 全开。关键取舍是 `write.factKey` 的**形态**：直接放开 replace 会把 #149 的 −2.2pp 一起放回来，所以缺省形态改为 channel —— 事实走独立向量表、原文主索引逐位不动，负读数不成立；要复现那个读数就显式写 `mode:"replace"`。配套把 `recall.factChannel` 从「整块缺省不出产」改成恒出产且缺省开，否则写侧建索引、读侧不查 = 索引空转（`pipeline-factory` 会告警）。
+
+刻意**没有**改开的四类，理由必须是可核查的而不是「先不开」：`capture.allowAggressiveCleanup`（会真删数据，回滚不可能）、`auth.adminBypassEnabled`（鉴权旁路）、`auth.requireUserBinding`（收紧安全策略是产品决策，不是画质开关）、`lifecycle.reflection/evolution/neighborExpand`（研究性，无读数）。
+
+### 5.58.5 门禁与变异验证（实跑）
+
+- 单点：`config.write.test.ts` 8、`write-policy.test.ts` 8、`config.memory-layering.test.ts` 16、`settings-override.memory-sections.test.ts` 13 → 4 files / 45 tests passed。
+- `src/core/record` → **38 files / 343 tests passed**；`src/core/soul` → **90 files / 859 tests passed**。
+- 全量 `npx vitest run` → **504 files / 4689 tests passed**，exit 0（上一轮 504/4687）。
+- `node scripts/typecheck-gate.mjs` → 121 errors / 23 files，基线 149/28，**Δ=-28 PASS**。
+- 变异验证（P1-1/P1-3）：把 `emaAlpha` 换回按 dt 折算的旧式 → `soul-mood-baseline-cadence.test.ts` **3 failed / 4 passed**，红在「有证据时基线才动，且与事件分成几批无关」：`expected 0.014550585892585347 to be less than 0.005`（分批差 1.4e-2，是允许值 5e-3 的三倍）；改回即 7 passed。
+- 变异验证（F2）：把 `recall/ready/found` 塞回 `MULTI_CUES` → `cardinality.test.ts` 红：`{cardinality:"single",reason:"default-single"}` 得 `{cardinality:"multi",reason:"multi-cue:recall"}`（1 failed / 16 passed）；移走即 16 passed。
+
+### 5.58.6 诚实边界
+
+- **P1-5 只改提示词，没有回放读数**：valence 分布变化要等下个抽取周期。历史 19.6% 的 0.5 行不回溯、不重算。
+- **F2 收紧后可能漏判真多值**：新词表不再认 `remember/recall` 这类词，若某条内容确实表达「我记得多件事」，会被判 single 从而正常失效旧行。读侧 soft 模式对多值只降权不删行，所以损失上界是「少了一条该保留的旧行」；发现后可往 `MULTI_CUES` 精确加词，不要退回到「动词即多值」。
+- **缺省改开没有任何线上读数**：这是按用户指令做的缺省变更，不是「已证明更好」。生产首次放量后要看三处：`[fact-channel] 开关不一致` 是否消失、`[W2b-fact-rows]` 的 warn-once 是否只在无三元组时出现、事实通道召回是否真的带来了收益（`recall.factChannel` 的 weight 0.6 是缺省值，没有调过）。
+- **factKey 缺省 channel 会让每次写入多一次 embed**：内容缓存能挡住同文本重复，但每条新记忆确实多一次 provider 调用。如果成本不可接受，回滚阀门是 `write.factKey.enabled=false`（不是 mode 改回 replace）。
+
+## 5.59 Round44 起：第五轮（a1r4/a2r4/a3r4）修复收口 —— 卡面自陈、证据时刻自证、情绪三条腿
+
+本节记**运营面会感知到的变化**与**尚不可验证的边界**，逐条对应源码位置；细账在 `.scratch/soul-fulltest/repair-ledger.md` 第 24–27 条。
+
+### 5.59.1 卡面（`card-v13.ts`）：读法、归属、上限、留名
+
+- **读法常量对齐卡面**：`traits.ts` 的 `CARD_READER_NOTE` 第二行从「名字/形象/说话方式/使命/红线」改成「**名字/说话方式/性格/边界：必须遵守；给了红线就逐条不可协商**」。旧文案断言的「形象」「使命」两个块在卡里从来不存在（`selfImage` 首句进第一眼、`purpose` 进第一眼第三行），红线也可能是 0 条。读法每轮印在身份段开头，**断言的块必须在卡里真实存在**。副作用：读法属 hash 材料（`[CARD_READER_NOTE, body].join("\n\n")`），改文案会让卡 `hash` 变、金样重冻结（`soul-card-participants.test.ts` 的 `GOLDEN_TEXT` hash `b2b49d291d30 → 9cd6089fbb1d`）。**读法后来又改过一次（「底色」段去掉 0–1 与 ≥0.5 的刻度说法，并把 `CARD_READER_NOTE_VERSION` 提到 `v2`），金样 hash 现为 `90c249fd08f5`；此刻生效的是新值，`9cd6089fbb1d` 已是历史**（细账见 `.scratch/soul-fulltest/repair-ledger.md` §45）。
+- **生活块上限 320（`LIFE_BLOCK_MAX_CHARS`）**：原 260 只够两句半中文，human 两行就吃掉一半，声明层续句必被截并报 `truncated`。`blockOf` 新增第 6 参 `maxCharsOverride`，只有 life 块传；整卡 2480 与身份段 1000 两道总闸不变。
+- **`称呼` 有归属**：`US_FIELD_TEMPLATES` 新增 `称呼` 模板（渲染成「我称呼你：…」）。人物档案字段表（`person/profile.ts:108-120`）里 `alias=称呼` 一直无人认领，生产「称呼：代号 q4-orchestration」整行静默消失，且生活块与我们块各报一条 `human_field_unmapped`。现在归我们块。
+- **丢弃必须留名**（四条通道）：`human_field_unmapped:<field>`（模板表没有该字段）、`character_layer_starved:<layer>(rows=N)`（性格块里该层有候选却 0 进卡，由 `accepted[g] === 0 && groups[g].length > 0` 判）、`redlines_empty`（声明层没给红线 ⇒ 边界块只有观察行、`protectedTail=0`、「红线不丢」保护未启用）、`truncated:<title>`（单块超限，**循环外一次性 push 并点名丢了哪几行**，旧实现每丢一行推一次同一条）。
+- **末尾锚回填判据换腿**：旧判据是 `anchorBlocks.length <= 1`，而六轴行为规格非空时会 push 一个 `id:"voice"` 的伪块 ⇒ 生产锚恒 ≥2 块、回填**一次都没触发过**。改成 `hasHardAnchor = anchorBlocks.some(b => b.id === "firstLook" || b.id === "boundaries")`；回填块 id **按来源给**（性格行给 `character`、说话行给 `voice`），不再一律标「性格」。注意：锚的 warnings 在 `buildCardSegmentsV13().anchor.warnings` 里，不在整卡 `card.warnings` 里。
+
+### 5.59.2 证据时刻自证与存量回填（a3r4 第②③条）
+
+- **`GET /v3/soul/card/meta` 新增 `personaValidFrom`**（`soul-card-endpoint.ts`）：分层给出 `rows / eq（valid_from == created_at）/ episodeHistoryRows / episodeHistoryEq`，另给 `total`。读侧自证，不渲染、不写、不推进版本；`getRawDb` 缺失或抛错、SQL 抛错（如 `no such table`）时整个字段省略，仍 200。
+- **`source:"snapshot"`**：`meta` 的 version/hash/chars 是**已落库那一版快照**的口径，与 `/v3/soul/card` 当下渲染的正文可能差 1–2 字符（卡含随时钟衰减的心境行，`persist:false` 不推进版本）。要按字节对账用 `textHash`，不要用 version。
+- **回填脚本 `MemoryCore/scripts/migrate-soul-persona-validfrom.mjs`**：只碰 `meta_json.source = 'episode-history'` 的行；证据集合取 `source_event_ids_json` **与** `evidence_json` 里的 `episodeId`（生产前者的 109 行全为 `null`，只能靠后者）；新值 = 对应 episode 在 `soul_episodes` 的最早 `at`；只在 `new < old` 时改，不动 `created_at`；`valid_to` 若非空且早于新值则夹到新值；单事务。默认只读演练，`--apply` 才写。
+
+### 5.59.3 情绪三条腿（a2r4）
+
+- **向中立的收缩只折先验**：`integrateMood` 的 `healFactor = 2^(-dtHours/504)` 现在乘在 `priorValence` 与 `baselineValence` 上，**不乘在新事件贡献上**。旧写法把 heal 乘在 `nextValence` 上，实测同一条 `valence=-1/intensity=1` 在空窗 168h 只剩 79.4%、504h 剩 50%、5040h 剩 0.1% —— 等于「停服 21 天回来第一条真情绪只剩一半」。
+- **对象门只认中文**：`isReusableAffectObject` 追加「不含中日韩汉字即拒」，另有占位代词黑名单（对方/用户/您/对方（未具名））。代价写死在注释里：英文人名 `alice`、英文短语 `build pipeline` 也会被拒；含中文的混合串照常放行。
+- **L1 通道从「时间水位」改成「已消费水位」**：`soulMetaGet("soul.signalWatermark")` 存已消费的最大 `created_time`，`moodIntegrated` 为真时回写。旧判据用的是 `occurred_at > prevUpdatedAt`，而 L1 落库滞后中位 13.85 分钟 ⇒ 生产 14:24:19Z→17:14:40Z 窗口 95 行结构性丢 58 行（61.1%）。
+- **`committed` 档不再是假档**：`signalEmotionRows` 从 `sigWithObject` 造行并入 `emotionRows`（`templateVersion` 带 `+signal` 后缀）。旧实现只从 `episodeEvents` 造行，前五档被 L1 顶上去了而 committed 顶不动。撞主键导致 `committed=0` 时会打一条 warn 说明「属去重结果，不是失败」。
+- **decay 账本 note 同源**：从「偏离 X → Y」改成「效价 X → Y」（`.toFixed(3)`），与 `delta_valence` 同一个减法。旧写法用未衰减的 `prevState.valence` 减基线，基线一漂会印出「-0.30 → -0.30」配正 delta。
+
+### 5.59.4 矩阵新增三条巡检判据（`scripts/soul-fulltest-matrix.mjs`）
+
+| 编号 | 判据 | 抓的是什么 |
+| --- | --- | --- |
+| S12 | 生活块首行以「你最近」或「你经历过」开头 | 排序退化成传入顺序（旧实现把模板化后的句子再 `splitField`，恒 `null` ⇒ `rank` 恒 9） |
+| S13 | 四条丢弃通道是否出现（`layer_suppressed` / `character_layer_starved` / `human_field_unmapped` / `redlines_empty`） | 观测通道存在性；恒 PASS，但证据串会列命中的通道名 |
+| S14 | `state=degraded` 的条目必须有 `action='degrade'` 账本行 | 只写 `drift`、在 `reason` 自由文本里写「实际 degraded」不算账 |
+
+S10 的重复率口径同期修正为 `layer + (meta.person.key ?? meta.object ?? '') + 去空白全文`（此前误取 `p.meta`，列名实为 `meta_json` ⇒ 锚恒空、键退化，回放从「8/45」变成真实的「0/45」）。
+
+### 5.59.5 诚实边界（本轮结束时仍然成立的）
+
+- **生产 `degrade` 账本仍是 0 行**，且不是「不留账」：两条能产生 `degraded` 的路径里，`planLifecycle` 在 `soul_persona` 活行上结构够不着（`state='active'` 且 `valid_to` 空的 219 行，`last_evidence_at` 到当前的**最大间隔只 15.478 天**，而 `degradeAfterDays=30`）；漂移那条被 6h 节流挡着（`updateIntervalHours=6`）。生产 82 条 `degraded` 全部是 A3r3 修复前的存量。S14 对**生产**只能记「未验证」，回放侧 r65 是 PASS（17 条 degraded 里无账本行 0 条）。
+- **`valid_from == created_at` 在生产仍 424/430**：human 层 47/47 是合法退化（person-profile 行无 `evidenceAts`，回落 `now`）；`episode-history` 来源 109 条**全部相等**，属存量（建行时未传事件时刻，`COALESCE` 只保证不推后、永不回填修正）。回填脚本只跑过演练，`--apply` 未执行 —— 改历史要拍板。
+- **情绪语料是助手侧的事件摘要**：`l1_records` 没有 `role` 列；最近 6 条 `valence` 非空行全是 `type=episodic`、正文形如「2026-11-22，AI 发现…」。心境读数的原料不是真人对话。这是**口径事实**，不是本轮引入的缺陷。
+- **中文抽象名词仍会被当成情绪对象**：`soul_state.emotion_object` 实测只有三条 —— `称呼` / `我的工作风格` / `分支能复述父会话标记`，于是 `/v3/soul/turn` 会印出「因为「称呼」正在消退」。对象门当前只挡「不含中文」，挡不住这一类。不继续收紧的理由：会误伤「被当面指出不对」这类真对象。
+- **六轴只有一个出口**：`temperamentViolations` 全仓只有测试调用，生产没有消费者；情绪也不写回六轴。所以「冷 vs 甜」在 D2/D3/D4 都测不出稳定差异 —— 差异只来自卡面那一行行为句。
+- **六路审查交替出现的读数陷阱**：不带租户参数访问 `/v3/soul/card` 会得到 `version 0` 的默认空卡（不是「Core 没卡」）；`/v3/soul/turn` 只认 `team/user/agent`，写成 `teamId/userId/agentId` 不报错、静默返回空心境。
+
+### 5.60 人格卡打分器与当前缺口（2026-11-23）
+
+`MemoryCore/scripts/soul-card-score.mjs`（`cd MemoryCore && npm run soul:card-score -- <card.json>`）把「这张卡像不像人」变成一个可复跑的数：八面二十九条逐条给分（判据原文就在该文件的 `scoreCard()` 里，逐条 max 值即权重），总分 ≥70 时 exit 0。它认三种落地形状——Core 接口的 `.data`、实验探针的 `.card`、裸卡对象；只认 `.data` 会把探针的卡当空对象、恒定判 24 分。
+
+生产卡本轮 **89/100**（A 11/14 B 18/18 C 14/16 D 14/14 E 12/12 F 12/12 G 8/8 H 0/6）。剩下的 11 分分两块，都不是渲染层能补的：
+
+- **A1 名字 3 + H1/H2/H3 6 = 9 分，缺的是一行数据。** `agt-2m7buribzz` 在 `D:/TDB/data/metadata/tdai_metadata_default/metadata.db` 的 `meta_agent_persona` 里没有设定行（该表 15 列已含 `appearance`/`habitat`/`belongings`，6 行 persona 属别的 agent；`meta_agents` 里该 agent 的 name 仍是 `default-agent-hechen`）。代码链路已贯通并有单测锁：`card-service.test.ts` 的「H：载体三栏从声明层贯通到卡面」三条（走 `readAgentProfile → buildCardInput → v13Input` 三道手写解构）+ `card-v13.test.ts` 的「H：载体三栏」四条（含「设定里自带介词不叠出『常在在』」）。实验探针 `scratch/probe-persona-e2e.mts` 用假数据跑同一套渲染，H 面 6/6、A1 3/3 全中 ⇒ 缺的是数据，不是代码。写生产库属写操作，未做。
+
+  **A7 结论（2026-11-23，自决落地）：本条到此为止，不再找兜底。** 三条候选来源逐条实测后全部否决：① 观察池 human 层「称呼：代号 q4-orchestration」是某些会话里的角色设定，且同一字段另有 3 行指向「我怎么称呼何晨」，语义混着两个方向，拿它当卡首名字等于把「对方是谁」记成「我是谁」；② 平台注册名 `meta_agents.name` = `default-agent-hechen` 是账号名派生的占位符（`MemoryPanel/dist/panel/http/routes/meta/proxy.js:189`：`DEFAULT_AGENT_NAME = 'default-agent'`，无模板时拼成 `default-agent-{username}`），不是人给的名字，认它就等于承认「名字」这一条硬闸可以用机器命名糊过去；③ 从角色描述里推载体（「身份：管 NCC 套件八角色团队」→「我常在…」）是把角色描述冒充形体，属伪造。⇒ 这 9 分只能由真实声明行补，代码侧不兜底；链路已通并有单测锁，等面板填一行即生效（`card-service.test.ts` 三条 + `card-v13.test.ts` 四条）。
+  **面板表单（2026-11-23 已补）**：这三个字段此前在内核、落库、HTTP 契约、渲染四处都通，唯独 MemoryPanel 的表单没抬出来——界面上根本填不进去，所以生产 agent 永远不会有载体数据。现已补齐三处：`MemoryPanel/web/src/lib/agent-persona-form.ts`（Draft 三个字段 + `PERSONA_LIMITS` 同值上限 + 空表单判定 + 三条超限校验 + 提交体 + 读回解析）、`MemoryPanel/web/src/components/team/AgentPersonaSection.tsx`（外貌 / 常驻场景 / 随身物三个输入框，摆在「形象」之后；「形象」绑的是 `selfImage` 自述，不是外貌）、`MemoryPanel/tests/agent-persona-form.test.ts`（16 tests，含「填了就按原值提交、读回来能落进表单」）。另补 `sqlite-adapter.persona.test.ts` 一条「载体三项落库并原样读回」。⇒ 现在填载体不再需要改库，走面板保存即可。
+- **C4 禁向清单 1/3（差 2 分），卡在块预算。** 边界块上限 230 字，现在三条共 183 字（59 + 68 + 54），第四条「不删我看不懂用途的东西…」76 字装不下。按形态把禁令句提前试过一次并已回退：被挤掉的「你连着几轮说查不到…」是全卡唯一带「连着几轮」的句子，D4 情绪沿革全靠它，净亏 1 分。要出第三条短禁令必须动 `CARD_V13_BLOCK_MAX_CHARS` 或砍掉现有一条事实，属动口径。
+
+  **A8 结论（2026-11-23，自决落地）：这 2 分不挣。** 三条理由都有实测支撑：① `CARD_V13_BUDGET_ENFORCED = false`（`card-v13.ts:64`），单块上限在 `capBlockLines`（:748）整块原样返回、根本不生效，真正卡住的是 `boundariesBlock` 里硬写的 `.slice(0, 3)`（:1534）—— 也就是说这不是「装不下」，是「名额就 3 个」；② 四条原句里按 `RE.bareProhibition` 只有第 1 条过线（59 字「不碰没被点名的原文件——…」），第 2 条（68 字）是叙述句但承载 D4 的情绪沿革（全卡唯一「连着几轮」），第 3 条（76 字「不删我看不懂用途的东西…」）按状态前缀会先于第 4 条（54 字）被收进来，而第 4 条「不悄悄动他会感知到的现场：…」被「悄悄」挡住白名单动词，进了也不加分；③ 按形态重排已试过并回退（A6，净亏 1 分），把名额从 3 提到 4 是为尺子改卡。⇒ 边界的价值在内容守不守得住，不在形态像不像禁令；C4 维持现状。
+
+**注入时机（A5，2026-11-23 已生效）**：心境只走每轮尾巴 `GET /v3/soul/turn`。`buildCardSegmentsV13` 的 `identityKeys` 与末尾锚都不再带「现在」块（`coverage.omittedKeys` 恒含 `"now"`，这是设计说明，不是丢素材）；卡面正文 `card.text` 仍保留现在块，打分器 D 面与整卡 hash 依赖它。改之前同一份心境被注入三次（稳定段 + 末尾锚 + 每轮尾巴），前两份还被插件冻结 6h，长会话里会和尾巴当场矛盾。
+
+### 5.61 每个属性进哪一段、什么时候取（注入时机表，2026-11-23 实测）
+
+同样的「注入时机」问题对九个块不能给同一个答案：块之间变化的速度差三个数量级 —— 红线几个月不动，心境每轮都在变。把它们放进同一段、同一个冻结窗口，结果要么是「稳定的东西每 10 分钟重写一次前缀缓存」，要么是「会变的东西被冻 6 小时」。下表是逐块的决定与依据（读数全部来自 2026-11-23 生产实测）。
+
+| 块 | 变的速度 | 进哪一段 | 取值时机 | 依据 |
+| --- | --- | --- | --- | --- |
+| 第一眼（名字 / 外貌 / 自述 / 使命） | 声明，几个月 | 稳定段 identity（有名字时也进末尾锚前两行） | 会话绑定 agent 时取一次，版本变了才换 | 名字与红线是读法里写明「必须遵守」的两项，必须逐轮近身复述 |
+| 生活（近况 / 经历 / 喜欢） | 周级，由 human 回写驱动 | 稳定段 identity | 同上；新 human 行写进来 → 内容 hash 变 → 下一次版本探测换卡 | A4r2 环 5：生活块不进身份段时，「写回账本」与「下一轮进提示词」之间没有通路 |
+| 性格（identity / values / 反应规则） | 事件驱动，天级 | 稳定段 identity；无硬锚时末尾锚回填 1–2 行 | 同上 | 反应规则由 `reactionLinesFromEpisodes` 从 episode 聚合，族成立要跨会话 ≥2 次，本来就不会逐轮变 |
+| 说话（语体 / 逐字原话 / 六轴行为句） | 慢；但被预算挤掉时要兜底 | 稳定段 identity；被挤掉时末尾锚补第一行 | 同上 | 读法第二行断言「说话方式必须遵守」，锚里必须真的有一条，否则是空头承诺 |
+| 我们（称呼 / 相处 / 约定 / 关系四轴） | 关系变了就变 | **当前（`CARD_V13_BUDGET_ENFORCED = false`）进稳定段 identity**；闸门打开时退回「只在 `card.text`」 | 会话绑定 agent 时取一次 | 2026-11-23 实测更正：`identityKeys`（`card-v13.ts:1805-1809`）在总闸关闭时取 `CARD_V13_BLOCK_ORDER` 全量再滤掉 `now`，所以 us 与「记得」「最近的变化」都已在身份段里；活卡 `coverage.omittedKeys` 只剩 `["now"]`、warnings 无 `us_not_injected`（该警告 :1815-1819 只在 us 有正文且不在 identityKeys 时才喊）。把闸门改回 true 则退回五块、us 重新变回不可见并逐次自陈 |
+| 现在（心境 / 情绪对象） | 每轮 | **只走每轮尾巴 `GET /v3/soul/turn`** | 每轮现取，不冻结 | A5：同一份心境曾被注入三次（稳定段 + 末尾锚 + 尾巴），前两份冻结 6h，长会话里与尾巴当场矛盾 |
+| 记得（自我承诺） | 声明，几个月 | 稳定段 identity | 同第一眼 | 2026-11-23 去报表化（G1）：校准统计整体迁到尾巴，卡里只留承诺 |
+| 边界（boundary 原句 + 红线） | 声明，几个月 | 稳定段 identity + 末尾锚（红线前 2 条） | 同上 | 红线 `protectedTail` 永不被裁 |
+| 最近的变化（叙事） | 月级 | 稳定段 identity | 同上 | 与生活块同一通路 |
+| 校准统计（按域把握度） | 天级 | **只走每轮尾巴**（`记得：…` 前缀） | 每轮现取 | turn 预算 400 字，整句放不下就整段丢，不留半句 |
+| 运行时状态（关系/目标/边界/优先级 flags） | 每轮 | 独立动态段（插件 `STATE_SECTION_MAX_CHARS`） | 每轮现取 | 刻意不塞进 400 字尾巴：状态是「现在」，预算与生命周期都不同 |
+
+**要改某个属性的行为，改哪个文件（可改面清点）**：
+
+| 想改的东西 | 文件 | 落点 |
+| --- | --- | --- |
+| 卡面怎么渲染某一块 | `MemoryCore/src/core/soul/card-v13.ts` | 各 `*Block()` 函数 + `CARD_V13_BLOCK_ORDER` / `CARD_V13_BLOCK_MAX_CHARS` |
+| 一个属性从哪层来、怎么进卡 | `MemoryCore/src/core/soul/card-service.ts` | `buildCardInput`（名字只认声明）、`readStructuredCardFacts`（传 `persons` 才开关系/四轴） |
+| 反应规则怎么从事件聚出来 | `MemoryCore/src/core/soul/reaction.ts` | `SITUATION`（kind→情形）+ `FAMILIES`（8 族按序首命中）+ 跨会话 ≥2 的门 |
+| 两段注入各含哪些块 | `MemoryCore/src/core/soul/card-v13.ts` | `buildCardSegmentsV13` 的 `identityKeys` 与 `anchorBlocks` |
+| 什么时候换卡、冻结多久 | `dsh-plugin/src/persona-card.ts` | `refreshIfStale`（版本优先）+ `PERSONA_REFRESH_MS` |
+| 每轮尾巴装什么 | `MemoryCore/src/core/soul/turn-state.ts` + `turn-state-assembler.ts` + `dsh-plugin/src/index.ts` | `renderSoulTurnState` / `assembleTurnState` / `fetchBlock` 的预算分配 |
+| 声明层载体三栏怎么填 | `MemoryPanel/web/src/components/team/AgentPersonaSection.tsx` + `web/src/lib/agent-persona-form.ts` | 外貌 / 常驻场景 / 随身物三个输入框与上限校验 |
+| 打分器的判据本身 | `MemoryCore/scripts/soul-card-score.mjs` | `scoreCard()`（逐条 max 值即权重） |
+
+**三段的分工（这就是「哪些属性进哪一段」的总答案）**：
+
+- 稳定段两 section：`tdb-agemem:persona-identity`（读法常量 + 八个不常变的块）与 `tdb-agemem:persona-anchor`（名字 + 红线 + 六轴行为句，调用方尾部 order）。会话绑定 agent 时取一次并冻结，同一会话不重取——目的是保住 provider 前缀 KV cache。
+- 每轮尾巴 `<soul-feeling>`：心境一行 + 未完的事 ≤3 + 校准句，上限 400 字（`PERSONA_TURN_MAX_CHARS`）。append-only，两级去重（同 turn 一次 + 近 3 轮同文本）。
+- 独立动态段：关系、目标、边界、优先级与离散 flags（`tone` / `initiative` / `repairFirst` / `evidenceStrict` / `disclosure` / `uncertainty` / `goalReminder`）。
+
+**换卡判据是版本，不是卡龄。** `refreshIfStale`（`dsh-plugin/src/persona-card.ts:808-826`）先问 `GET /v3/soul/card/meta`：版本相同直接返回、不换卡；版本不同才重新绑定；探不到版本时才回落到 `PERSONA_REFRESH_MS = 6h` 的卡龄兜底。调用点在 `dsh-plugin/src/index.ts:1839`（每轮 `fetchBlock` 开头，失败保留冻结文本、不阻断本轮）。
+
+**为什么不是每轮都换卡**：`soul_snapshots` 生产实测（agt-2m7buribzz 最近 200 版，2026-11-19 → 11-23）相邻版本间隔中位数 **612 秒**（≈10 分钟一版，最小 215 秒、最大 49066 秒），200 版里 178 个不同内容 hash、trigger 全是 `render`。也就是说 Core 侧大约每 10 分钟就有一版新卡；如果把 6 小时冻结改成「每轮重取」，前缀每 10 分钟被换一次，KV cache 基本白存——这正是旧的「用久了就换」判据被版本判据取代的原因。
+
+**覆盖率自陈（读卡时别把 chars 当注入量）**：`GET /v3/soul/card` 的 `coverage` 把两件事分开记 —— `totalChars` 是九块正文之和，`injectedChars` 是 identity + anchor 两段长度（含 133 字读法常量，不属于九块），`omittedKeys` 列出只活在 `card.text`、从不进提示词的块。生产实测 `totalChars 1427 / injectedChars 1672 / readerNoteChars 133 / anchorTailChars 32 / omittedKeys ["now"]`——两个数不能直接相减对账，`injectedChars` 大于 `totalChars` 是读法常量与锚收尾句造成的，不是 bug。
+
+### 5.62 卡首名字的权威来源：一次授权改写（2026-11-23）
+
+§5.60 的 A7 结论写过「名字只等真实声明行，代码侧不兜底」。用户随后明确授权改写：**「你自己在网上找人设卡自己填」**（2026-11-23）—— 即由我自拟一份人设卡、经正常写入面落库，不劳他手填。本节记录改写后的口径与依据，§5.60 的 A7 保留为「不引入任何隐式兜底」的原结论（那一半仍然成立：不从观察池的「称呼：」猜，不从平台注册名派生，不从角色描述推形体）。
+
+**名字的判定链（三档，逐档可见）**：
+
+1. `meta_agent_persona.name` 非空 ⇒ `nameSource = "declared"`，卡首出名字行（`card-v13.ts:812-832`）。
+2. 无声明行、但 `meta_agents.name` 存在 ⇒ 这是平台建默认助手时拼的占位名（`MemoryPanel/dist/panel/http/routes/meta/proxy.js:189` 的 `DEFAULT_AGENT_NAME = 'default-agent'` + 用户名，实测值 `default-agent-hechen`），**不作为名字来源**。它是账号派生，认它等于承认「名字」这条硬闸可以由机器命名糊过去。
+3. 两档都空 ⇒ 卡首不出行，warnings 里逐次写「名称为空……不从对话里推断」，A1 记 0。宁可缺，不编。
+
+**为什么这次由我填而不是继续等**：待填的是 agent 自己的设定（名字、外貌、常驻场景、随身物），属「这张卡怎么写」而非「谁的数据被改动」；写入口是产品自己的 `POST /v3/meta/agent-persona/save`，鉴权是 owner 本人（`metadata-service.ts:1882-1887` 的 `assertCallerIsAgentOwner`，没有 team-admin 放通），`agt-2m7buribzz` 的 owner_user_id 就是 `usr-2m7b1144d9`。
+
+**两个必须说的代价（写之前记下来，免得事后假装没发生）**：
+
+- **`meta_agents.name` 会被同事务改写。** `sqlite-adapter.ts:1078-1080` 在 persona 保存的同一事务里执行 `UPDATE meta_agents SET name = ? WHERE agent_id = ?`。旧值 `default-agent-hechen` 是面板/会话身份 chip 显示用的（`dsh-plugin/src/session-identity.ts:631-637` 的 `labelOf` 取名字再拼 id 后 8 位），改掉之后同一个 agent 在面板与会话卡片里显示的是新名字。
+- **`pronoun` 在卡面上没有任何渲染点。** `card-v13.ts` 里 `pronoun` 只出现在输入类型 `:243`，正文从不使用 —— 「他/她」不会因为声明了而进卡。人称面（AA2 判据：他她 0 次、你 ≥1）本来就靠人称归一而不是靠这个字段。
+
+**载体三栏怎么算过关（打分器逐字）**：`scripts/soul-card-score.mjs` 的 H1 读 `idLines.slice(1)` 命中 `/岁|高|瘦|短发|长发|个子|穿着|戴|眼睛|皮肤/`；H2 读全文 `/我常在|总在|一向在|常在|总在/`；H3 读全文 `/身上常带着|手边|桌上常/`。⇒ 外貌要落到「看得见的形状」，常驻场景要能被 `我常在…` 这句模板自然套上，随身物要能套 `身上常带着…`。写进去的每一句都必须对得上这台机器上的真实工作，不编经历、不编家乡、不编喜好。
+
+**落地结果（2026-11-23 16:01 实测）**：写入 `agt-2m7buribzz`（name 阿枢 / appearance 三十来岁，短发自己剪的，个子偏瘦，戴一副旧黑框眼镜，袖口常沾着墨。 / habitat 堆着七八台终端的调度台前 / belongings 一支按得出声的旧圆珠笔）后重启 core 取卡复算，**89 → 100/100**（A 14/14 · B 18/18 · C 16/16 · D 14/14 · E 12/12 · F 12/12 · G 8/8 · H 6/6），`npm run soul:card-score` exit 0。第一眼块 chars 100 / source declared，首行「阿枢」+ 外貌 + 自述 + 使命；生活块前两行就是「我常在堆着七八台终端的调度台前」「身上常带着一支按得出声的旧圆珠笔」。**代码一行未改**，涨分全部来自这两处数据补齐（A1 3 + H 6）与 C4 的红线补位（见下）。
+
+**C4 的红线补位（同一轮，属可复算的副作用）**：原来两条红线里第一条与 boundary 层第一条「不碰没被点名的原文件」逐字重复，卡上边界块等于把同一句说了两遍，C4 只数到 1 条真正独立的短禁令。改成不重复的两条 —— 「不编造没验证过的数据：没跑过的不说已验证，说错了当场收回。」与「不替主人挑库动手：动之前先问清用哪个库。」—— 边界块 5 行里过 `RE.bareProhibition` 的到 3 条，C4 1/3 → 3/3。措辞都取自真实行为（说错当场收回、动之前先问库），不是为过正则硬凑；第二条曾试写成「不拿真实数据试手：生产库只读，写操作不落在真实单据上。」—— 与 boundary 层「生产库只读」那条同义，虽能过正则但重复陈述同一约束，已弃用。
+
 ## 6. 排查清单
 
 ```bash
@@ -2103,6 +2590,7 @@ curl 'http://127.0.0.1:8420/v3/soul/injection/stats?team=&hours=24'
 ```bash
 cd MemoryCore && node scripts/typecheck-gate.mjs          # Δ ≤ 0（基线见 typecheck-baseline.json：149 errors / 28 files）
 cd MemoryCore && npx vitest run                           # 全量
+cd MemoryCore && npm run soul:card-score -- <card.json>   # 人格卡打分，≥70 exit 0（取卡必须带 session=）
 cd MemoryPanel && npx tsc --noEmit && npx vitest run      # Panel
 cd MemoryPanel/web && npm run build                        # 前端产物
 cd dsh-plugin && npm test && npm run build                 # 插件

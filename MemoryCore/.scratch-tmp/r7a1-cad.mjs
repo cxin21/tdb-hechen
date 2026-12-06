@@ -1,0 +1,12 @@
+import { DatabaseSync } from 'node:sqlite';
+const db=new DatabaseSync('D:/TDB/data/vectors.db',{readOnly:true});
+const T=['team-2k12lgb650','usr-2m7b1144d9','agt-2m7buribzz'];
+const cad=db.prepare("SELECT at, substr(reason,1,50) r, substr(gates_json,1,60) g FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND action='cadence' ORDER BY at DESC LIMIT 15").all(...T);
+console.log('CADENCE'); for(const c of cad) console.log(' ',c.at,'|',c.r,'|',c.g);
+const snap=db.prepare("SELECT id, ts, version FROM soul_snapshots WHERE team_id=? AND user_id=? AND agent_id=? AND ts > '2026-11-20T14:00' ORDER BY ts").all(...T);
+console.log('SNAPS_AFTER_14', JSON.stringify(snap));
+const gate=db.prepare("SELECT at, substr(reason,1,40) r FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? ORDER BY at DESC LIMIT 5").all(...T);
+console.log('LAST5', JSON.stringify(gate));
+const gs=db.prepare("SELECT * FROM soul_state WHERE team_id=? AND user_id=? AND agent_id=?").get(...T);
+console.log('SOUL_STATE', JSON.stringify(gs).slice(0,600));
+db.close();

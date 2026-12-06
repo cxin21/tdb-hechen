@@ -1,0 +1,14 @@
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T = { team:'team-2k12lgb650', user:'usr-2m7b1144d9', agent:'agt-2m7buribzz' };
+const q = (sql, ...a) => db.prepare(sql).all(...a);
+console.log('=== stance_missing ALL tenants by agent ===');
+for (const r of q("SELECT team_id,agent_id,SUM(count) c,MIN(day) mn,MAX(day) mx FROM soul_gate_stats WHERE code='stance_missing' GROUP BY 1,2 ORDER BY c DESC")) console.log(r.team_id+' | '+r.agent_id+' | '+r.c+' | '+r.mn+'..'+r.mx);
+console.log('=== gate_log decisions (prod) ===');
+for (const r of q('SELECT stage, decision, COUNT(*) c FROM soul_gate_log WHERE team_id=? AND user_id=? AND agent_id=? GROUP BY 1,2 ORDER BY c DESC', T.team,T.user,T.agent)) console.log(r.stage+' | '+r.decision+' | '+r.c);
+console.log('=== gate_log reasons top (prod) ===');
+for (const r of q('SELECT reason, COUNT(*) c FROM soul_gate_log WHERE team_id=? AND user_id=? AND agent_id=? GROUP BY 1 ORDER BY c DESC LIMIT 20', T.team,T.user,T.agent)) console.log(String(r.reason).slice(0,120)+' | '+r.c);
+console.log('=== relationship admit/invalidate by day (prod) ===');
+for (const r of q("SELECT substr(at,1,10) d, action, COUNT(*) c FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND layer='relationship' AND action IN ('admit','invalidate') GROUP BY 1,2 ORDER BY d DESC", T.team,T.user,T.agent)) console.log(r.d+' | '+r.action+' | '+r.c);
+console.log('=== self drift rows sample (prod, latest 5) ===');
+for (const r of q("SELECT at, item_id, reason, evidence_json FROM soul_ledger WHERE team_id=? AND user_id=? AND agent_id=? AND action='drift' AND layer='self' ORDER BY at DESC LIMIT 5", T.team,T.user,T.agent)) console.log(r.at+' | '+String(r.item_id).slice(0,40)+' | '+String(r.reason).slice(0,100)+' | ev='+String(r.evidence_json).slice(0,200));

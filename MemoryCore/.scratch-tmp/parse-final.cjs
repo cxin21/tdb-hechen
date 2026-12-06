@@ -1,0 +1,11 @@
+const fs = require('node:fs');
+const s = JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/stats-final3.json','utf8'));
+const d = s.data ?? s;
+console.log('pairs', JSON.stringify(d.pairs));
+console.log('proof', JSON.stringify(d.proof));
+console.log('embodiment', JSON.stringify({status:d.embodiment?.status,hitRate:d.embodiment?.hitRate,signatures:d.embodiment?.signatures,replies:d.embodiment?.replies,withSignature:d.embodiment?.withSignature}));
+console.log('usage', JSON.stringify(d.usage));
+const c = JSON.parse(fs.readFileSync('D:/TDB/td-agemem/.scratch/soul-fulltest/tmp/card-final3.json','utf8'));
+const cd = c.data ?? c;
+console.log('card', JSON.stringify({version:cd.version,chars:cd.chars,hash:cd.hash,textHash:cd.textHash,warnings:cd.warnings}));
+console.log('blocks', JSON.stringify((cd.blocks??[]).map(b=>({t:b.title,src:b.source,ch:b.chars}))));

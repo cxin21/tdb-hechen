@@ -16,6 +16,7 @@ function setup(overrides?: {
   timeoutMs?: number;
   reportInjection?: (payload: any) => void;
   injectionLog?: { path: string; record: (event: any) => void; failed: () => boolean };
+  identityOf?: (sessionId: string) => string | undefined;
 }) {
   const fake = createFakeContext();
   const getBlock = overrides?.getBlock ?? vi.fn(async () => 'BLOCK');
@@ -26,6 +27,7 @@ function setup(overrides?: {
     getBlock,
     ...(overrides?.reportInjection === undefined ? {} : { reportInjection: overrides.reportInjection }),
     ...(overrides?.injectionLog === undefined ? {} : { injectionLog: overrides.injectionLog }),
+    ...(overrides?.identityOf === undefined ? {} : { identityOf: overrides.identityOf }),
     log: fake.ctx.logger,
   });
   const listener = fake.firstListener('agent/pre-step');
@@ -239,7 +241,7 @@ describe('volatile block', () => {
   it('renders recall hits with a header and honours the cap', () => {
     expect(formatVolatileBlock([], 100)).toBe('');
     const rendered = formatVolatileBlock([{ text: 'a  b', layer: 'L1' }, { text: 'c' }], 1000);
-    expect(rendered).toContain('【agemem 记忆提示】');
+    expect(rendered).toContain('## 【记忆召回】');
     expect(rendered).toContain('- [L1] a b');
     expect(rendered).toContain('- c');
   });
@@ -360,6 +362,87 @@ describe('volatile 本地证据日志（injection-log）', () => {
     expect(events).toHaveLength(2);
     expect(events[1]).toMatchObject({ event: 'turn-skip', turn: 2, chars: 0 });
     expect(events[1].hash).toBe(events[0].hash);
+  });
+
+  it('A5-F8：turn-append / turn-skip 都带 identity —— 否则租户级 stats 归不了因', async () => {
+    const events: any[] = [];
+    // 实测缺口：生产 102 行 turn-append 全部没有 identity，card-bound 85/85 都有，
+    // 于是「回写账本」那一环在统计面上只能沉进 noIdentityRows（1039–1042 行）。
+    const { listener } = setup({
+      maxChars: 1200,
+      identityOf: () => 'team-a/user-a/agent-a',
+      injectionLog: { path: 'mem.jsonl', record: (e) => events.push(e), failed: () => false },
+    });
+    await preStep(listener, 5, [userMessage('deploy?')]);
+    const second = await preStep(listener, 6, [userMessage('q2')]);
+
+    expect(second.messages).toHaveLength(1);
+    expect(events.map((e) => e.event)).toEqual(['turn-append', 'turn-skip']);
+    expect(events[0]).toMatchObject({ identity: 'team-a/user-a/agent-a' });
+    expect(events[1]).toMatchObject({ identity: 'team-a/user-a/agent-a', chars: 0 });
+  });
+
+  it('A5-F8：没有身份时不写空串 identity（宁可缺字段，也不留一个假归属）', async () => {
+    const events: any[] = [];
+    const { listener } = setup({
+      maxChars: 1200,
+      identityOf: () => '   ',
+      injectionLog: { path: 'mem.jsonl', record: (e) => events.push(e), failed: () => false },
+    });
+    await preStep(listener, 5, [userMessage('deploy?')]);
+    expect(events[0]).not.toHaveProperty('identity');
+  });
+
+  // 2026-11-27（用户 m01704 报障 / m01874 授权）：四个失败出口此前全部静默 return，
+  // 「根本没走到」与「每轮都在坏」在日志里同形，一次故障排查了十几轮。
+  it('turn-drop：块为空时留一行 reason=empty-block（不再静默）', async () => {
+    const events: any[] = [];
+    const { listener } = setup({
+      maxChars: 1200,
+      getBlock: async () => '',
+      injectionLog: { path: 'mem.jsonl', record: (e) => events.push(e), failed: () => false },
+    });
+    const decision = await preStep(listener, 3, [userMessage('hi')]);
+
+    expect(decision.messages).toHaveLength(1);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ event: 'turn-drop', sessionId: 's1', turn: 3, reason: 'empty-block', chars: 0 });
+  });
+
+  it('turn-drop：超时/抛错时留一行 reason=threw（首行摘要，不带堆栈）', async () => {
+    const events: any[] = [];
+    const { listener } = setup({
+      maxChars: 1200,
+      timeoutMs: 20,
+      getBlock: async () => {
+        throw new Error('recall exploded\nstack line');
+      },
+      injectionLog: { path: 'mem.jsonl', record: (e) => events.push(e), failed: () => false },
+    });
+    const decision = await preStep(listener, 4, [userMessage('hi')]);
+
+    expect(decision.messages).toHaveLength(1);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ event: 'turn-drop', turn: 4, chars: 0 });
+    expect(events[0].reason).toBe('threw: recall exploded');
+  });
+
+  it('turn-drop：证据落盘自己失败也不能影响这一轮', async () => {
+    const { listener } = setup({
+      maxChars: 1200,
+      getBlock: async () => {
+        throw new Error('boom');
+      },
+      injectionLog: {
+        path: 'mem.jsonl',
+        record: () => {
+          throw new Error('disk full');
+        },
+        failed: () => false,
+      },
+    });
+    const decision = await preStep(listener, 6, [userMessage('hi')]);
+    expect(decision.messages).toHaveLength(1);
   });
 
   it('§8：turn-append 行记下 state/flags/asOf —— 证明状态进了 prompt，不是只进了卡', async () => {

@@ -1,0 +1,2 @@
+ITEMS BUTTON._memory-global-header-guide-btn :: 回星图 || DIV.tea-menu__text :: 组织与权限 || DIV.tea-menu__text :: 成员管理 || DIV.tea-menu__text :: Agents 管理 || DIV.tea-menu__text :: API Key || DIV.tea-menu__text :: 设置 || DIV.tea-menu__text :: 资产管理
+NAV {"res":"no-hit","after":{"hash":"#/legacy/soul","consoleShell":true,"starmap":false}}

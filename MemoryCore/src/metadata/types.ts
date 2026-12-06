@@ -125,6 +125,14 @@ export interface AgentPersonaEntity {
   self_image: string;
   voice: string;
   purpose: string;
+  /** 载体面：形象/常驻场景/随身物（八面标准 H）。老库迁列后默认空串。 */
+  appearance: string;
+  habitat: string;
+  belongings: string;
+  /** 生活面（P2）：喜欢什么/受不了什么/平常在干什么。老库迁列后默认空串。 */
+  likes: string;
+  dislikes: string;
+  routine: string;
   /** [{label, weight}]；方向由 SEED_LABELS 推导，不在表里存第二份。 */
   traits_json: string;
   /** [{text, active, created_at, source?}]；逐字保留，退役只置 active=false。 */
@@ -141,6 +149,12 @@ export interface SaveAgentPersonaInput {
   self_image?: string;
   voice?: string;
   purpose?: string;
+  appearance?: string;
+  habitat?: string;
+  belongings?: string;
+  likes?: string;
+  dislikes?: string;
+  routine?: string;
   traits_json?: string;
   redlines_json?: string;
   fingerprint: string;

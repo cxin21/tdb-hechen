@@ -1,0 +1,11 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T='team-2k12lgb650', U='usr-2m7b1144d9', A='agt-2m7buribzz';
+const out={};
+const all=(s,...p)=>{try{return d.prepare(s).all(...p)}catch(e){return [{error:e.message}]}};
+out.sv_cols=all("select name from pragma_table_info('soul_values')").map(r=>r.name);
+out.sv_total=all("select count(*) c from soul_values");
+out.sv_tenant=all("select count(*) c from soul_values where team_id=? and user_id=? and agent_id=?",T,U,A);
+out.sv_sample=all("select * from soul_values limit 3");
+out.persona_meta_sample=all("select item_id, meta_json from soul_persona where team_id=? and user_id=? and agent_id=? and layer in ('identity','values') limit 3",T,U,A);
+console.log(JSON.stringify(out,null,1).slice(0,3000));

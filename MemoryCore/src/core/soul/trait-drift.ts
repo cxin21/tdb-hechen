@@ -66,7 +66,12 @@ export const LABEL_PROPOSAL_INVALID_CODE = "label_proposal_invalid";
 export interface TraitAxisDrift {
   axis: SoulAxis;
   net: number;
+  /** 步长位移（本轮净票推出来的那一步）。入口归一与末尾 L1 缩放的位移不在 delta 里，见下两列。 */
   delta: number;
+  /** 入口归一位移（存量 Σ 超预算时先把 state 缩回预算内，step 之前就发生了）。 */
+  entryDelta?: number;
+  /** 末尾 L1 等比缩放位移（别的轴涨了，本轴被一起缩）。 */
+  l1Delta?: number;
   reason?: "net_below_min" | "step_exceeded";
 }
 
@@ -156,6 +161,7 @@ export function driftTraits(state: AxisVector, votes: TraitVote[], opts: DriftOp
   }
 
   // L1 预算：超限等比缩放保方向（不整轴清零，避免「一轴涨就把另一轴抹平」）。
+  const preScale = { ...next };
   let l1Clamped = entryClamped;
   const l1 = SOUL_AXES.reduce((s, a) => s + Math.abs(next[a]), 0);
   if (l1 > l1Max) {
@@ -172,6 +178,19 @@ export function driftTraits(state: AxisVector, votes: TraitVote[], opts: DriftOp
     }
     l1Clamped = true;
     changed = true;
+  }
+
+  // P1（r7a5）：入口归一与末尾 L1 缩放都会真的改 state，但此前只有「步长位移」进 axes，
+  // 而 worker 只按 delta !== 0 记账 → 被缩放改动的轴在账本里 0 行（r41 实测 warmth/stability 动过
+  // 0.0934/0.0557 却各有 0 条 drift）。这里把两类位移单独记下来，账本按「三者任一非零」记账，
+  // 事后才能从账本追回「这一版为什么和上一版不一样」——不是每轴都有一张票，但每处变化都得有行。
+  for (const axis of SOUL_AXES) {
+    const row = axes.find((a) => a.axis === axis);
+    if (!row) continue;
+    const entryDelta = round4(base[axis] - state[axis]);
+    const l1Delta = round4(next[axis] - preScale[axis]);
+    if (Math.abs(entryDelta) > 1e-9) row.entryDelta = entryDelta;
+    if (Math.abs(l1Delta) > 1e-9) row.l1Delta = l1Delta;
   }
 
   return { state: next, changed, axes, votes: capped.kept.length, rejected, l1Clamped };

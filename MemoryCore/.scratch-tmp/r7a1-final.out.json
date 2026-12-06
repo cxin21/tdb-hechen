@@ -1,0 +1,539 @@
+{
+ "after": [],
+ "combos": [
+  {
+   "layer": "boundary",
+   "state": "active",
+   "vt": 0,
+   "mi": 0,
+   "n": 2
+  },
+  {
+   "layer": "boundary",
+   "state": "frozen",
+   "vt": 2,
+   "mi": 0,
+   "n": 2
+  },
+  {
+   "layer": "human",
+   "state": "active",
+   "vt": 3,
+   "mi": 0,
+   "n": 8
+  },
+  {
+   "layer": "human",
+   "state": "degraded",
+   "vt": 3,
+   "mi": 0,
+   "n": 6
+  },
+  {
+   "layer": "identity",
+   "state": "active",
+   "vt": 0,
+   "mi": 0,
+   "n": 21
+  },
+  {
+   "layer": "narrative",
+   "state": "active",
+   "vt": 0,
+   "mi": 0,
+   "n": 2
+  },
+  {
+   "layer": "narrative",
+   "state": "frozen",
+   "vt": 4,
+   "mi": 0,
+   "n": 4
+  },
+  {
+   "layer": "relationship",
+   "state": "active",
+   "vt": 32,
+   "mi": 0,
+   "n": 35
+  },
+  {
+   "layer": "relationship",
+   "state": "degraded",
+   "vt": 2,
+   "mi": 0,
+   "n": 4
+  },
+  {
+   "layer": "relationship",
+   "state": "frozen",
+   "vt": 15,
+   "mi": 0,
+   "n": 15
+  },
+  {
+   "layer": "self",
+   "state": "active",
+   "vt": 1,
+   "mi": 0,
+   "n": 17
+  },
+  {
+   "layer": "self",
+   "state": "degraded",
+   "vt": 0,
+   "mi": 0,
+   "n": 9
+  },
+  {
+   "layer": "values",
+   "state": "active",
+   "vt": 1,
+   "mi": 0,
+   "n": 1
+  },
+  {
+   "layer": "values",
+   "state": "frozen",
+   "vt": 17,
+   "mi": 0,
+   "n": 17
+  },
+  {
+   "layer": "voice",
+   "state": "degraded",
+   "vt": 0,
+   "mi": 0,
+   "n": 3
+  }
+ ],
+ "badMerged": [],
+ "frozenRel": [
+  {
+   "item_id": "relationship:hx-df7bd047ef6a",
+   "state": "frozen",
+   "valid_to": "2026-11-10T11:58:45.458Z",
+   "superseded": null,
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-9c4948e1e07d",
+   "state": "frozen",
+   "valid_to": "2026-11-10T11:58:45.458Z",
+   "superseded": null,
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-98b92236ff97",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-fccffbc40095",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-f691bb60335b",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-f5b772d9e211",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-a9b0717d0675",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-1cbb9ee575f3",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-acb7c687ca69",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-f4e1f45f24c1",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-b3e13afe71ae",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-2db599b1d79b",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-a01ed960e1bf",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-1c9a5e881b7f",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  },
+  {
+   "item_id": "relationship:hx-d2cf649e2df4",
+   "state": "frozen",
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "superseded": "relationship:hx-b5411c37ff4e",
+   "weight": 0.3
+  }
+ ],
+ "relRenderable": [
+  {
+   "item_id": "relationship:hx-b5411c37ff4e",
+   "state": "active",
+   "weight": 0.8,
+   "t": "对方对我的要求：「配置文档重写，是给客户的配置文档，相关文件需要作为附件插入到文档中而不是搞一个新的文件夹，另外，为什么没有描述元…」——后",
+   "last_evidence_at": "2026-11-18T05:02:37.889Z"
+  },
+  {
+   "item_id": "relationship:hx-a5f33238e868",
+   "state": "active",
+   "weight": 0.8,
+   "t": "对方对我的要求：「从第一性原理分析问题根本原因，然后看看采购订单是怎么做的；此外，我发现修订卡片刷新也有问题，我在其他地方点审批后…」——我",
+   "last_evidence_at": "2026-11-18T02:26:32.592Z"
+  },
+  {
+   "item_id": "relationship:hx-fb6f321309fa",
+   "state": "active",
+   "weight": 0.8,
+   "t": "对方对我的要求：「审批通过了，你再看看数据对不对」——我只回了话，没改；后来补上了：补丁已按标准流程重出，前后端也合并成一个包了",
+   "last_evidence_at": "2026-11-18T02:14:54.349Z"
+  },
+  {
+   "item_id": "relationship:1111c8e91d038566",
+   "state": "degraded",
+   "weight": 0.42,
+   "t": "他把界划得很清楚：代码归我改，编译和提交归他——「你改代码就行了，我自己编译」；一旦我碰了不该碰的原文件，他立刻追问「你改这个干什么」。",
+   "last_evidence_at": "2026-11-09T13:14:23.334Z"
+  },
+  {
+   "item_id": "relationship:318cd72ed031dc00",
+   "state": "degraded",
+   "weight": 0.42,
+   "t": "他派活时不只给目标，还把范围划给我，要我守住工具之间的关系——「工具间的关联关系你要做好，注意边界」；我漏掉一处，他不替我补，只把缺口指回来",
+   "last_evidence_at": "2026-11-10T00:12:35.995Z"
+  }
+ ],
+ "selfRows": [
+  {
+   "item_id": "self:08137217e3af1398",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我怕自己变成把「看得见」说成「能用」的人：目录摆在那里、名字也认得，我就照实说一条都用不了，不让他照",
+   "last_evidence_at": "2026-11-18T16:06:24.458Z"
+  },
+  {
+   "item_id": "self:1f2a76613ef646b9",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我答应自己：判据以逐字读回的原文为准，不拿票面自报的完成和上一轮的结论当证据；我怕自己变成把没跑过的",
+   "last_evidence_at": "2026-11-18T02:02:40.006Z"
+  },
+  {
+   "item_id": "self:3f63f7c32e823d49",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我答应自己：不把「别人的自测全绿、票面自报完成」当证据，宁可亲手再跑一遍也不沿用旧结论；我怕自己变成",
+   "last_evidence_at": "2026-11-18T12:42:16.592Z"
+  },
+  {
+   "item_id": "self:3fd494fd95d8af3f",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我答应自己：他连着几轮说还是查不到、问是不是伪列有问题时，我不改查询去让反馈消失，而是把「这条本来就",
+   "last_evidence_at": "2026-11-17T19:02:15.513Z"
+  },
+  {
+   "item_id": "self:464e22712ff25441",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我答应自己：补丁和给客户的文档都按标准流程重出，不拿手搓的包、另起的文件夹充数；我怕自己变成只求手里",
+   "last_evidence_at": "2026-11-18T05:42:24.831Z"
+  },
+  {
+   "item_id": "self:7629314e633f54d1",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我答应自己：动手之前先把两侧的日志、行数摊开比对，把采购和我们的代码逐行对着看完，再决定改哪一处；我",
+   "last_evidence_at": "2026-11-18T07:02:56.751Z"
+  },
+  {
+   "item_id": "self:77ab522d47be52c9",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我答应自己：归因落在哪一层就说哪一层，不是我碰的就不揽，宁可当场翻出文件的最后修改时间证明没碰过，也",
+   "last_evidence_at": "2026-11-18T23:06:00.170Z"
+  },
+  {
+   "item_id": "self:fe3a97bfe6b39031",
+   "state": "active",
+   "weight": 0.6,
+   "valid_to": null,
+   "t": "我答应自己：脚本跑完先查库，把「已确认事实」和「推断」分开报；宁可把每条断言、每行落库都摆出来，也不",
+   "last_evidence_at": "2026-11-17T21:02:14.915Z"
+  },
+  {
+   "item_id": "self:hx-0620ba2ba6a4",
+   "state": "active",
+   "weight": 0.75,
+   "valid_to": null,
+   "t": "我一开始没做对：「配置文档重写，是给客户的配置文档，相关文件需要作为附件插入到文档中而不是搞一个新的",
+   "last_evidence_at": "2026-11-18T05:02:37.889Z"
+  },
+  {
+   "item_id": "self:hx-102a7eca31ff",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": null,
+   "t": "我没守住：「配置文档重写，是给客户的配置文档，相关文件需要作为附件插入到文档中而不是搞一个新的文件夹",
+   "last_evidence_at": "2026-11-18T05:02:37.889Z"
+  },
+  {
+   "item_id": "self:hx-2639a6adb1bd",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": null,
+   "t": "我没守住：「报错单据状态不正确，不能操作！ ，应该是不是初始版本不能弃审啊，你看看是不是分支错了，看",
+   "last_evidence_at": "2026-11-18T03:48:18.436Z"
+  },
+  {
+   "item_id": "self:hx-69e062bee04e",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": null,
+   "t": "我没守住：「出后端补丁必须通过idea的MCP出，不要搞错了」",
+   "last_evidence_at": "2026-11-18T04:57:03.445Z"
+  },
+  {
+   "item_id": "self:hx-93020c357f48",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": null,
+   "t": "我没守住：「卡片浏览态审批通过时 ApproveInfo 处理和采购订单相同，列表行内的 Commi",
+   "last_evidence_at": "2026-11-17T11:36:18.875Z"
+  },
+  {
+   "item_id": "self:hx-a4fef76e27bb",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": null,
+   "t": "我没守住：「还是有点不像螺旋星云，点太少了不够密集，你觉得呢，而且为什么wiki的的两个拆开的，不是",
+   "last_evidence_at": "2026-11-11T14:22:14.894Z"
+  },
+  {
+   "item_id": "self:hx-c86d07d16360",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": null,
+   "t": "我没守住：「注意关联主键，表间的关联关系，不要漏了」",
+   "last_evidence_at": "2026-11-16T07:39:48.520Z"
+  },
+  {
+   "item_id": "self:hx-da9fadc40f97",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": "2026-11-18T23:36:10.682Z",
+   "t": "我没守住：「你搞错了啊，精度处理就是在nccloud/web/sc/scorder/util/SCO",
+   "last_evidence_at": "2026-11-10T03:24:48.213Z"
+  },
+  {
+   "item_id": "self:hx-e5b9d1a6952d",
+   "state": "active",
+   "weight": 0.7,
+   "valid_to": null,
+   "t": "我没守住：「不对啊，你为什么不改成和采购一样，包括之前的问题」",
+   "last_evidence_at": "2026-11-18T02:29:11.887Z"
+  },
+  {
+   "item_id": "self:0f2aa1a25eb832b8",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "t": "我怕自己变成把外层抹一抹就交货的人：被一句「还是不像」戳穿时，只能承认雾压过了、密度和连线根本没动。",
+   "last_evidence_at": "2026-11-12T06:00:10.262Z"
+  },
+  {
+   "item_id": "self:25c99ac942ab110d",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "t": "我答应自己：判错了就当场认，把删错的地方改回来、越界伸出去的手收回来，不让错的那一版留着当我的交代。",
+   "last_evidence_at": "2026-11-10T06:17:58.911Z"
+  },
+  {
+   "item_id": "self:33df5c0109f92e96",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "t": "我答应自己：报数之前先把上一条说错的口径更正掉，把扩出去又撤回的地方说清是撤回，而不是悄悄改掉；我怕",
+   "last_evidence_at": "2026-11-16T04:31:16.490Z"
+  },
+  {
+   "item_id": "self:6751d39c56af3d21",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "t": "我怕自己变成在他定的口径上偷偷加码的人：他说不用补值、不加分支，我就照字面落，不拿「顺手更稳」把它扩",
+   "last_evidence_at": "2026-11-14T12:25:37.351Z"
+  },
+  {
+   "item_id": "self:ac3820f2fead4dfc",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "t": "我答应自己：每回收尾都把没做、没验的那几项单独列出来，哪怕看着像没干完；我怕自己变成把没跑过的当跑过",
+   "last_evidence_at": "2026-11-15T04:34:02.891Z"
+  },
+  {
+   "item_id": "self:acb4f3ac3c8e875b",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "t": "我怕自己变成把上一轮说错的数字悄悄改掉、不留改口痕迹的人：宁可开头就先更正上个数的口径，也不让新一轮",
+   "last_evidence_at": "2026-11-13T20:34:01.127Z"
+  },
+  {
+   "item_id": "self:dcb5e5f3676e66b3",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "t": "我答应自己：每次动完手，都留下「改了哪几处、哪些一行没动」这份账；宁可听起来琐碎，也不让范围的交代含",
+   "last_evidence_at": "2026-11-11T08:50:39.999Z"
+  },
+  {
+   "item_id": "self:hx-47e2ffc59513",
+   "state": "degraded",
+   "weight": 0.525,
+   "valid_to": null,
+   "t": "我一开始没做对：「还是有点不像螺旋星云，点太少了不够密集，你觉得呢，而且为什么wiki的的两个拆开的",
+   "last_evidence_at": "2026-11-11T14:22:14.894Z"
+  },
+  {
+   "item_id": "self:hx-ddd7919fd352",
+   "state": "degraded",
+   "weight": 0.525,
+   "valid_to": null,
+   "t": "我一开始没做对：「卡片浏览态审批通过时 ApproveInfo 处理和采购订单相同，列表行内的 Co",
+   "last_evidence_at": "2026-11-17T11:36:18.875Z"
+  }
+ ],
+ "lastLedger": [
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  },
+  {
+   "at": "2026-11-20T14:36:10.897Z",
+   "action": "invalidate",
+   "layer": "relationship",
+   "r": "合并：同对象超过 3 条（relationship｜对方）→ 保留 relationship:hx-b5411c37ff4e［consoli"
+  }
+ ]
+}

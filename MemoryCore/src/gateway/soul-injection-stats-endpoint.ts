@@ -13,10 +13,13 @@
  *     时为 null——因为「没上报」与「没有失败」在数据上不可分辨。
  *   - `serverRenderOnly`：窗口内有 soul 观测、但该 sessionKey 没有任何注入行回传的召回行数
  *     （= 这些轮次只有 Core 侧估算，插件没回报）。
- *   - `pairs.matched`：同时有召回 soul 行与注入行的 sessionKey 数；
- *     `pairs.charMismatch`：这些会话里，尾巴（volatile chars vs 召回 turnChars，两侧同定义）
- *     至少一处不等的会话数。卡侧 chars 定义不同（两段 vs 整卡）不可比，不计入（A5 复核）。
- *     注意召回行没有 turn 字段，对账单位是 sessionKey（见 recall-journal.ts 的行结构）。
+ *   - `pairs.matched`：同时有召回 soul 行与注入行的 sessionKey 数。
+ *     `pairs.charMismatch`：**同轮次、同定义**比对后仍不等的会话数——插件 `volatile.personaChars`
+ *     （人格尾巴段实际进 prompt 的字数）vs 召回行 `soul.turnChars`（同一串 assembleSoulTurn）。
+ *     卡侧 chars 定义不同（两段 vs 整卡）不可比，不计入（A5 复核）。
+ *     `pairs.charsVerified` / `charsUnverified`：真有可比重合轮次的会话数 / 有尾巴但插件没报
+ *     personaChars（旧插件）或轮次对不上的会话数。旧实现拿 volatile.chars（整块）比 turnChars
+ *     （只尾巴）并跨轮比较，生产 6/6 会话恒不等、量级差 1-17 倍，指标因此不可解释（A5 复核）。
  *
  * 降级：journal 关闭或目录不存在 → 200 + 全零 + `note:"journal_disabled"`（不 500）。
  * 参数：`team` 必填（缺 → 400 missing_team）；`user` 可选过滤；`agent` 缺省 `default`
@@ -36,6 +39,7 @@ import path from "node:path";
 import type { ServerResponse } from "node:http";
 import type { URL } from "node:url";
 import type { RecallJournalOpts } from "../core/recall/recall-journal.js";
+import { readCardRenderHashes } from "../core/soul/card-render-ledger.js";
 import { recallJournalFileName } from "../core/recall/recall-journal.js";
 
 export const SOUL_INJECTION_STATS_PATH = "/v3/soul/injection/stats";
@@ -56,6 +60,9 @@ const EXTRA_FAIL_REASONS = ["section_install_failed"] as const;
 type PluginFailReason = "http_status" | "timeout" | "empty" | "parse" | "other";
 const PLUGIN_FAIL_REASONS = ["http_status", "timeout", "empty", "parse"] as const;
 
+import { probeEmbodiment } from "../core/soul/embodiment-probe.js";
+import type { EmbodimentDb, EmbodimentResult } from "../core/soul/embodiment-probe.js";
+
 const DEFAULT_WINDOW_HOURS = 24;
 const MAX_WINDOW_HOURS = 24 * 365;
 /** 轮转文件最多看 maxFiles 个；再多就是历史考古，不是健康面。 */
@@ -67,6 +74,12 @@ const MAX_LINES = 300_000;
 const MAX_PLUGIN_BYTES = 16 * 1024 * 1024;
 
 export interface SoulInjectionStatsRouteDeps {
+  /**
+   * 判据6「回复体现」需要读 L0 助手回复（`l0_conversations`，role='assistant'）。
+   * 注入的是「拿 store」的函数而不是 store 本身：store 在请求期才就绪，绑死会在启动早期拿到空值。
+   * 不给 = 该块显式 skipped({`reason:"no_store"`})，绝不冒充 0 命中。
+   */
+  getStore?: () => unknown;
   /** 与 auto-recall / 注入端点同源：`<dataDir>/logs/recall`。 */
   journalDir: string;
   journalOpts: RecallJournalOpts;
@@ -75,6 +88,12 @@ export interface SoulInjectionStatsRouteDeps {
    * 插件可用 TDB_PERSONA_LOG 改路径，所以服务端允许显式覆盖。
    */
   pluginLogPath?: string;
+  /**
+   * 判据6：Core 侧的卡渲染账本（`<dataDir>/logs/soul-card-renders.jsonl`，由 soul-card-endpoint 追加）。
+   * 给了它，proof 才有端到端口径：插件段行的 cardHash 命中账本 = 「Core 渲染过这串字节」且
+   * 「插件取走并注入过」。不给则证明面退回旧口径（只能算自证），字段 `proof.renders.ledger=false`。
+   */
+  cardRenderLogPath?: string;
   logger?: { info?: (msg: string) => void; warn?: (msg: string) => void };
   now?: () => Date;
 }
@@ -88,7 +107,12 @@ interface InjectionRowLike {
   sessionKey?: string;
   turn?: number | null;
   card?: { version: number; hash: string; chars: number };
-  volatile?: { chars: number; hash: string; skipped: boolean };
+  /**
+   * chars = 整块（记忆 + 场合 + 人格尾巴 + 状态段）。
+   * personaChars = 只有人格尾巴那段，与召回行 turnChars 同定义（同一串 assembleSoulTurn、
+   *   同一 400 字上限）。旧插件不报这个键，chars 对账因此必须能从「无可比数据」里区分出来。
+   */
+  volatile?: { chars: number; hash: string; skipped: boolean; personaChars?: number };
   /** 前向兼容：插件若上报失败原因，落在这一键上（当前版本不写）。 */
   failReason?: string;
   failStatus?: number;
@@ -101,6 +125,8 @@ interface RecallSoulRowLike {
   userId?: string;
   agentId?: string;
   sessionKey?: string;
+  /** 轮次（插件的召回行自 Round 起带上；老行没有）。有它才能按同一轮对账。 */
+  turn?: number;
   soul?: {
     sessionInit?: { version: number; hash: string; chars: number };
     turnChars?: number;
@@ -152,6 +178,7 @@ function asInjectionRow(value: unknown): InjectionRowLike | undefined {
           chars: asFiniteCount(volRaw.chars) ?? 0,
           hash: asString(volRaw.hash, 128) ?? "",
           skipped: volRaw.skipped === true,
+          ...(asFiniteCount(volRaw.personaChars) !== undefined ? { personaChars: asFiniteCount(volRaw.personaChars)! } : {}),
         }
       : undefined;
   return {
@@ -200,6 +227,7 @@ function asRecallSoulRow(value: unknown): RecallSoulRowLike | undefined {
     userId: asString(v.userId, 128),
     agentId: asString(v.agentId, 128),
     sessionKey: asString(v.sessionKey, 400),
+    ...(typeof v.turn === "number" && Number.isFinite(v.turn) ? { turn: Math.floor(v.turn) } : {}),
     soul: {
       ...(sessionInit ? { sessionInit } : {}),
       ...(typeof s.turnChars === "number" && Number.isFinite(s.turnChars)
@@ -300,11 +328,35 @@ export function isTestIdentity(...parts: Array<string | undefined>): boolean {
   return parts.some((part) => typeof part === "string" && part !== "" && TEST_IDENTITY_RE.test(part));
 }
 
+/**
+ * A5（F1）：按**原始**失败串聚合。byReason 的四类桶是给人看的，parse 一桶独占时
+ * 看不出「Core 回的 JSON 坏了」与「请求根本没到」的区别；原始串只活在插件 detail /
+ * journal failDetail 里，这里单独计数。键数封顶 RAW_REASON_BUCKETS，超出归 "__overflow"，
+ * 免得异常串把响应撑爆（溢出这一桶本身就是一个可读的信号）。
+ */
+const RAW_REASON_BUCKETS = 20;
+
+function bumpRawReason(rec: Record<string, number>, raw: unknown): void {
+  const key = typeof raw === "string" && raw.trim() !== "" ? raw.trim().slice(0, 64) : "unknown";
+  const target = key in rec || Object.keys(rec).length < RAW_REASON_BUCKETS ? key : "__overflow";
+  rec[target] = (rec[target] ?? 0) + 1;
+}
+
 /** Round28（r28c-a4）：sectionCardHash* 是 proof 的内部载体，不能出现在响应里（Map 会序列化成 {}）。 */
-type PublicPluginAgg = Omit<PluginFailureAgg, "sectionCardHashCount" | "sectionCardHashBySession">;
+type PublicPluginAgg = Omit<
+  PluginFailureAgg,
+  "sectionCardHashCount" | "sectionCardHashBySession" | "truncated" | "bytesSkipped"
+>;
 
 function publicPlugin(agg: PluginFailureAgg): PublicPluginAgg {
-  const { sectionCardHashCount: _count, sectionCardHashBySession: _map, ...rest } = agg;
+  // truncated / bytesSkipped 已上提到顶层 scanTruncated，插件块里不重复。
+  const {
+    sectionCardHashCount: _count,
+    sectionCardHashBySession: _map,
+    truncated: _truncated,
+    bytesSkipped: _skipped,
+    ...rest
+  } = agg;
   return rest;
 }
 
@@ -328,8 +380,10 @@ interface PluginFailureAgg {
   unconfigured: number;
   cardBoundFailed: number;
   byReason: Record<PluginFailReason, number>;
+  /** A5（F1）：按原始失败串（bad_json / transport failure / code 500: …）的计数。 */
+  byRawReason: Record<string, number>;
   lastFailureAt: string | null;
-  lastFailure: { reason: string; identity?: string; keptVersion?: number; sessionId?: string } | null;
+  lastFailure: { reason: string; rawReason?: string; identity?: string; keptVersion?: number; sessionId?: string } | null;
   excludedTestRows: number;
   /** Round30：本次查询是否要求「把测试身份行取回」。默认 false——测试行不进任何租户计数。 */
   includeTest: boolean;
@@ -365,6 +419,8 @@ interface PluginFailureAgg {
     cardBoundEmpty: number;
     cardBoundFailed: number;
     byReason: Record<PluginFailReason, number>;
+    /** A5（F1）：无身份行的原始失败串计数（集群级）。 */
+    byRawReason: Record<string, number>;
     lastFailureAt: string | null;
     /** Round26（r26e-a1）：没有身份的清卡行——集群级，绝不摊进任何租户。 */
     cleared: number;
@@ -375,6 +431,13 @@ interface PluginFailureAgg {
   /** Round28：section-read 里带整卡 hash 的行数与按会话的 hash 集合（proof 用）。 */
   sectionCardHashCount: number;
   sectionCardHashBySession: Map<string, Set<string>>;
+  /**
+   * A5（F2）：插件日志是不是被字节预算截断了。旧实现超预算就直接停，
+   * 既不置标志也不计数 —— 于是「读不全」与「本来就没有」在响应里长得一模一样。
+   */
+  truncated: boolean;
+  /** A5（F2）：被跳过的文件字节数（截断时才有值，作为「少了多少」的下界）。 */
+  bytesSkipped: number;
 }
 
 /**
@@ -400,6 +463,7 @@ function readPluginInjectionLog(
     unconfigured: 0,
     cardBoundFailed: 0,
     byReason: { http_status: 0, timeout: 0, empty: 0, parse: 0, other: 0 },
+    byRawReason: {},
     lastFailureAt: null,
     lastFailure: null,
     excludedTestRows: 0,
@@ -427,6 +491,7 @@ function readPluginInjectionLog(
       cardBoundEmpty: 0,
       cardBoundFailed: 0,
       byReason: { http_status: 0, timeout: 0, empty: 0, parse: 0, other: 0 },
+      byRawReason: {},
       lastFailureAt: null,
       cleared: 0,
       unconfiguredCleared: 0,
@@ -434,6 +499,8 @@ function readPluginInjectionLog(
     },
     sectionCardHashCount: 0,
     sectionCardHashBySession: new Map(),
+    truncated: false,
+    bytesSkipped: 0,
   };
   if (file === "") return agg;
   const files = [file, `${file}.1`].filter((candidate) => {
@@ -448,7 +515,12 @@ function readPluginInjectionLog(
     let text: string;
     try {
       const size = fs.statSync(current).size;
-      if (size > budget) break;
+      // A5（F2）：超预算时明细必须可见，否则「读不全」会被当成「没有失败」。
+      if (size > budget) {
+        agg.truncated = true;
+        agg.bytesSkipped += size;
+        break;
+      }
       text = fs.readFileSync(current, "utf8");
       budget -= size;
     } catch {
@@ -517,7 +589,7 @@ function readPluginInjectionLog(
           agg.unattributed.sectionRead += 1;
           if (sectionReason === "no-card") agg.unattributed.noCard += 1;
           else if (sectionReason === "empty-segment") agg.unattributed.emptySegment += 1;
-          else if (sectionSidNone) agg.unattributed.noSession += 1;
+          else if (sectionReason === "no-session" || sectionSidNone) agg.unattributed.noSession += 1;
         }
         // Round25（判据6）：真实会话的失败行大多没有 identity。旧实现只把无身份 section-read 分因
         // 集群级报出来，card-bound-failed 一律沉进 noIdentityRows → 真租户的 byReason 恒为 0，
@@ -534,6 +606,7 @@ function readPluginInjectionLog(
             ? (rawUn as PluginFailReason)
             : "other";
           agg.unattributed.byReason[keyUn] += 1;
+          bumpRawReason(agg.unattributed.byRawReason, ev.rawReason);
           const atUn = Date.parse(agg.unattributed.lastFailureAt ?? "") || 0;
           if (agg.unattributed.lastFailureAt === null || tsMs >= atUn) agg.unattributed.lastFailureAt = ts ?? null;
         }
@@ -583,7 +656,8 @@ function readPluginInjectionLog(
         }
         if (sectionReason === "no-card") agg.sectionReadNoCard += 1;
         else if (sectionReason === "empty-segment") agg.sectionReadEmptySegment += 1;
-        else if (sectionSidNone) agg.sectionReadNoSession += 1;
+        // A1（a1r2）：新行自己带 reason='no-session'；旧行没有该字段，仍按 sidSource 兜。
+        else if (sectionReason === "no-session" || sectionSidNone) agg.sectionReadNoSession += 1;
       }
       if (eventName === "card-bound") {
         // 零字节绑定不是成功：单独一桶，cardBound 只数真的注入了字符的绑定。
@@ -609,6 +683,7 @@ function readPluginInjectionLog(
         ? (rawReason as PluginFailReason)
         : "other";
       agg.byReason[key] += 1;
+      bumpRawReason(agg.byRawReason, ev.rawReason);
       const at = Date.parse(agg.lastFailureAt ?? "") || 0;
       if (agg.lastFailureAt === null || tsMs >= at) {
         const keptVersion = typeof ev.keptVersion === "number" && Number.isFinite(ev.keptVersion)
@@ -619,8 +694,11 @@ function readPluginInjectionLog(
           ? Math.floor(ev.failStatus)
           : undefined;
         agg.lastFailureAt = ts ?? null;
+        // 旧行没有 rawReason：显式写 unknown，别让「没有原始串」和「有原始串」看起来一样。
+        const rawDetail = asString(ev.rawReason, 64) ?? "unknown";
         agg.lastFailure = {
           reason: rawReason,
+          rawReason: rawDetail,
           ...(failStatus !== undefined ? { status: failStatus } : {}),
           ...(identity !== undefined ? { identity } : {}),
           ...(keptVersion !== undefined ? { keptVersion } : {}),
@@ -647,7 +725,12 @@ export interface SoulInjectionStats {
   volatileCounts: { injected: number; skipped: number };
   failReasons: Record<FailReason, number> | null;
   serverRenderOnly: number;
-  pairs: { matched: number; charMismatch: number };
+  /**
+   * A5 复核（判据6）：chars 对账只认「同定义 + 同轮次」的样本。
+   * charsVerified = 真的有可比重合轮次的会话数；charsUnverified = 有召回尾巴、但插件没报
+   * personaChars（旧插件）或轮次对不上的会话数 —— 后者不是失败，只是没有证据。
+   */
+  pairs: { matched: number; charMismatch: number; charsVerified: number; charsUnverified: number };
   /** 对账档位（A3）：turn（同轮次）→ hash（卡文本 SHA-256 相等）→ chars（只比长度）。 */
   pairStrategy: "turn" | "hash" | "chars";
   /**
@@ -655,13 +738,40 @@ export interface SoulInjectionStats {
    * Core 不持有卡文本，不硬判「内容相等」。
    * sectionReadCount = 携带非空 card.hash 的注入行数（八位十六进制也算，不是段级）。
    * textHashMatched = 同会话中 card.hash 与召回 sessionInit.hash 逐字相等的行数；
-   * 两者定义不同（卡 hash=sha256(整卡 text)，召回 hash=sha256(material)），生产应为 0。
+   * 两者定义不同（卡 hash = sha256(卡 material)，与 soul_snapshots.content_hash 同源；召回 hash 同为 material 口径但由另一路独立写入），生产应为 0。实测：sha256(card.text) === card.textHash，而 === card.hash 为 false（A5 复核修正）。
    * 段级交付证据只能拿插件 section-read.hash 比 GET /v3/soul/card 的 identity/anchor.hash。
    */
   /** Round28：sectionCardHashCount = 带整卡 hash 的 section-read 行数（跨会话累计）。 */
-  proof: { sectionReadCount: number; textHashMatched: number; sessionsWithProof: number; sectionCardHashCount: number };
+  proof: {
+    sectionReadCount: number;
+    /**
+     * v3（判据6）：端到端口径。插件段行/绑定行里的 cardHash 命中 **Core 渲染账本**
+     * （`logs/soul-card-renders.jsonl`，soul-card-endpoint 在渲染那一刻追加 sha256(卡正文)）的次数。
+     * 命中同时钉住两件事：Core 确实渲染过这串字节、插件确实取走并注入过。
+     * 账本不在（旧部署/单测）时恒 0，读 `renders.ledger` 区分「没证据」与「没开账本」。
+     */
+    textHashMatched: number;
+    sessionsWithProof: number;
+    sectionCardHashCount: number;
+    /** v3：旧口径（段行 hash == 同会话绑定行 hash）——两边都出自插件，属自证，留作对照。 */
+    selfMatched: number;
+    renders: { ledger: boolean; rows: number; hashes: number; matched: number };
+  };
   /** v2：被测试身份过滤掉的 journal 行数（includeTest=true 时仍报真实被跳过的量）。 */
   excluded: { testRows: number };
+  /**
+   * A5（F2）：扫描面是否被预算截断。任何一项为 true，上面所有计数都只是**下界**。
+   * 旧实现把截断只写进 logger.warn，响应里看不出来 —— 面板于是把「读不全」
+   * 显示成「一切正常」，这正是本轮审查判 FAIL 的那条读数层缺陷。
+   */
+  scanTruncated: {
+    /** Core 注入 journal（logs/recall）是否因大小/行数上限被截断。 */
+    journal: boolean;
+    /** 插件证据日志是否有文件因字节预算被整个跳过。 */
+    plugin: boolean;
+    /** 被跳过的插件日志字节数（截断才有值；0 不代表没截断，要看 plugin）。 */
+    pluginBytesSkipped: number;
+  };
   /** v2：插件证据日志的 card-bound-failed 聚合（journal 关闭时也照读）。 */
   plugin: {
     path: string;
@@ -695,6 +805,8 @@ export interface SoulInjectionStats {
       cardBoundEmpty: number;
       cardBoundFailed: number;
       byReason: Record<PluginFailReason, number>;
+      /** A5（F1）：无身份行的原始失败串计数（集群级）。 */
+      byRawReason: Record<string, number>;
       lastFailureAt: string | null;
       /** Round26（r26e-a1）：无身份的清卡（集群级）。 */
       cleared: number;
@@ -704,8 +816,14 @@ export interface SoulInjectionStats {
     };
     cardBoundFailed: number;
     byReason: Record<PluginFailReason, number>;
+    /**
+     * A5（F1）：按**原始**失败串计数（bad_json / too_large / transport failure /
+     * response was not an envelope / code 500: …）。byReason 只有四个桶，生产上
+     * parse 曾独占 47 条；没有这一块，「取卡失败」只能知道是一类，不能归因。
+     */
+    byRawReason: Record<string, number>;
     lastFailureAt: string | null;
-    lastFailure: { reason: string; identity?: string; keptVersion?: number; sessionId?: string; status?: number } | null;
+    lastFailure: { reason: string; rawReason?: string; identity?: string; keptVersion?: number; sessionId?: string; status?: number } | null;
     excludedTestRows: number;
     /** Round30：默认 false；includeTest=1 时下面 testRows 才有数。 */
     includeTest: boolean;
@@ -724,6 +842,9 @@ export interface SoulInjectionStats {
    * v3（Round5）：回复侧写照聚合。usage 行是插件回合结束后补报的词面重合探针
    * （人格原文行被助手输出以 4-gram 覆盖 ≥50% 的行数 / 人格行数），
    * 只回答「注入了却完全没人用」的最坏情况，不证明因果。
+   * **A5 复核：这个口径在生产是结构性死值**——它要求助手回复逐字复述卡原文整行（4-gram 覆盖 ≥50%），
+   * 实测 40 条真实回复最好只有 7.7%、无一条达阈；`withOverlap=0` 既不能当「人格失效」的证据，
+   * 也不能当「生效」的证据。要读「回复体现」请看下面的 `embodiment`。
    */
   usage: {
     rows: number;
@@ -733,6 +854,19 @@ export interface SoulInjectionStats {
     maxOverlapPct: number;
     lastAt: string | null;
   };
+  /**
+   * v4（判据6）：**回复体现**的判读面。
+   *
+   * 与上面 `usage` 的区别（两者都留，别互换）：
+   *   - `usage` 是插件的「照抄率」口径（卡原文行 4-gram 覆盖 ≥50%），对风格卡结构上恒 0，
+   *     只能读成「没有照抄」，不能读成「没有体现」；
+   *   - `embodiment` 是 Core 侧按卡自己声明的签名短语（「」引出的那批词）算的**说话方式采纳率**，
+   *     并按账本首行时间切 before/after 做同租户对照。
+   * 读不出来时给 `status:"skipped"` + reason，不冒充 0。
+   */
+  embodiment:
+    | ({ status: "ok" } & EmbodimentResult)
+    | { status: "skipped"; reason: "no_store" | "no_signatures" | "no_ledger" | "db_error" };
   note?: "journal_disabled";
 }
 
@@ -746,11 +880,20 @@ function emptyStats(hours: number, from: string, to: string): SoulInjectionStats
     volatileCounts: { injected: 0, skipped: 0 },
     failReasons: null,
     serverRenderOnly: 0,
-    pairs: { matched: 0, charMismatch: 0 },
+    pairs: { matched: 0, charMismatch: 0, charsVerified: 0, charsUnverified: 0 },
     pairStrategy: "chars",
-    proof: { sectionReadCount: 0, textHashMatched: 0, sessionsWithProof: 0, sectionCardHashCount: 0 },
+    proof: {
+      sectionReadCount: 0,
+      textHashMatched: 0,
+      sessionsWithProof: 0,
+      sectionCardHashCount: 0,
+      selfMatched: 0,
+      renders: { ledger: false, rows: 0, hashes: 0, matched: 0 },
+    },
     excluded: { testRows: 0 },
+    scanTruncated: { journal: false, plugin: false, pluginBytesSkipped: 0 },
     usage: { rows: 0, sessions: 0, withOverlap: 0, avgOverlapPct: 0, maxOverlapPct: 0, lastAt: null },
+    embodiment: { status: "skipped", reason: "no_ledger" },
     plugin: {
       path: "",
       rows: 0,
@@ -767,6 +910,7 @@ function emptyStats(hours: number, from: string, to: string): SoulInjectionStats
       sectionReadNoSession: 0,
       cardBoundFailed: 0,
       byReason: { http_status: 0, timeout: 0, empty: 0, parse: 0, other: 0 },
+      byRawReason: {},
       lastFailureAt: null,
       lastFailure: null,
       excludedTestRows: 0,
@@ -789,6 +933,7 @@ function emptyStats(hours: number, from: string, to: string): SoulInjectionStats
         cardBoundEmpty: 0,
         cardBoundFailed: 0,
         byReason: { http_status: 0, timeout: 0, empty: 0, parse: 0, other: 0 },
+        byRawReason: {},
         lastFailureAt: null,
         cleared: 0,
         unconfiguredCleared: 0,
@@ -824,7 +969,11 @@ export async function handleSoulInjectionStatsRoute(
   let hours = DEFAULT_WINDOW_HOURS;
   if (hoursRaw !== null && hoursRaw.trim() !== "") {
     const parsed = Number(hoursRaw);
-    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > MAX_WINDOW_HOURS) {
+    // A5 复投（2026-11-20）：门槛必须卡在取整之前。旧写法只拦 parsed <= 0，于是 hours=0.5
+    // 能过校验、被 floor 成 0，接口 200 返回一个零宽窗口并把 window.hours=0 当正常读数交给
+    // 调用方（同族的 /v3/soul/scene-ledger 对 <1 直接 400 bad_hours）。现在 <1 一律 400：
+    // 空结果只能来自窗口内真的没有行，不能来自窗口宽度 0。
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > MAX_WINDOW_HOURS) {
       sendJson(res, 400, { code: 400, message: "bad_hours" });
       return true;
     }
@@ -943,6 +1092,8 @@ export async function handleSoulInjectionStatsRoute(
 
     let matched = 0;
     let charMismatch = 0;
+    let charsVerified = 0;
+    let charsUnverified = 0;
     let sessionsByTurn = 0;
     let sessionsByHash = 0;
     for (const [sessionKey, recallRows] of recallBySession) {
@@ -968,20 +1119,33 @@ export async function handleSoulInjectionStatsRoute(
       } else if (injHashes.some((hash) => recallHashes.includes(hash))) {
         sessionsByHash += 1;
       }
-      // 只比尾巴：turnChars 与 volatile chars 两侧同定义；卡侧 chars 定义不同（见下），不参与。
-      const recallTurnChars = recallRows
-        .map((row) => row.soul?.turnChars)
-        .filter((chars): chars is number => typeof chars === "number");
-      const injVolatiles = injectionRows.filter((row) => row.volatile !== undefined).map((row) => row.volatile!);
-      let mismatch = false;
-      // 卡侧 chars 不可比：注入行的 card.chars = identity+anchor 两段之和（插件只交两段），
-      // 召回行的 sessionInit.chars = 整卡（含卡尾注释与未注入块）。把两套定义直接比大小，
-      // 会让每个会话都被判成 charMismatch（A5 复核）。只有尾巴（volatile chars vs turnChars）
-      // 两侧同定义，才参与对账；卡侧不参与 chars 对账，另由 proof 单独计数（proof 不是段级/端到端证据）。
-      if (recallTurnChars.length > 0 && injVolatiles.length > 0) {
-        const volChars = injVolatiles[injVolatiles.length - 1]!.chars;
-        if (recallTurnChars.some((chars) => chars !== volChars)) mismatch = true;
+      // chars 对账（A5 复核，判据6）：只比**同一轮**、**同定义**的两个数字。
+      //   · 插件侧：volatile.personaChars = 人格尾巴段实际进 prompt 的字数；
+      //   · Core 侧：召回行 soul.turnChars = 同一串 assembleSoulTurn 文本的字数。
+      // 旧实现拿 volatile.chars（整块：记忆+场合+尾巴+状态）去比 turnChars（只尾巴），
+      // 还把「窗口内出现过任何一个不相等的尾巴」判成 mismatch —— 两边既不同定义、又不是同一轮，
+      // 生产 6/6 会话恒不等、量级差 1-17 倍（A5 复核）。
+      // 按轮次 join 后，同一轮仍不等才是真断链；没有同轮样本或插件没报 personaChars 时
+      // 记 charsUnverified（没有证据），绝不折算成 mismatch。
+      const recallCharsByTurn = new Map<number, number>();
+      for (const row of recallRows) {
+        const t = (row as { turn?: unknown }).turn;
+        const c = row.soul?.turnChars;
+        if (typeof t === "number" && typeof c === "number") recallCharsByTurn.set(t, c);
       }
+      let verified = 0;
+      let mismatch = false;
+      for (const row of injectionRows) {
+        const personaChars = row.volatile?.personaChars;
+        const t = row.turn;
+        if (typeof personaChars !== "number" || typeof t !== "number") continue;
+        const recallChars = recallCharsByTurn.get(t);
+        if (recallChars === undefined) continue;
+        verified += 1;
+        if (recallChars !== personaChars) mismatch = true;
+      }
+      if (verified > 0) charsVerified += 1;
+      else if (recallCharsByTurn.size > 0 && injectionRows.some((row) => row.volatile !== undefined)) charsUnverified += 1;
       if (mismatch) charMismatch += 1;
     }
     const pairStrategy: SoulInjectionStats["pairStrategy"] =
@@ -989,33 +1153,76 @@ export async function handleSoulInjectionStatsRoute(
     // 辅助计数面：有 card.hash 的行才计入 proof（非段级证据）；64 hex 本身不等于交付证明。
     // 旧行（无 hash / 8 hex）只落进 sectionReadCount，不报错、不进 textHashMatched。
     // 只把「同一会话里 card.hash 与 recall sessionInit.hash 逐字相等」的行记成 textHashMatched：
-    // 卡 hash = sha256(整卡 text)、召回 hash = sha256(material)，天然不同，64 hex 本身不是证据（A4 复核）。
+    // 卡 hash = sha256(卡 material)（== soul_snapshots.content_hash），召回 hash 同为 material 口径，
+    // 正常情况下应相等；不等说明两次取卡的 material 不同。正文散列是 card.textHash，别混（A5 复核修正）。
     const cardRows = injections.filter((row) => row.card !== undefined && row.card.hash !== "");
+    // v3（判据6）：端到端要两侧各出一张纸，缺一不可——
+    //   ① Core 侧：渲染账本里这一串 64 hex（证明服务端真的渲染过这些字节）；
+    //   ② 插件侧：段行/绑定行里的 cardHash（证明这些字节真的进了提示词）。
+    // 上一版只比 ②内部的两份自报值（段行 hash vs 绑定行 hash），两边都出自插件，只能算自证；
+    // 生产因此长期 textHashMatched=0（段行多数时候连 cardHash 都没有）。
+    const renders =
+      deps.cardRenderLogPath === undefined
+        ? {
+            ledger: false as const,
+            rows: 0,
+            hashes: new Set<string>(),
+            signatures: new Set<string>(),
+            firstTsMs: null as number | null,
+          }
+        : {
+            ledger: true as const,
+            // 租户隔离（A4 复核）：账本混了所有租户的渲染行，不过滤就能拿别人的行凑本租户的命中。
+            ...readCardRenderHashes(deps.cardRenderLogPath, fromDate.getTime(), {
+              ...(teamId !== undefined ? { teamId } : {}),
+              ...(userId !== undefined ? { userId } : {}),
+              agentId,
+            }),
+          };
     const proofSessions = new Set<string>();
+    // A4（r7a4）：`textHashMatched` 与 `renders.matched` 此前是同一个变量赋值两次，
+    // 生产恒等（45 = 45）——一个数被当成两条独立证据，等于只有一条证据。
+    // 现在分开：textHashMatched 数「(会话,hash) 对数」（同一字节串进过多个会话会重复计），
+    // renders.matched 数「被插件真的注入过的不同字节串条数」（去重）。两者不等才说明对账真有信息量。
+    const matchedHashes = new Set<string>();
     let textHashMatched = 0;
-    // Round28（r28c-a4）：旧证明拿「插件报的整卡 hash」比「召回行的 sessionInit.hash」，
-    // 两者分别是 sha256(整卡) 与 sha256(实际注入的 material)，定义不同，结构性永不相等——
-    // 于是唯一声称端到端的那一栏恒 0，注释还写着「相等即证明进提示词」。现在改成同定义对账：
-    // 段行自带的整卡 cardHash 必须等于同会话绑定行的 card.hash（都来自同一张卡的 textHash）。
+    for (const [sessionKey, hashes] of plugin.sectionCardHashBySession) {
+      for (const hash of hashes) {
+        if (!renders.hashes.has(hash)) continue;
+        textHashMatched += 1;
+        matchedHashes.add(hash);
+        proofSessions.add(sessionKey);
+      }
+    }
+    // 旧口径保留成对照栏：它只能说明「插件前后两次报的 hash 一致」，不构成端到端证据。
+    let selfMatched = 0;
     for (const row of cardRows) {
       if (row.sessionKey === undefined) continue;
       const sectionHashes = plugin.sectionCardHashBySession.get(row.sessionKey);
       if (sectionHashes === undefined || !sectionHashes.has(row.card!.hash)) continue;
-      textHashMatched += 1;
-      proofSessions.add(row.sessionKey);
+      selfMatched += 1;
     }
     const proof = {
       sectionReadCount: cardRows.length,
       textHashMatched,
       sectionCardHashCount: plugin.sectionCardHashCount,
       sessionsWithProof: proofSessions.size,
+      selfMatched,
+      renders: {
+        ledger: renders.ledger,
+        rows: renders.rows,
+        hashes: renders.hashes.size,
+        matched: matchedHashes.size,
+      },
     };
     // 没有注入行的会话本来就落在 serverRenderOnly 里，不重复计。
     const serverRenderOnly = recallSouls.filter(
       (row) => row.sessionKey === undefined || !injectionBySession.has(row.sessionKey),
     ).length;
-    if (scan.truncated) {
-      deps.logger?.warn?.("[soul-injection-stats] journal scan truncated (size/line cap); counts are a lower bound");
+    if (scan.truncated || plugin.truncated) {
+      deps.logger?.warn?.(
+        `[soul-injection-stats] scan truncated (journal=${String(scan.truncated)}, plugin=${String(plugin.truncated)}, skippedBytes=${String(plugin.bytesSkipped)}); counts are a lower bound`,
+      );
     }
 
     const usageSessions = new Set(usageRows.map((row) => row.sessionKey ?? ""));
@@ -1033,6 +1240,49 @@ export async function handleSoulInjectionStatsRoute(
       lastAt: usageRows.length === 0 ? null : new Date(latestTs(usageRows)).toISOString(),
     };
 
+    // v4（判据6）：回复体现。读不出 L0 / 没有签名词表时显式 skipped——
+    // 「没数据」和「没体现」是两件事，混一起就会把缺采集洗成不合格、或把不合格洗成缺采集。
+    const embodiment: SoulInjectionStats["embodiment"] = (() => {
+      if (deps.getStore === undefined) return { status: "skipped", reason: "no_store" };
+      if (renders.signatures.size === 0) return { status: "skipped", reason: "no_signatures" };
+      let store: unknown;
+      try {
+        store = deps.getStore();
+      } catch {
+        return { status: "skipped", reason: "no_store" };
+      }
+      const getter = (store as { getRawDb?: () => unknown } | null)?.getRawDb;
+      if (typeof getter !== "function") return { status: "skipped", reason: "no_store" };
+      let db: unknown;
+      try {
+        db = getter.call(store);
+      } catch {
+        return { status: "skipped", reason: "db_error" };
+      }
+      if (db === null || typeof (db as { prepare?: unknown }).prepare !== "function") {
+        return { status: "skipped", reason: "db_error" };
+      }
+      try {
+        return {
+          status: "ok",
+          ...probeEmbodiment(db as EmbodimentDb, {
+            sinceMs: fromDate.getTime(),
+            untilMs: now.getTime(),
+            signatures: renders.signatures,
+            splitAtMs: renders.firstTsMs,
+            teamId,
+            ...(userId !== undefined ? { userId } : {}),
+            agentId,
+          }),
+        };
+      } catch (err) {
+        deps.logger?.warn?.(
+          `[soul-injection-stats] embodiment probe failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return { status: "skipped", reason: "db_error" };
+      }
+    })();
+
     const data: SoulInjectionStats = {
       window: { hours, from, to },
       rows,
@@ -1046,12 +1296,18 @@ export async function handleSoulInjectionStatsRoute(
       volatileCounts,
       failReasons,
       serverRenderOnly,
-      pairs: { matched, charMismatch },
+      pairs: { matched, charMismatch, charsVerified, charsUnverified },
       pairStrategy,
       proof,
       excluded: { testRows: excludedTestRows },
+      scanTruncated: {
+        journal: scan.truncated,
+        plugin: plugin.truncated,
+        pluginBytesSkipped: plugin.bytesSkipped,
+      },
       plugin: publicPlugin(plugin),
       usage,
+      embodiment,
     };
     sendJson(res, 200, { code: 0, data });
     return true;

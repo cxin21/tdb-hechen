@@ -59,13 +59,12 @@ export interface VolatileInjectionReport {
   sessionKey: string;
   turn: number | null;
   /**
-   * chars = 本轮整块（记忆 + 场合 + 人格尾巴 + 状态段）实际 append 的字符数。
-   * personaChars = 其中人格尾巴那一段的字符数，与 Core turnChars 同定义（同一串
-   *   assembleSoulTurn 文本、同一 400 字上限）。两者不可互换：旧代码与运行手册曾断言
-   *   「volatile.chars 与 turnChars 同定义」，实测 6/6 会话不等、量级差 1-17 倍（A5 复核），
-   *   因此 chars 对账必须读 personaChars；缺这个键（旧插件）时该会话不参与 chars 对账。
+   * chars = 本轮整块（记忆 + 场合 + 性格 + 情绪 + 状态段）实际 append 的字符数。
+   * 与人格尾巴无关：那个 400 字尾巴自 2026-11-27（用户 m01596）起不再注入，
+   * 原先用来拆分的 personaChars 也随之删掉——它已经没有任何产生者，留着只会
+   * 让 Core 的去向对账读到一个永远不存在的键。
    */
-  volatile: { chars: number; hash: string; skipped: boolean; personaChars?: number };
+  volatile: { chars: number; hash: string; skipped: boolean };
 }
 
 /**
@@ -89,8 +88,6 @@ export interface VolatileBlockResult {
     stateDropped?: string;
     /** 状态里被裁掉的行数（部分丢弃时才有）。 */
     droppedStateLines?: number;
-    /** 人格尾巴段实际进 prompt 的字符数（整段被裁则为 0）。与 Core turnChars 同定义。 */
-    personaChars?: number;
   };
 }
 
@@ -119,6 +116,13 @@ export interface VolatileDeps {
    * session is already bound (the picker returns before creating any timer).
    */
   ensureIdentity?: (agent: unknown, signal?: unknown) => Promise<void>;
+  /**
+   * A5（F8）：本轮 append 用的是哪个身份三元组（team/user/agent）。缺它时 turn-append /
+   * turn-skip 两类行在租户级 stats 里无处归属，只能沉进 noIdentityRows —— 实测 102 行
+   * turn-append 全部没有 identity，而 card-bound 85/85 都有，于是「回写账本」那一环
+   * 在统计面上不可归因。同步、纯读，返回空串/undefined 时照旧不写该字段。
+   */
+  identityOf?: (sessionId: string) => string | undefined;
   log?: LoggerLike;
   now?: () => number;
 }
@@ -309,13 +313,28 @@ export function installVolatile(ctx: AgememContext, deps: VolatileDeps): () => v
           return decision;
         }
         const turnText = claim.text;
-        if (turnText === '') return decision;
+        // 四个失败出口都落一行 turn-drop（2026-11-27，用户 m01704/m01874）。
+        // 静默 fail-open 的代价是「没发生」与「每轮都在坏」在日志里同形。
+        if (turnText === '') {
+          recordInjection(deps.injectionLog, {
+            event: 'turn-drop',
+            sessionId: scope,
+            turn: turnNumber ?? null,
+            reason: 'no-turn-text',
+            chars: 0,
+          });
+          return decision;
+        }
         // Identity first: the recall below must use the session's bound triple.
         // ensureIdentity is a no-op (and allocation-free) once bound or when the
         // picker is off, so this costs nothing on the steady-state turn.
         if (deps.ensureIdentity !== undefined) {
           await withTimeout(deps.ensureIdentity(payload?.agent, payload?.signal), deps.timeoutMs);
         }
+        // A5（F8）：身份先落一次，两类 volatile 行都带上它，stats 才能按租户归属。
+        const identityValue = deps.identityOf?.(scope);
+        const identityFields =
+          identityValue === undefined || identityValue.trim() === '' ? {} : { identity: identityValue.trim() };
         const block = await withTimeout(deps.getBlock(turnText, { turn: payload?.turn, sessionId: scope }), deps.timeoutMs);
         const text = typeof block === 'string' ? block.trim() : (block?.text ?? '').trim();
         // §8：把状态证据带进注入日志——跳过与追加都记，否则「这轮到底带没带状态」无据可查。
@@ -334,12 +353,32 @@ export function installVolatile(ctx: AgememContext, deps: VolatileDeps): () => v
                 ...(audit.injectedStateLines === undefined ? {} : { injectedStateLines: audit.injectedStateLines }),
                 ...(audit.stateDropped === undefined ? {} : { stateDropped: audit.stateDropped }),
                 ...(audit.droppedStateLines === undefined ? {} : { droppedStateLines: audit.droppedStateLines }),
-                ...(audit.personaChars === undefined ? {} : { personaChars: audit.personaChars }),
               };
-        if (text === '') return decision;
+        if (text === '') {
+          recordInjection(deps.injectionLog, {
+            event: 'turn-drop',
+            sessionId: scope,
+            turn: turnNumber ?? null,
+            reason: 'empty-block',
+            chars: 0,
+            ...identityFields,
+          });
+          return decision;
+        }
         // Line-aware clamp: never cut a memory entry in the middle of its text.
         const clamped = clampBlockByLines(text, maxChars);
-        if (clamped === '') return decision;
+        if (clamped === '') {
+          recordInjection(deps.injectionLog, {
+            event: 'turn-drop',
+            sessionId: scope,
+            turn: turnNumber ?? null,
+            reason: 'empty-after-clamp',
+            chars: 0,
+            ...identityFields,
+            ...auditFields,
+          });
+          return decision;
+        }
         const blockHash = fnv1aHex(clamped);
 
         if (turnNumber === undefined) {
@@ -364,6 +403,7 @@ export function installVolatile(ctx: AgememContext, deps: VolatileDeps): () => v
             turn: turnNumber ?? null,
             hash: blockHash,
             chars: 0,
+            ...identityFields,
             ...auditFields,
             // 跳过 = 这一轮什么都没追加。状态行数必须归零，否则日志里
             // 「跳过」带着 injectedStateLines>0，和真注入分不开。
@@ -395,8 +435,6 @@ export function installVolatile(ctx: AgememContext, deps: VolatileDeps): () => v
             chars: clamped.length,
             hash: blockHash,
             skipped: false,
-            // 只在与 Core turnChars 同定义时才上报：整块被裁到切掉尾巴时如实报 0。
-            ...(audit?.personaChars === undefined ? {} : { personaChars: audit.personaChars }),
           },
         });
         recordInjection(deps.injectionLog, {
@@ -405,11 +443,24 @@ export function installVolatile(ctx: AgememContext, deps: VolatileDeps): () => v
           turn: turnNumber ?? null,
           hash: blockHash,
           chars: clamped.length,
+          ...identityFields,
           ...auditFields,
         });
         return { ...decision, messages: [...messages, message] };
       } catch (error) {
         deps.log?.warn?.('agemem: volatile block skipped', error);
+        // 抛错/超时也是「这一轮没注入」，必须留痕（reason 带首行摘要，不带堆栈）。
+        try {
+          recordInjection(deps.injectionLog, {
+            event: 'turn-drop',
+            sessionId: agentKey(payload?.agent as any),
+            turn: numericTurn(payload?.turn) ?? null,
+            reason: 'threw: ' + (error instanceof Error ? error.message.split('\n')[0] : String(error)).slice(0, 160),
+            chars: 0,
+          });
+        } catch {
+          // 证据落盘失败不能反过来影响这一轮对话。
+        }
         return decision;
       }
     },

@@ -1,4 +1,4 @@
-import { proofSummary, unattributedRows } from '../../lib/soul-injection-summary';
+import { proofSummary, rawReasonRows, truncationSummary, unattributedRows } from '../../lib/soul-injection-summary';
 /**
  * InjectionHealthBar —— 「注入健康」只读状态条（P0-D，task-17）。
  *
@@ -79,6 +79,11 @@ function failDetailText(data: SoulInjectionStatsPayload): string {
   if (data.pairs.matched > 0 && data.pairs.charMismatch > 0) {
     parts.push(`char_mismatch ${data.pairs.charMismatch}/${data.pairs.matched}`);
   }
+  // A5r3：四桶只说「是一类」，说不出是哪一种。原始串按次数降序补齐，
+  // 否则 parse 47 条永远只能显示成一个 parse 计数（a5r3 判 FAIL 的那条）。
+  for (const row of rawReasonRows(data.plugin?.byRawReason)) {
+    parts.push(`${row.raw} ${row.count}`);
+  }
   return parts.join(' · ');
 }
 
@@ -153,6 +158,20 @@ export function InjectionHealthBar({
    * 窗口内 volatile 计数（injected / skipped）。旧 Core 没有这个字段、或字段不是有限数时
    * 视为「该字段无数据」：整段不渲染——不冒充 0，也不让 NaN/undefined 漏到屏幕上。
    */
+  /**
+   * A5r3：扫描面是否被截断。任一为 true，上面所有计数都只是**下界**——
+   * 这段必须在场，否则面板会把「日志读不全」显示成「一切正常」
+   * （这正是本轮 a5 判 FAIL 的读数层缺陷）。缺键即旧 Core：不渲染，不冒充「没截断」。
+   */
+  const truncated = truncationSummary(data?.scanTruncated);
+
+  /**
+   * A5r3：本租户最后一次失败的归因。只有 reason 才算归因：
+   * lastFailure 为 null 且 lastFailureAt 为 null 时只是「窗口内没有失败」，不渲染。
+   */
+  const lastFailure = data?.plugin?.lastFailure ?? null;
+  const lastFailureAt = data?.plugin?.lastFailureAt ?? null;
+
   const volatileCounts =
     data &&
     data.volatileCounts &&
@@ -218,6 +237,37 @@ export function InjectionHealthBar({
                   defaultValue: '对账命中 {{matched}}/{{total}} 会话',
                 })}`
             : null}
+        </span>
+      ) : null}
+
+      {/* A5r3：截断徽标不挂在 ok/degraded 分支上——「日志读不全」时状态可能仍是 ok，
+          那正是最该说明「这些数字只是下界」的时刻。 */}
+      {truncated?.truncated ? (
+        <span
+          className="_soul-health-meta"
+          title={
+            truncated.plugin && truncated.pluginBytesSkipped > 0
+              ? `${t('soul.health.truncatedBytes', {
+                  bytes: truncated.pluginBytesSkipped,
+                  defaultValue: '插件日志被跳过 {{bytes}} 字节',
+                })}`
+              : undefined
+          }
+        >
+          {t('soul.health.truncated', { defaultValue: '扫描被截断：以上计数只是下界' })}
+        </span>
+      ) : null}
+
+      {/* A5r3：最后一次失败的归因（reason / rawReason / identity）。比总计数有用——
+          「11 次 parse」说不出是哪一种，rawReason 才说得出。 */}
+      {lastFailure ? (
+        <span className="_soul-health-fail" title={lastFailure.identity ?? undefined}>
+          {t('soul.health.lastFailure', {
+            reason: lastFailure.reason,
+            raw: lastFailure.rawReason ?? '',
+            time: lastFailureAt ? ` · ${relativeTime(lastFailureAt, i18n.language || 'zh-CN')}` : '',
+            defaultValue: '最近失败：{{reason}} {{raw}}{{time}}',
+          })}
         </span>
       ) : null}
 

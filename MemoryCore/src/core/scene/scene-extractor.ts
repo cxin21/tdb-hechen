@@ -16,6 +16,7 @@
  *   5. Parse LLM text output for out-of-band persona update signals
  */
 
+import { join } from "node:path";
 import { requireLlmRunner } from "../llm-runner-guard.js";
 import { CheckpointManager } from "../../utils/checkpoint.js";
 import { BackupManager } from "../../utils/backup.js";
@@ -25,7 +26,9 @@ import { parseSceneBlock } from "../scene/scene-format.js";
 import { generateSceneNavigation, stripSceneNavigation } from "../scene/scene-navigation.js";
 import { normalizeSceneFilenames } from "./filename-normalizer.js";
 import { SceneGovernor } from "./scene-governor.js";
-import { applyStructuredForm } from "./scene-structured.js";
+import { applyStructuredFormDetailed } from "./scene-structured.js";
+import { appendSceneCompaction } from "./scene-compaction-ledger.js";
+import { appendTagSnapshot, readLatestKeywordsByBlock } from "./scene-tag-ledger.js";
 import type { MemoryPromptMode, SceneGovernanceConfig } from "../../config.js";
 import { buildSceneExtractionPrompt } from "../prompts/scene-extraction.js";
 import { report } from "../report/reporter.js";
@@ -486,8 +489,15 @@ export class SceneExtractor {
     if (this.l2Form?.structured === true) {
       const formStartMs = Date.now();
       const maxBlockBytes = this.l2Form.maxBlockBytes ?? 4096;
+      const compactionLogPath = join(this.dataDir, "logs", "scene-compaction.jsonl");
+      // 判据4「标签净增长」的计量对象：META keywords（无历史 ⇒ 这里补 append-only 快照）。
+      const tagLogPath = join(this.dataDir, "logs", "scene-tag-ledger.jsonl");
+      const latestKeywords = readLatestKeywordsByBlock(tagLogPath);
+      let tagSnapshots = 0;
       let rewritten = 0;
       let formFailed = 0;
+      let droppedClaims = 0;
+      let droppedEvents = 0;
       try {
         let formNames: string[];
         if (this.storage) {
@@ -507,11 +517,38 @@ export class SceneExtractor {
               raw = await fs.default.readFile(path.default.join(this.dataDir, "scene_blocks", name), "utf-8");
             }
             if (!raw || raw.trim().length === 0 || raw.trim() === "[DELETED]") continue;
-            const next = applyStructuredForm({
+            // 关键词集合变了才落快照：避免每轮刷同样的行。
+            const kws = parseSceneBlock(raw, name).meta.keywords ?? [];
+            const prevKws = latestKeywords.get(name) ?? [];
+            const changed = kws.length !== prevKws.length || kws.some((k: string, i: number) => k !== prevKws[i]);
+            if (changed) {
+              appendTagSnapshot(tagLogPath, { ts: new Date().toISOString(), block: name, keywords: kws });
+              latestKeywords.set(name, kws);
+              tagSnapshots++;
+            }
+            const formed = applyStructuredFormDetailed({
               raw,
               previousRaw: preExtractContent.get(name) ?? null,
               maxBlockBytes,
             });
+            // 压缩代价必须留证：贴上限静默丢曾经完全不可观测（A3 攻击点 5）。
+            if (formed.droppedClaims > 0 || formed.droppedEvents > 0) {
+              droppedClaims += formed.droppedClaims;
+              droppedEvents += formed.droppedEvents;
+              appendSceneCompaction(compactionLogPath, {
+                ts: new Date().toISOString(),
+                block: name,
+                maxBlockBytes,
+                droppedClaims: formed.droppedClaims,
+                droppedEvents: formed.droppedEvents,
+                droppedClaimTexts: formed.droppedClaimTexts,
+                droppedEventLines: formed.droppedEventLines,
+              });
+              this.logger?.warn(
+                `${TAG} extract() structured form dropped content in ${name}: claims=${formed.droppedClaims}, events=${formed.droppedEvents}, maxBlockBytes=${maxBlockBytes} (ledger: ${compactionLogPath})`,
+              );
+            }
+            const next = formed.text;
             if (next === raw) continue;
             if (this.storage) {
               await this.storage.writeFile(`${StoragePaths.sceneBlocksDir}${name}`, next);
@@ -535,7 +572,7 @@ export class SceneExtractor {
         );
       }
       this.logger?.info(
-        `${TAG} extract() structured form: rewritten=${rewritten}, failed=${formFailed}, maxBlockBytes=${maxBlockBytes} (${Date.now() - formStartMs}ms)`,
+        `${TAG} extract() structured form: rewritten=${rewritten}, failed=${formFailed}, droppedClaims=${droppedClaims}, droppedEvents=${droppedEvents}, tagSnapshots=${tagSnapshots}, maxBlockBytes=${maxBlockBytes} (${Date.now() - formStartMs}ms)`,
       );
     }
 

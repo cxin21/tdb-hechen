@@ -62,9 +62,11 @@ export interface ExtractionSettingsOverride {
   atomicityRewrite?: boolean;
   /** A3：命中 AI 自述形态的记忆写 metadata.actor="agent"（缺省 false）。 */
   actorTagging?: boolean;
-  /** B4：入库前 embedding 前置门槛（cos ≥ minCos 才进 LLM 判重；缺省关）。 */
+  /** B4：入库前 embedding 前置门槛（cos ≥ minCos 才进 LLM 判重；缺省**开**）。 */
   dedupPrefilter?: { enabled?: boolean; minCos?: number };
-  /** A2：多事实抽取块开关（关闭即 prompt 不再付 facts 的 token；缺省 false）。 */
+  /** r7a3 F1：同批近重复预筛（缺省**开**；enabled=false 退回旧行为，minCos 缺省 0.95）。 */
+  intraBatch?: { enabled?: boolean; minCos?: number };
+  /** A2：多事实抽取块开关（关闭即 prompt 不再付 facts 的 token；缺省**开**，includeTriples 同开）。 */
   facts?: { enabled?: boolean; maxFacts?: number; includeTriples?: boolean };
 }
 /**

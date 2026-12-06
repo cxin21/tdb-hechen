@@ -364,7 +364,7 @@ tail -n 5 ~/.dsh/agemem/outbox.dead.jsonl
 | 429 / 5xx | 有 HTTP status | 退避重试到 `maxAttempts` | **拿到响应就不重试** | L0 `l0-http`；skill `skill-feed-http` |
 | HTTP 200 但 body `code≠0` | 已答但业务拒绝 | 判失败、不重试 | 判失败、不重试 | `business-rejected` |
 | 传输层断连（`ECONNRESET` / `fetch failed`） | 无 status，reason 以 `transport failure:` 开头 | **只多试 1 次**，仍失败即死信 | 仅**第 0 片**可重试（服务端没见到） | `transport-reset` |
-| 本地超时 / abort | 无 status，reason 以 `timed out after` 开头 | 不重试（大半已送达） | 仅第 0 片可重试 | `l0-timeout` |
+| 本地超时 / abort | 无 status，reason 以 `timed out after` 开头 | **只多试 1 次**（2026-11-24 A23：写回有独立 `writeback.timeoutMs`=25000，超时已不是「大半已送达」而是真卡住；服务端 10 分钟去重窗口保证重放不翻倍） | 仅第 0 片可重试 | `l0-timeout` |
 | 退避次数耗尽 | `attempts ≥ maxAttempts` | 死信 | 死信 | `attempts-exhausted` |
 | payload 里没有消息 | — | 死信 | 死信 | `empty-payload` |
 
@@ -376,7 +376,7 @@ tail -n 5 ~/.dsh/agemem/outbox.dead.jsonl
 | `l0-http` | L0 | 拿到 HTTP 响应且非 401/403（4xx 的首次失败，或 429/5xx 重试耗尽后的最后一次） |
 | `skill-feed-http` | skill | 拿到**任何** HTTP 响应（skill 拿到响应一律不重试）。README 把这条语义叫 `skill-feed-no-retry-on-response`——**同一行为的不同命名**，搜日志/文档案时两个词都试 |
 | `transport-reset` | L0 | 断连（`ECONNRESET` / `fetch failed`），重试 1 次后仍失败 |
-| `l0-timeout` | L0 | 本地超时 / abort，不重试 |
+| `l0-timeout` | L0 | 本地超时 / abort（`writeback.timeoutMs` 用尽），重试 1 次后仍失败 |
 | `business-rejected` | 两条链路 | HTTP 200 + body `code≠0`（已送达但被业务拒绝，**不是**网络失败） |
 | `empty-payload` | 两条链路 | 没有可写消息 |
 | `attempts-exhausted` | outbox 兜底 | 重试耗尽且调用方没给 class |
@@ -384,7 +384,7 @@ tail -n 5 ~/.dsh/agemem/outbox.dead.jsonl
 
 `reason` 里出现的 `delivery rejected` 只是**兜底文案**（失败时没有更细 reason 才用它），不是 class——类名永远看 `reasonClass`。
 
-修法：`auth` / `l0-http` 的 4xx 先按 §6.1 修 key 与 header；`transport-reset` 确认 core 可达（`curl /health`，§1.1）并看 `writeback.maxRequestBytes` 是否撞了 1 MiB 线；`l0-timeout` 调大 `volatile.recallTimeoutMs` 之外的写回超时并承认「这一轮可能已落地」；`business-rejected` 去 core 日志看 body 里的 `code`（业务拒绝不该重放）；改完**手动重新入队**（`outbox.ts` 的设计是「已在死信里的 key 不会自动回到队列」，日志会打 `outbox kept an already dead-lettered key out of the queue (requeue it explicitly)`）。skill 侧被服务端拒绝时**不要重放**：L2 buffer 无去重（唯一的幂等是入口指纹环，见 production-profile §2.1），日志文案会直说「a replay would double-count the turn」。
+修法：`auth` / `l0-http` 的 4xx 先按 §6.1 修 key 与 header；`transport-reset` 确认 core 可达（`curl /health`，§1.1）并看 `writeback.maxRequestBytes` 是否撞了 1 MiB 线；`l0-timeout` 先看 `writeback.timeoutMs`（缺省 25000，不再和 `server.requestTimeoutMs`=10000 共用；写回会排在冷 extractor 后面，实测撞过一次 19880ms）；确认不是 core 卡死就重放到 `/v3/conversation/add`——服务端 10 分钟窗口内按 session+role+content 去重，重放不会翻倍；`business-rejected` 去 core 日志看 body 里的 `code`（业务拒绝不该重放）；改完**手动重新入队**（`outbox.ts` 的设计是「已在死信里的 key 不会自动回到队列」，日志会打 `outbox kept an already dead-lettered key out of the queue (requeue it explicitly)`）。skill 侧被服务端拒绝时**不要重放**：L2 buffer 无去重（唯一的幂等是入口指纹环，见 production-profile §2.1），日志文案会直说「a replay would double-count the turn」。
 
 ### 6.4 `memory_recall` 用不了
 

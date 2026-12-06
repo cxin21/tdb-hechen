@@ -3,7 +3,7 @@
  *
  * 验收：
  *  1) 带任务锚的长叙事（commit/issue/路径/工具名/比例/枚举）即便含「宁可…也不…」也只进 method；
- *  2) 长度按层分档（identity 90、values/relationship 110、boundary 120、narrative 160…），超档即 task_specific；
+ *  2) 长度按层分档（identity 160、values/relationship 110、boundary 120、narrative 160…），超档即 task_specific；
  *  3) 存量导入（legacy=true）豁免形态门——用户写进槽里的原话就是最高级证据；
  *  4) 红线段字数闸可收紧（redlineMaxChars），形态门先于「像不像」。
  */
@@ -12,8 +12,11 @@ import { classifyLine, evaluateCandidate, personaShape, PERSONA_SHAPE_MAX_CHARS 
 import { DEFAULT_SOUL_MAINTENANCE_CONFIG } from "../types.js";
 
 describe("personaShape：分层长度档", () => {
-  it("每层档位与实现一致（identity 90、values 110、relationship 110、boundary 120、narrative 160、voice 120）", () => {
-    expect(PERSONA_SHAPE_MAX_CHARS.identity).toBe(90);
+  // P4（2026-11-23）：identity 90 → 160。90 字只装得下自我评价，
+  // 装不下「被夸时先嘴硬，等对方笑了才承认」这种带情境与反应的人格句；
+  // 外部人格卡的每一条设定都在 100–160 字这一档。只放宽 identity，其余不变。
+  it("每层档位与实现一致（identity 160、values 110、relationship 110、boundary 120、narrative 160、voice 120）", () => {
+    expect(PERSONA_SHAPE_MAX_CHARS.identity).toBe(160);
     expect(PERSONA_SHAPE_MAX_CHARS.values).toBe(110);
     expect(PERSONA_SHAPE_MAX_CHARS.boundary).toBe(120);
     expect(PERSONA_SHAPE_MAX_CHARS.relationship).toBe(110);
@@ -22,9 +25,9 @@ describe("personaShape：分层长度档", () => {
   });
 
   it("超档 → pass=false 且 detail 报出档位", () => {
-    const r = personaShape("我".repeat(95), "identity");
+    const r = personaShape("我".repeat(165), "identity");
     expect(r.pass).toBe(false);
-    expect(r.detail).toContain("90");
+    expect(r.detail).toContain("160");
   });
 
   it("带任务锚（文件扩展名/commit/比例）→ pass=false 并报命中物", () => {

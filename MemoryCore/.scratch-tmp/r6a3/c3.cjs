@@ -1,0 +1,13 @@
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync('D:/TDB/data/vectors.db', { readOnly: true });
+const T='team-2k12lgb650', U='usr-2m7b1144d9', A='agt-2m7buribzz';
+const out={};
+const all=(sql,...p)=>{try{return d.prepare(sql).all(...p)}catch(e){return [{error:String(e.message)}]}};
+const one=(sql,...p)=>{try{return d.prepare(sql).get(...p)}catch(e){return {error:String(e.message)}}};
+out.human_rows=all('select item_id, state, valid_from, valid_to, instr(coalesce(meta_json,\'\'),\'supersededBy\')>0 sup, substr(text,1,34) t from soul_persona where team_id=? and user_id=? and agent_id=? and layer=? order by valid_from',T,U,A,'human');
+out.human_current=all('select item_id, state, valid_from, valid_to, substr(text,1,40) t from soul_persona where team_id=? and user_id=? and agent_id=? and layer=? and (valid_to is null or trim(valid_to)=\'\')',T,U,A,'human');
+out.ledger_invalidate=all('select entry_id, at, item_id, action, gate_json is null g0, substr(before_json,1,60) bj from soul_ledger where team_id=? and user_id=? and agent_id=? and action=? order by at desc limit 12',T,U,A,'invalidate');
+out.ledger_nulls=one('select count(*) c, sum(case when before_json is null then 1 else 0 end) before_null from soul_ledger where team_id=? and user_id=? and agent_id=? and action=?',T,U,A,'invalidate');
+out.persona_newest=all('select item_id, layer, state, updated_at from soul_persona where team_id=? and user_id=? and agent_id=? order by updated_at desc limit 5',T,U,A);
+out.soul_person=all('select key, display_name, merged_into, profile_record_id, watermark, updated_at from soul_person where team_id=? and user_id=? and agent_id=?',T,U,A);
+console.log(JSON.stringify(out,null,1));

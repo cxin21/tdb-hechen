@@ -6,7 +6,7 @@ import {
   type SoulCardV13Input,
 } from "../card-v13.js";
 import { assembleSoulCard, buildStructuredRelationshipFacts, readStructuredCardFacts } from "../card-service.js";
-import { CARD_READER_NOTE, seedStateFromSeeds, SEED_LABELS } from "../traits.js";
+import { seedStateFromSeeds, SEED_LABELS } from "../traits.js";
 import { seedLabelRows } from "../trait-drift.js";
 import type { PersonaItem } from "../types.js";
 import type { CoreTenant } from "../../store/types.js";
@@ -21,9 +21,11 @@ const TENANT: CoreTenant = { teamId: "t1", userId: "u1", agentId: "a1" };
 const NOW = "2026-11-10T12:00:00.000Z";
 
 function bodyOf(text: string): string {
-  const stripped = text.split("\n\n<!-- persona-card")[0] ?? "";
-  const prefix = `${CARD_READER_NOTE}\n\n`;
-  return stripped.startsWith(prefix) ? stripped.slice(prefix.length) : stripped;
+  return text.split("\n\n<!-- persona-card")[0] ?? "";
+}
+
+function blockOf(card: { blocks?: { id: string; text?: string }[] }, id: string): string {
+  return card.blocks?.find((b) => b.id === id)?.text ?? "";
 }
 
 function blockText(text: string, title: string): string | null {
@@ -98,7 +100,7 @@ describe("v13 结构化层：我们", () => {
     const us = card.blocks.find((b) => b.id === "us");
     expect(us?.source).toBe("structured");
     expect(us?.confidence).toBe("medium");
-    const text = blockText(card.text, "我们") ?? "";
+    const text = blockOf(card, "us");
     expect(text).toContain("你是这条路是我在拍板");
     expect(text).toContain("你与林夏：师父");
     expect(text).toContain("我信林夏，答应过的事会兑现。");
@@ -126,7 +128,7 @@ describe("v13 结构化层：我们", () => {
         structured: { personScoped: true, relations },
       }),
     );
-    const text = blockText(card.text, "我们") ?? "";
+    const text = blockOf(card, "us");
     for (const r of relations) expect(text).toContain(r.text);
     const us = card.blocks.find((b) => b.id === "us");
     // 关系 4 行 + human 3 行 = 7 行，既不丢关系也不越块上限。
@@ -168,7 +170,8 @@ describe("v13 结构化层：现在", () => {
     );
     const now = card.blocks.find((b) => b.id === "now");
     expect(now?.source).toBe("structured");
-    const text = blockText(card.text, "现在") ?? "";
+    // 卡面不再有「现在」段（ADR-0030 D2）：现在块只留在结构化数据里，这里核的是那一块的数据本身。
+    const text = blockOf(card, "now");
     expect(text).toContain("比基线偏沉，更活一点。");
     expect(text).toContain("心里那点憋着还在。");
     expect(text).not.toMatch(/[0-9]/u);
@@ -184,7 +187,7 @@ describe("v13 结构化层：现在", () => {
         },
       }),
     );
-    expect(blockText(near.text, "现在") ?? "").toContain("松紧和平时差不多");
+    expect(blockOf(near, "now")).toContain("松紧和平时差不多");
     const far = renderPersonaCardV13(
       baseInput({
         mood: { valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3 },
@@ -193,7 +196,7 @@ describe("v13 结构化层：现在", () => {
         },
       }),
     );
-    expect(blockText(far.text, "现在") ?? "").toContain("更活一点");
+    expect(blockOf(far, "now")).toContain("更活一点");
   });
 
   it("A1 Round26：锚段带上一档时做滞回，带边抖动不再每 tick 翻面", () => {
@@ -206,16 +209,26 @@ describe("v13 结构化层：现在", () => {
         },
       });
     const at = (valence: number, previousAnchor?: { tone?: string; energy?: string }, arousal = 0.3) =>
-      blockText(renderPersonaCardV13(mk(valence, previousAnchor, arousal)).text, "现在") ?? "";
+      blockOf(renderPersonaCardV13(mk(valence, previousAnchor, arousal)), "now");
     expect(at(0.1, { tone: "偏轻" })).toContain("比基线偏轻");
     expect(at(0.1)).toContain("比基线还算稳");
-    expect(at(0.06, { tone: "偏轻" })).toContain("比基线偏轻");
-    // Round28（r28c-a1）：带内回摆不换档。旧实现在这里回「还算稳」，于是 0.16↔0.04 抖动每 tick 翻面。
-    expect(at(-0.1, { tone: "偏轻" })).toContain("比基线偏轻");
-    expect([0.16, 0.04, 0.16, 0.04, 0.16, 0.04].map((v) => at(v, { tone: "偏轻" })).every((text) => text.includes("比基线偏轻"))).toBe(true);
+    // A2-D3：0.06 已缩回尾巴的死区（baselineToneOf 第一档 0.10），尾巴此时说「底子平静」，
+    // 卡不能还宣称偏轻——保持档只覆盖同侧且幅度未缩回死区的抖动。
+    expect(at(0.06, { tone: "偏轻" })).toContain("比基线还算稳");
+    // Round28（r28c-a1）：同侧抖动不换档。0.16↔0.04 都在偏轻一侧，一直算偏轻。
+    // A2-D3（2026-11-20）：粘性只压「同向强弱抖动」，不再连方向一起冻住——
+    // dv 落到反侧就不能继续说偏轻，否则同一份心境数据卡说偏沉、尾巴说略偏积极。
+    expect(at(-0.1, { tone: "偏轻" })).toContain("比基线还算稳");
+    // 0.12 仍 >= BAND_HOLD(0.10)，同侧强弱抖动照样保持偏轻（滞回仍然有效）。
+    expect(at(0.12, { tone: "偏轻" })).toContain("比基线偏轻");
     expect(at(-0.2, { tone: "偏轻" })).toContain("比基线偏沉");
     expect(at(0.2, { tone: "偏沉" })).toContain("比基线偏轻");
-    expect(at(0.1, { energy: "更活一点" }, 0.36)).toContain("更活一点");
+    // A2-D3 生产原形：锚句=偏沉、当前 dv=+0.12（方向已反但幅度没过进入阈）。
+    // 旧实现照抄锚句写「比基线偏沉」，同一时刻尾巴按同一份 mood 写「底子略偏积极」。现在不许反向宣称。
+    expect(at(0.12, { tone: "偏沉" })).toContain("比基线还算稳");
+    expect(at(0.12, { tone: "偏沉" })).not.toContain("比基线偏沉");
+    // 能量同口径：0.42-0.30=0.12 >= BAND_HOLD(0.10) 保持「更活一点」；0.36 的 0.06 缩回死区则回「差不多」。
+    expect(at(0.1, { energy: "更活一点" }, 0.42)).toContain("更活一点");
     expect(at(0.1, undefined, 0.36)).toContain("松紧和平时差不多");
   });
 
@@ -235,7 +248,7 @@ describe("v13 结构化层：现在", () => {
         },
       }),
     );
-    const text = blockText(card.text, "现在") ?? "";
+    const text = blockOf(card, "now");
     expect(text).toContain("手上在做：把 v13 阶段 2 接完");
     expect(text).toContain("还欠着：缺 mood_state 的读面");
     expect(text).toContain("下一步：人格卡 v13 阶段 2");
@@ -248,7 +261,7 @@ describe("v13 结构化层：现在", () => {
         },
       }),
     );
-    const blockedText = blockText(blockedOnly.text, "现在") ?? "";
+    const blockedText = blockOf(blockedOnly, "now");
     expect(blockedText).toContain("卡在：门禁收口（等用户拍板）");
     expect(blockedOnly.warnings).toContain("missing_working_state");
   });
@@ -258,7 +271,7 @@ describe("v13 结构化层：现在", () => {
       baseInput({ mood: { valence: 0.2, arousal: 0.35, baselineValence: 0, baselineArousal: 0.3 } }),
     );
     expect(card.warnings).toContain("missing_working_state");
-    const text = blockText(card.text, "现在") ?? "";
+    const text = blockOf(card, "now");
     expect(text).not.toContain("暂无");
     expect(text).not.toContain("没有目标");
   });
@@ -385,7 +398,7 @@ describe("v13 结构化层：组装接线", () => {
         },
       }),
     );
-    const text = blockText(card.text, "现在") ?? "";
+    const text = blockOf(card, "now");
     expect(text).toContain("手上在做：把结构化层接进卡（11-07 到期）");
     expect(text).not.toContain("在做：在做：");
     expect(text.split("手上在做：").length - 1).toBe(1);
@@ -399,7 +412,7 @@ describe("v13 结构化层：组装接线", () => {
         },
       }),
     );
-    const compositeText = blockText(composite.text, "现在") ?? "";
+    const compositeText = blockOf(composite, "now");
     expect(compositeText).toContain("手上在做：把 A 做完");
     expect(compositeText).not.toContain("欠着：B、C");
   });
@@ -418,10 +431,12 @@ describe("v13 结构化层：组装接线", () => {
     expect(us?.evidenceIds).toEqual(expect.arrayContaining(["ev-rel", "ev-st1"]));
     expect(now?.source).toBe("structured");
     expect(now?.evidenceIds).toEqual(expect.arrayContaining(["ev-m1", "ev-g2"]));
+    expect(blockOf(card, "us")).toContain("你与林夏：师父");
+    expect(blockOf(card, "us")).toContain("我信林夏");
+    expect(blockOf(card, "now")).toContain("手上在做：把结构化层接进卡");
+    expect(blockOf(card, "now")).toContain("比基线");
+    // 进卡面的只有关系那一段（who/relation/redline 三段），「现在」不进卡。
     expect(card.text).toContain("你与林夏：师父");
-    expect(card.text).toContain("我信林夏");
-    expect(card.text).toContain("手上在做：把结构化层接进卡");
-    expect(card.text).toContain("比基线");
     expect(card.warnings).not.toContain("missing_person_state");
     expect(card.warnings).not.toContain("missing_working_state");
   });
@@ -538,7 +553,7 @@ describe("v13 结构化心境：过期不渲染（A2 复核）", () => {
         },
       }),
     );
-    expect(stale.text).not.toContain("平静");
+    expect(blockOf(stale, "now")).not.toContain("平静");
     const aged = renderPersonaCardV13(
       baseInput({
         structured: {
@@ -546,7 +561,7 @@ describe("v13 结构化心境：过期不渲染（A2 复核）", () => {
         },
       }),
     );
-    expect(aged.text).not.toContain("不安");
+    expect(blockOf(aged, "now")).not.toContain("不安");
     const fresh = renderPersonaCardV13(
       baseInput({
         structured: {
@@ -554,6 +569,6 @@ describe("v13 结构化心境：过期不渲染（A2 复核）", () => {
         },
       }),
     );
-    expect(fresh.text).toContain("平静");
+    expect(blockOf(fresh, "now")).toContain("平静");
   });
 });

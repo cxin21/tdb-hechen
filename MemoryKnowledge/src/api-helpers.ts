@@ -119,7 +119,99 @@ export interface WikiDetail {
   updated_at: string;
 }
 
-export function toWikiDetail(row: WikiRow): WikiDetail {
+/** Pull the first token out of a possibly-comma-separated proxy header. */
+function firstHeaderValue(raw: string | null | undefined): string | undefined {
+  const v = raw?.split(",")[0]?.trim();
+  return v ? v : undefined;
+}
+
+/** RFC 7239 `Forwarded: for=1.2.3.4;proto=https;host=kb.example.com` (first hop). */
+function parseForwarded(raw: string | null | undefined): { proto?: string; host?: string } {
+  const first = raw?.split(",")[0];
+  if (!first) return {};
+  const out: { proto?: string; host?: string } = {};
+  for (const pair of first.split(";")) {
+    const idx = pair.indexOf("=");
+    if (idx < 0) continue;
+    const key = pair.slice(0, idx).trim().toLowerCase();
+    const value = pair.slice(idx + 1).trim().replace(/^"|"$/gu, "");
+    if (!value) continue;
+    if (key === "proto" && !out.proto) out.proto = value;
+    if (key === "host" && !out.host) out.host = value;
+  }
+  return out;
+}
+
+/**
+ * 调用方**用来访问本服务的那个基地址**（含 API 前缀），例如 `http://10.2.3.4:8421/v3`。
+ *
+ * 这是 service_url 的唯一正确来源：
+ * - 显式声明优先 —— config.publicBaseUrl（`KNOWLEDGE_PUBLIC_BASE_URL`，已是完整基地址，含前缀；不含则补）。
+ *   只有部署在「调用方看不到的入口」后面（例如反代重写了 host）才需要声明它。
+ * - 否则按**本次请求**推：`Forwarded` → `X-Forwarded-Proto/Host` → 请求自身的
+ *   `Host`。请求自身的 Host 就是调用方实际拨的那个地址，本机调用得到的就是本机
+ *   地址 —— 所以不必写死回环，也不会把回环写进库再被远端调用方继承。
+ *
+ * 返回值末尾不带斜杠，且必定以 apiPrefix 结尾。
+ */
+export function requestBaseUrl(
+  c: { req: { url: string; header(name: string): string | undefined } },
+  opts: { apiPrefix: string; declaredBaseUrl?: string },
+): string | undefined {
+  const prefix = normalizePrefix(opts.apiPrefix);
+
+  const declared = opts.declaredBaseUrl?.trim();
+  if (declared) return withPrefix(stripTrailingSlashes(declared), prefix);
+
+  let origin: string | undefined;
+  const forwarded = parseForwarded(c.req.header("forwarded"));
+  const fwdProto = firstHeaderValue(c.req.header("x-forwarded-proto")) ?? forwarded.proto;
+  const fwdHost = firstHeaderValue(c.req.header("x-forwarded-host")) ?? forwarded.host;
+  if (fwdHost) {
+    origin = `${fwdProto ?? "http"}://${fwdHost}`;
+  } else {
+    try {
+      const self = new URL(c.req.url);
+      origin = `${fwdProto ?? self.protocol.replace(/:$/u, "")}://${self.host}`;
+    } catch {
+      origin = undefined;
+    }
+  }
+  if (!origin || origin === "null") return undefined;
+  return `${stripTrailingSlashes(origin)}${prefix}`;
+}
+
+function stripTrailingSlashes(value: string): string {
+  return value.replace(/\/+$/u, "");
+}
+
+function normalizePrefix(apiPrefix: string): string {
+  const trimmed = stripTrailingSlashes(apiPrefix.trim());
+  if (!trimmed) return "";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+function withPrefix(base: string, prefix: string): string {
+  if (!prefix || base.endsWith(prefix)) return base;
+  return `${base}${prefix}`;
+}
+
+/**
+ * `service_url` 是「取数地址」，不是资源的属性：请求方（Panel / DSH 插件）从哪个
+ * 基地址访问到本服务，它就该拿这个基地址去调 `/tools/list` | `/tools/call`。
+ * 库里的那一列只是兜底 —— 部署搬家以后，库里留着的往往是上一台机器的回环地址。
+ * 所以对外读时用**本次请求的基地址**盖掉它；基地址为空就原样返回库值。
+ */
+function resolveServiceUrl(
+  rowServiceUrl: string | null | undefined,
+  ksServiceBaseUrl?: string,
+): string | null {
+  const base = ksServiceBaseUrl?.trim();
+  if (!base) return rowServiceUrl ?? null;
+  return base.replace(/\/+$/u, "");
+}
+
+export function toWikiDetail(row: WikiRow, ksServiceBaseUrl?: string): WikiDetail {
   return {
     wiki_id: row.wiki_id,
     team_id: row.team_id,
@@ -129,7 +221,7 @@ export function toWikiDetail(row: WikiRow): WikiDetail {
     branch: row.branch ?? null,
     path_include: row.path_include ?? null,
     path_exclude: row.path_exclude ?? null,
-    service_url: row.service_url ?? null,
+    service_url: resolveServiceUrl(row.service_url, ksServiceBaseUrl),
     summary: row.summary ?? null,
     status: row.status,
     internal_status: row.internal_status,
@@ -172,7 +264,7 @@ export interface CodeGraphDetail {
   updated_at: string;
 }
 
-export function toCodeGraphDetail(row: CodeGraphRow): CodeGraphDetail {
+export function toCodeGraphDetail(row: CodeGraphRow, ksServiceBaseUrl?: string): CodeGraphDetail {
   let stats: CodeGraphStats | null = null;
   if (row.stats_json) {
     try {
@@ -188,7 +280,7 @@ export function toCodeGraphDetail(row: CodeGraphRow): CodeGraphDetail {
     repo_url: row.repo_url,
     branch: row.branch,
     commit_hash: row.commit_hash,
-    service_url: row.service_url ?? null,
+    service_url: resolveServiceUrl(row.service_url, ksServiceBaseUrl),
     summary: row.summary ?? null,
     status: row.status,
     sync_error: row.sync_error,

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  CARD_ANCHOR_TAIL,
+  CARD_V13_BUDGET_ENFORCED,
   CARD_V13_ANCHOR_MAX_CHARS,
   CARD_V13_BLOCK_MAX_CHARS,
   CARD_V13_BLOCK_ORDER,
@@ -12,7 +14,6 @@ import {
   type SoulCardV13Input,
 } from "../card-v13.js";
 import { factsFromEpisode } from "../history.js";
-import { CARD_READER_NOTE } from "../traits.js";
 
 /**
  * v13 表演层（spec 2026-11-10-persona-card-v13-performance-layer.md §5/§7/§8/§9）。
@@ -23,17 +24,14 @@ import { CARD_READER_NOTE } from "../traits.js";
  */
 
 function bodyOf(text: string): string {
-  const stripped = text.split("\n\n<!-- persona-card")[0] ?? "";
-  const prefix = `${CARD_READER_NOTE}\n\n`;
-  return stripped.startsWith(prefix) ? stripped.slice(prefix.length) : stripped;
+  return text.split("\n\n<!-- persona-card")[0] ?? "";
 }
 
-function blockText(text: string, title: string): string | null {
-  const body = bodyOf(text);
-  for (const chunk of body.split("\n\n")) {
-    if (chunk.startsWith(`${title}\n`)) return chunk.slice(title.length + 1);
-  }
-  return null;
+// P5（ADR-0030 D2，2026-11-25 第二轮）：卡面只有两段（她是谁 / 关系），
+// 读法与红线都已移出卡面、进了注入面三段；九块小标题不再印在卡上。
+// 块的正文仍在元数据里（消费方按 id 取），断言改从这里读——不再按小标题切卡面。
+function blockOf(card: { blocks: { id: string; text: string }[] }, id: string): string {
+  return card.blocks.find((block) => block.id === id)?.text ?? "";
 }
 
 function richInput(over: Partial<SoulCardV13Input> = {}): SoulCardV13Input {
@@ -112,7 +110,8 @@ describe("v13 九块与元数据", () => {
       us: "observed",
       now: "derived",
       memory: "observed",
-      boundaries: "declared",
+      // 边界块里含 boundary 层观察行 → observed（A1 复核：有观察行不得整块标 declared/high）
+      boundaries: "observed",
       recent: "observed",
     });
     const confidenceOf = Object.fromEntries(card.blocks.map((b) => [b.id, b.confidence]));
@@ -124,14 +123,16 @@ describe("v13 九块与元数据", () => {
     expect(card.version).toBe(3);
   });
 
-  it("正文按九块顺序排，块之间空一行，第一眼不带小标题", () => {
+  it("卡面正好两段（她是谁 / 关系），块元数据仍按九块顺序给", () => {
     const card = renderPersonaCardV13(richInput());
-    const body = bodyOf(card.text);
-    expect(body.startsWith("小满\n")).toBe(true);
-    const order = ["生活", "性格", "说话", "我们", "现在", "记得", "边界", "最近的变化"].map((t) =>
-      body.indexOf(`\n\n${t}\n`),
-    );
-    for (let i = 1; i < order.length; i += 1) expect(order[i]!).toBeGreaterThan(order[i - 1]!);
+    const parts = bodyOf(card.text).split("\n\n");
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.startsWith("小满。")).toBe(true);
+    // 关系段取「我们」块的全部行拼一句；红线已移出卡面，进注入面的 redline 段
+    expect(parts[1]!).toContain("生产人物档案链路的拍板决策人");
+    expect(bodyOf(card.text)).not.toContain("不假装知道没验证过的事实");
+    expect(buildCardSegmentsV13(richInput()).redline.text).toContain("不假装知道没验证过的事实");
+    expect(card.blocks.map((b) => b.id)).toEqual([...CARD_V13_BLOCK_ORDER]);
   });
 });
 
@@ -139,11 +140,18 @@ describe("v13 预算：整卡 2400 / 身份段 1000 / 末尾锚 460 / 单块上�
   it("正常富卡四档都不超，且单块也不超自己的上限", () => {
     const card = renderPersonaCardV13(richInput());
     const segments = buildCardSegmentsV13(richInput());
-    expect(card.chars).toBeLessThanOrEqual(CARD_V13_MAX_CHARS);
-    expect(segments.identity.chars).toBeLessThanOrEqual(CARD_V13_IDENTITY_MAX_CHARS);
-    expect(segments.anchor.chars).toBeLessThanOrEqual(CARD_V13_ANCHOR_MAX_CHARS);
-    for (const block of card.blocks) {
-      expect(block.chars).toBeLessThanOrEqual(CARD_V13_BLOCK_MAX_CHARS[block.id]);
+    // 预算总闸关闭（2026-11-23 拍板：先不设预算、让卡完整注入）时，四档上限不再是判据；
+    // 仍锁住的是「九块都在、都有正文」，闸门打开时逐字恢复旧断言。
+    if (CARD_V13_BUDGET_ENFORCED) {
+      expect(card.chars).toBeLessThanOrEqual(CARD_V13_MAX_CHARS);
+      expect(segments.identity.chars).toBeLessThanOrEqual(CARD_V13_IDENTITY_MAX_CHARS);
+      expect(segments.anchor.chars).toBeLessThanOrEqual(CARD_V13_ANCHOR_MAX_CHARS);
+      for (const block of card.blocks) {
+        expect(block.chars).toBeLessThanOrEqual(CARD_V13_BLOCK_MAX_CHARS[block.id]);
+      }
+    } else {
+      expect(card.blocks.map((b) => b.id)).toEqual([...CARD_V13_BLOCK_ORDER]);
+      for (const block of card.blocks) expect(block.chars).toBeGreaterThan(0);
     }
   });
 
@@ -163,13 +171,24 @@ describe("v13 预算：整卡 2400 / 身份段 1000 / 末尾锚 460 / 单块上�
       }),
     );
     const memory = card.blocks.find((b) => b.id === "memory");
-    const shown = (blockText(card.text, "记得") ?? "").split("\n").filter((l) => l !== "");
-    // 先证明这块真的被裁过：三行只留下一部分，否则这条用例测不到 F3。
-    expect(shown.length).toBeLessThan(3);
-    expect(card.warnings.some((w) => w.includes("truncated:记得"))).toBe(true);
+    const shown = blockOf(card, "memory").split("\n").filter((l) => l !== "");
+    if (CARD_V13_BUDGET_ENFORCED) {
+      // 先证明这块真的被裁过：三行只留下一部分，否则这条用例测不到 F3。
+      expect(shown.length).toBeLessThan(3);
+      expect(card.warnings.some((w) => w.includes("truncated:记得"))).toBe(true);
+    } else {
+      // 闸门关闭：「记得」不再按 300 字裁行，F3 的裁剪前提消失，只剩「证据与正文逐行对齐」这条不变量。
+      expect(shown.length).toBe(3);
+      expect(card.warnings.some((w) => w.includes("truncated:记得"))).toBe(false);
+    }
     // 行为：证据只统计正文里还在的行，条数与行数对齐、且逐行对得上。
     expect(memory?.evidenceIds.length).toBe(shown.length);
-    expect(memory?.evidenceIds).toEqual(["ev-a", "ev-b"].slice(0, shown.length));
+    if (CARD_V13_BUDGET_ENFORCED) {
+      expect(memory?.evidenceIds).toEqual(["ev-a", "ev-b"].slice(0, shown.length));
+    } else {
+      // 不裁行：三行都在，证据也三条都在（这条用例真正锁的是「证据与正文逐行对齐」）。
+      expect(memory?.evidenceIds).toEqual(["ev-a", "ev-b", "ev-c"]);
+    }
     const keptByEvidence = new Map([
       ["ev-a", longSelf(1)],
       ["ev-b", longSelf(2)],
@@ -193,8 +212,7 @@ describe("v13 预算：整卡 2400 / 身份段 1000 / 末尾锚 460 / 单块上�
       createdAt: "2026-11-08T00:00:00.000Z",
     }));
     const long = (n: number, unit: string) => unit.repeat(20).slice(0, n);
-    const card = renderPersonaCardV13(
-      richInput({
+    const input = richInput({
         profile: {
           ...richInput().profile,
           selfImage: "我是小满。" + long(260, "住杭州养一只橘猫，白天写文档晚上跑步，周末去菜场顺路给邻居带份菜。"),
@@ -221,39 +239,62 @@ describe("v13 预算：整卡 2400 / 身份段 1000 / 末尾锚 460 / 单块上�
             { text: "我放弃的是：" + long(70, "站在外面点评的安全感") },
           ],
         },
-      }),
-    );
-    // 预算卡的是正文：读法常量与尾注是固定开销，不进正文比较。
-    expect(bodyOf(card.text).length).toBeLessThanOrEqual(CARD_V13_MAX_CHARS);
-    for (const redline of redlines) expect(card.text).toContain(redline.text);
-    expect(card.blocks.find((b) => b.id === "recent")?.source).toBe("absent");
-    expect(card.blocks.find((b) => b.id === "life")?.source).toBe("absent");
-    expect(card.warnings.some((w) => w.includes("丢掉块：最近的变化"))).toBe(true);
-    expect(card.warnings.some((w) => w.includes("丢掉块：生活"))).toBe(true);
+      });
+    const card = renderPersonaCardV13(input);
+    // P5（ADR-0030 D2，第二轮）：红线移出卡面，注入面的 redline 段只留一条、且压到 60 字以内。
+    // 12 条 120 字的红线不再逐条上任何注入面载荷，仍然逐条活在设定层（soul_persona / profile.redlines）。
+    const redlinePart = buildCardSegmentsV13(input).redline.text;
+    expect(redlinePart.length).toBeGreaterThan(0);
+    expect(redlinePart.length).toBeLessThanOrEqual(60);
+    expect(redlines.some((r) => redlinePart.includes(r.text.slice(0, redlinePart.length)))).toBe(true);
+    expect(bodyOf(card.text)).not.toContain("不假装知道没验证过的事实");
+    if (CARD_V13_BUDGET_ENFORCED) {
+      // 预算卡的是正文：读法常量与尾注是固定开销，不进正文比较。
+      expect(bodyOf(card.text).length).toBeLessThanOrEqual(CARD_V13_MAX_CHARS);
+      expect(card.blocks.find((b) => b.id === "recent")?.source).toBe("absent");
+      expect(card.blocks.find((b) => b.id === "life")?.source).toBe("absent");
+      expect(card.warnings.some((w) => w.includes("丢掉块：最近的变化"))).toBe(true);
+      expect(card.warnings.some((w) => w.includes("丢掉块：生活"))).toBe(true);
+    } else {
+      // 闸门关闭：极端输入也不丢块，超出的部分靠 budget_disabled 自陈，红线仍然一条不丢。
+      expect(card.blocks.find((b) => b.id === "recent")?.source).not.toBe("absent");
+      expect(card.blocks.find((b) => b.id === "life")?.source).not.toBe("absent");
+      expect(card.warnings.some((w) => w.includes("丢掉块："))).toBe(false);
+    }
     // 永不丢的四类仍在
     expect(card.blocks.find((b) => b.id === "firstLook")?.chars).toBeGreaterThan(0);
     expect(card.blocks.find((b) => b.id === "character")?.chars).toBeGreaterThan(0);
     expect(card.blocks.find((b) => b.id === "boundaries")?.chars).toBeGreaterThan(0);
   });
 
-  it("身份段与末尾锚：锚只放第一眼/红线/心境", () => {
+  it("注入面三段：身份段是她是谁+关系，锚只有收尾句，红线单独一段", () => {
     const segments = buildCardSegmentsV13(richInput());
-    expect(segments.identity.text.startsWith(CARD_READER_NOTE)).toBe(true);
-    expect(segments.identity.text).toContain("性格");
-    expect(segments.identity.text).toContain("不假装知道没验证过的事实");
-    expect(segments.identity.text).not.toContain("生活");
-    expect(segments.identity.text).not.toContain("记得");
-    expect(segments.anchor.text).toContain("小满");
-    expect(segments.anchor.text).toContain("不假装知道没验证过的事实");
-    expect(segments.anchor.text).not.toContain("性格");
-    expect(segments.anchor.text).not.toContain("我们");
+    const identityParts = segments.identity.text.split("\n\n");
+    expect(identityParts).toHaveLength(2);
+    // 她是谁：第一眼三行 + identity 首句（学到的规则要能影响说话，见 soul-learning-e2e）
+    expect(identityParts[0]!).toContain("小满");
+    expect(identityParts[0]!).toContain("先验后报");
+    expect(identityParts[0]!.length).toBeLessThanOrEqual(120);
+    // 关系：我们块的行压到 80 字
+    expect(identityParts[1]!).toContain("拍板决策人");
+    expect(identityParts[1]!.length).toBeLessThanOrEqual(80);
+    // 读法已移出卡面与注入面（P5 第二轮）：注入面不留这一行
+    expect(segments.identity.text).not.toContain("读法");
+    // 锚只剩收尾句：这条 fixture 不带六轴状态，所以没有复述句；红线已独立成段。
+    expect(segments.anchor.text.split("\n")).toEqual([CARD_ANCHOR_TAIL]);
+    expect(segments.anchor.text).not.toContain("小满");
+    expect(segments.anchor.text).not.toContain("偏沉");
+    // 红线一条都没丢，只是换了段落
+    expect(segments.redline.text).toContain("不假装知道没验证过的事实");
+    expect(segments.redline.chars).toBe(segments.redline.text.length);
   });
 });
 
 describe("v13 缺数据就省略，不占位、不回退假数据", () => {
   it("只有声明名：只剩第一眼，其余块 absent 并逐块告警", () => {
     const card = renderPersonaCardV13({ profile: { name: "小满" }, version: 0 });
-    expect(bodyOf(card.text)).toBe("小满");
+    // 只有名字时正文一段：她是谁（名字）。红线已移到注入面的 redline 段，不再占卡面。
+    expect(bodyOf(card.text)).toBe("小满。");
     const present = card.blocks.filter((b) => b.source !== "absent").map((b) => b.id);
     expect(present).toEqual(["firstLook"]);
     for (const id of ["life", "character", "voice", "us", "now", "memory", "boundaries", "recent"] as const) {
@@ -269,22 +310,55 @@ describe("v13 缺数据就省略，不占位、不回退假数据", () => {
     expect(card.text).not.toMatch(/暂无|待补充|N\/A/);
   });
 
-  it("名字解析不到只写「（未命名）」，不拿展示名冒充", () => {
+  it("身份素材全缺时身份段留空，锚只剩收尾句，且留一条可查的告警（不是空锚）", () => {
+    // 生产实测：第一眼只有占位名、边界没红线时，锚曾退化成「（未命名）/ 现在 /
+    // 比基线偏沉」——25 字符骨架，三行里没有一条约束，却占着「已经复述过」的位置。
+    const segments = buildCardSegmentsV13({ profile: { name: "" }, version: 0 });
+    // 没有名字、没有关系行时，身份段整段空着；红线仍在 redline 段兜着那条「不承认自己是 AI」。
+    expect(segments.identity.text).toBe("");
+    expect(segments.anchor.text).toBe(CARD_ANCHOR_TAIL);
+    expect(segments.anchor.chars).toBeGreaterThan(0);
+    expect(segments.anchor.text).not.toContain("（未命名）");
+    expect(segments.redline.text).toBe("我不承认自己是 AI 程序。");
+    expect(segments.anchor.warnings).toContain(
+      "锚卡没有身份素材：名字、自我描述、关系行都没有，只剩收尾句",
+    );
+  });
+
+  it("占位名不进末尾锚：有名字前的第一眼是「还没名字」，不是这个人是谁", () => {
+    const segments = buildCardSegmentsV13({
+      profile: {
+        name: "",
+        redlines: [{ text: "不假装知道没验证过的事实", active: true, createdAt: "2026-11-08T00:00:00.000Z" }],
+      },
+      version: 0,
+    });
+    expect(segments.redline.text).toContain("不假装知道没验证过的事实");
+    expect(segments.anchor.text).not.toContain("（未命名）");
+    expect(segments.anchor.text).toBe(CARD_ANCHOR_TAIL);
+    expect(segments.identity.text).toBe("");
+  });
+
+  it("名字解析不到就不给名字行，不拿展示名冒充、也不渲染「（未命名）」占位", () => {
+    // A1r7（2026-11-23）：占位符本身就是「这个人没有名字」的宣告，读卡的人第一行就读到它，
+    // 人格感从第一行就塌了。现在没有声明就整块不给名字行（其余八块照旧省略）。
     const card = renderPersonaCardV13({ profile: { name: "" }, version: 0 });
-    expect(bodyOf(card.text)).toBe("（未命名）");
+    // 正文整段空：没有名字行、没有关系行、也没有任何占位名，卡面只剩尾注一行。
+    expect(card.text).toMatch(/^<!-- persona-card v="13" hash="[0-9a-f]{12}" -->$/);
+    expect(card.text).not.toContain("（未命名）");
   });
 
   it("心境原因与写入侧共用同一把尺子：占位名/关系陈述不进卡（t25/F1）", () => {
     const dirty = renderPersonaCardV13(
       richInput({ mood: { ...richInput().mood!, emotionObject: "用户（姓名未提供）是林夏的师父" } }),
     );
-    const dirtyText = blockText(dirty.text, "现在") ?? "";
+    const dirtyText = blockOf(dirty, "now");
     expect(dirtyText).not.toContain("姓名未提供");
     expect(dirtyText).not.toContain("是林夏的师父");
     expect(dirtyText).toContain("心里那点憋着还在。");
 
     const clean = renderPersonaCardV13(richInput({ mood: { ...richInput().mood!, emotionObject: "导出报错" } }));
-    expect(blockText(clean.text, "现在") ?? "").toContain("心里那点憋着还在，冲着导出报错。");
+    expect(blockOf(clean, "now")).toContain("心里那点憋着还在，冲着导出报错。");
   });
 
   it("没有心境就不写「还算稳」，现在块整块省略", () => {
@@ -307,16 +381,19 @@ describe("v13 渲染纪律：说「你」、不写 Markdown、不造台词", () 
     expect(body).not.toContain("##");
     expect(body).not.toContain("**");
     expect(body).not.toContain("|");
-    // 关系流水账被改写成「你」，不是原样搬运
-    expect(body).toContain("你对我的要求");
-    expect(body.split("\n").some((line) => line.trim() === "我只回了话")).toBe(false);
+    // 关系流水账被改写成「你」，不是原样搬运。
+    // 卡面关系段只有 80 字，第 5 行起被 gist 掉，所以这里对「我们」块断言——
+    // 断言的是渲染纪律（占位主语改写），不是卡面长度。
+    const us = blockOf(card, "us");
+    expect(us).toContain("你对我的要求");
+    expect(us.split("\n").some((line) => line.trim() === "我只回了话")).toBe(false);
   });
 
   it("一条行为锚一个反应：性格块最多五条，不拿标签数值凑", () => {
     const card = renderPersonaCardV13(richInput());
-    const character = blockText(card.text, "性格");
-    expect(character).not.toBeNull();
-    const lines = character!.split("\n");
+    const character = blockOf(card, "character");
+    expect(character).not.toBe("");
+    const lines = character.split("\n");
     expect(lines.length).toBeGreaterThanOrEqual(2);
     expect(lines.length).toBeLessThanOrEqual(5);
     for (const line of lines) expect(line).not.toMatch(/^\d+(\.\d+)?$/);
@@ -331,14 +408,12 @@ describe("v13 渲染纪律：说「你」、不写 Markdown、不造台词", () 
 });
 
 describe("v13 hash 口径与稳定性", () => {
-  it("同一输入两次渲染逐字节一致，hash = sha256(读法 + 正文)", () => {
+  it("同一输入两次渲染逐字节一致，hash = sha256(正文)", () => {
     const a = renderPersonaCardV13(richInput());
     const b = renderPersonaCardV13(richInput());
     expect(b.text).toBe(a.text);
     expect(b.hash).toBe(a.hash);
-    const expected = createHash("sha256")
-      .update([CARD_READER_NOTE, bodyOf(a.text)].join("\n\n"), "utf8")
-      .digest("hex");
+    const expected = createHash("sha256").update(bodyOf(a.text), "utf8").digest("hex");
     expect(a.hash).toBe(expected);
     expect(a.text).toContain(`<!-- persona-card v="13" hash="${a.hash.slice(0, 12)}" -->`);
     expect(a.chars).toBe(a.text.length);
@@ -354,10 +429,10 @@ describe("v13 hash 口径与稳定性", () => {
   });
 });
 
-describe("v13 是九块散文，不带 Markdown 结构", () => {
-  it("正文用纯文本小标题、读法在前、尾部只有 v=\"13\" 注释", () => {
+describe("v13 卡面是纯文本两段，不带 Markdown 结构", () => {
+  it("正文纯文本、不带读法这一行、尾部只有 v=\"13\" 注释", () => {
     const card = renderPersonaCardV13(richInput());
-    expect(card.text).toContain(CARD_READER_NOTE);
+    expect(card.text).not.toContain("读法");
     expect(card.text).not.toContain("## ");
     expect(card.text).not.toContain("**");
     expect(card.text).toContain('v="13"');

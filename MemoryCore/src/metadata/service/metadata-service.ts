@@ -971,6 +971,12 @@ export class MetadataService {
       self_image?: string;
       voice?: string;
       purpose?: string;
+      appearance?: string;
+      habitat?: string;
+      belongings?: string;
+      likes?: string;
+      dislikes?: string;
+      routine?: string;
       traits?: AgentProfileTrait[];
       redlines?: Array<{ text: string; active?: boolean; createdAt?: string }>;
     },
@@ -995,6 +1001,12 @@ export class MetadataService {
       selfImage: input.self_image,
       voice: input.voice,
       purpose: input.purpose,
+      appearance: input.appearance,
+      habitat: input.habitat,
+      belongings: input.belongings,
+      likes: input.likes,
+      dislikes: input.dislikes,
+      routine: input.routine,
       traits,
       redlines,
     });
@@ -1008,6 +1020,12 @@ export class MetadataService {
       selfImage: input.self_image ?? "",
       voice: input.voice ?? "",
       purpose: input.purpose ?? "",
+      appearance: input.appearance ?? "",
+      habitat: input.habitat ?? "",
+      belongings: input.belongings ?? "",
+      likes: input.likes ?? "",
+      dislikes: input.dislikes ?? "",
+      routine: input.routine ?? "",
       traits,
       redlines,
     });
@@ -1019,6 +1037,12 @@ export class MetadataService {
       self_image: input.self_image ?? "",
       voice: input.voice ?? "",
       purpose: input.purpose ?? "",
+      appearance: input.appearance ?? "",
+      habitat: input.habitat ?? "",
+      belongings: input.belongings ?? "",
+      likes: input.likes ?? "",
+      dislikes: input.dislikes ?? "",
+      routine: input.routine ?? "",
       traits_json: JSON.stringify(traits),
       redlines_json: JSON.stringify(redlines),
       fingerprint,

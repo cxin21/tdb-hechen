@@ -4,25 +4,17 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apply, composeHeadPack, inject, name, personaBindTarget, unboundIdentityMessage } from '../src/index.js';
 import { ATOMIC_ITEMS, PERSONA, SCENARIO_ENTRIES, callsTo, coreFixture, envelope } from './helpers/core-fixtures.js';
-import { createFakeContext, runPreStep, type FakeContext } from './helpers/fake-ctx.js';
+import { createFakeContext, runAssemble, runPreStep, type FakeContext } from './helpers/fake-ctx.js';
 import { toolMessage, userMessage } from './helpers/messages.js';
 import { VOLATILE_SOURCE_KIND } from '../src/volatile.js';
 import {
-  PERSONA_ANCHOR_SECTION_NAME,
-  PERSONA_IDENTITY_SECTION_NAME,
+  PERSONA_PROMPT_SECTION_NAME,
   PERSONA_TURN_MAX_CHARS,
 } from '../src/persona-card.js';
 import { VOLATILE_HEADER } from '../src/recall-source.js';
 import { createHash } from 'node:crypto';
 
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
-import { resetSkillsSegmentHealthForTests } from '../src/segments/skills.js';
-
-
-// The skill listing has a process-wide circuit breaker (task-98): a case that
-// makes `/v3/skill/listing` fail three times would otherwise leave the next
-// case with a skipped segment instead of the failure it is asserting on.
-beforeEach(() => resetSkillsSegmentHealthForTests());
 
 const tempDirs: string[] = [];
 const LF = String.fromCharCode(10);
@@ -119,11 +111,12 @@ describe('plugin entry', () => {
     installFetch();
     const fake = await startApp();
 
-    // task-15：答案口径段也是独立 section；S2 又加了人格卡段，故条数是 3（按 name 取，不依赖注册顺序）
-    expect(fake.sections).toHaveLength(4); // P1-2: 口径 + head pack + identity + anchor
-    const section = fake.sections.find((candidate) => candidate.name === 'tdb-agemem:head-pack')!;
-    expect(section.name).toBe('tdb-agemem:head-pack');
-    expect(section.order).toBe(10300);
+    // P7：注入面只剩一段。人格九节 + 尾段一节（L2 场景索引）拼在同一段里，
+    // 旧的 answer-guidance / head-pack / format-contract / persona-self 全部退场。
+    expect(fake.sections).toHaveLength(1);
+    const section = fake.sections.find((candidate) => candidate.name === PERSONA_PROMPT_SECTION_NAME)!;
+    expect(section.name).toBe(PERSONA_PROMPT_SECTION_NAME);
+    expect(section.order).toBe(1);
     expect(section.interpolate).toBe(false);
     expect(typeof section.text).toBe('function');
     // Two listeners by design (task-117): the session-start identity picker runs
@@ -154,8 +147,9 @@ describe('plugin entry', () => {
     expect(line).toContain('debug=off');
     // Budgets print as raw milliseconds; rounding to seconds ('recallTimeout=2s')
     // hid exactly the value an operator tunes when the core is slow.
-    expect(line).toContain('recallTimeout=2500ms');
-    expect(line).toContain('volatileTimeout=3000ms');
+    expect(line).toContain('recallTimeout=4000ms');
+    // 2026-11-27（m01704/m01874）：3000 → 8000，冷启动首轮召回实测 3.5s。
+    expect(line).toContain('volatileTimeout=8000ms');
     expect(line).toContain('headPackTimeout=10000ms');
     expect(line).toContain('requestTimeout=10000ms');
     expect(line).not.toMatch(/recallTimeout=\d+s/);
@@ -437,8 +431,14 @@ describe('plugin entry', () => {
         { userQuestions: { ask } },
       );
       await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/meta/config/user/get')).toHaveLength(1));
-      // The warmup is team-scoped data, and it must still happen for this user.
-      await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/core/read').length).toBeGreaterThan(0));
+      // The gate is only observable through a read that still runs on its own.
+      // Since 2026-11-22 the head pack's persona leg is off by default (see
+      // headPack.personaLegacy), so the mount no longer reads /v3/core/read;
+      // the agent/created warmup is what proves the gate stayed open.
+      expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(0);
+      fake.emit('agent/created', { id: 'a-fail-open' });
+      await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(1));
+      expect(callsTo(fixture.calls, '/v3/recall')[0].body.query).toBe('warmup');
 
       const listener = fake.firstListener('agent/pre-step')!;
       await runPreStep(
@@ -623,7 +623,10 @@ describe('plugin entry', () => {
         // here bit-for-bit rather than silently getting faster.
         expect(first.virtualMs).toBe(1600);
         expect(second.virtualMs).toBe(1600);
-        expect(callsTo(fixture.calls, '/v3/meta/auth/verify')).toHaveLength(2);
+        // 每个 mount 现在是两次读：挂载时的 identity 解析 + 挂载后的 V-3 预热
+        // （sessionIdentity.warm()，2026-11-27）。两次都只在内存里，profile 不动 ——
+        // 这才是这条用例要守的东西。
+        expect(callsTo(fixture.calls, '/v3/meta/auth/verify')).toHaveLength(4);
       } finally {
         vi.useRealTimers();
       }
@@ -631,54 +634,37 @@ describe('plugin entry', () => {
   });
 
 
-  it('serves persona plus the L2 scenario index through the section getter', async () => {
+  it('serves only the L2 scenario index by default: the narrative leg is opt-in', async () => {
     installFetch();
     const fake = await startApp();
-    await vi.waitFor(() => {
-      const text = fake.sectionText();
-      expect(text).toContain('# User Narrative Profile');
-      expect(text).toContain('## 长期记忆 · 场景索引（L2）');
-      // The segment renders the prefixed, dated, summarised line (task-103);
-      // `- scene_blocks` is also the anchor scripts/verify-installed.mjs greps.
-      expect(text).toContain('- scene_blocks/scenes/deploy.md — 部署流程');
-      expect(text.indexOf('# User Narrative Profile')).toBeLessThan(text.indexOf('## 长期记忆'));
-    });
-    // The mount line reports the segment's own four-state label, not a
-    // configured value dressed up as a result.
+    await vi.waitFor(() => expect(fake.sectionText()).toContain('## 长期记忆 · 场景索引（L2）'));
+    const text = fake.sectionText();
+    // 2026-11-22: persona.md used to ride in on cap:'remainder' and put a second
+    // "who am I" answer (third person, Chapter 1..4) next to the v13 identity
+    // segment. Two voices in one prompt, the prose one winning on recency. The
+    // index stays — it is the only index — the narrative does not.
+    expect(text).not.toContain('# User Narrative Profile');
     const ready = fake.logs.find((line) => line.includes('agemem: ready')) ?? '';
     expect(ready).toMatch(/l2=(ok\(\d+,\d+\)|pending|empty|fail:)/);
   });
 
-  it('renders the core\'s <available_skills> block into the head pack section', async () => {
-    // parity requirement: the core already renders the model-ready listing
-    // (/v3/skill/listing data.listing); re-assembling it here would drift.
-    const listing = ['<available_skills>', '- ncc-ct-to-order-generation-chain v3', '- review-checklist v1', '</available_skills>'].join(LF);
-    installFetch({
-      fail: (path) => (path === '/v3/skill/listing'
-        ? envelope({ listing, hits: [{ skill_id: 'skl-1', version: 3, name: 'ncc-ct-to-order-generation-chain' }], truncated: false })
-        : undefined),
-    });
-    const fake = await startApp();
-    await vi.waitFor(() => expect(fake.sectionText()).toContain('<available_skills>') );
+  it('P7：personaLegacy 已退场，即使打开也不再带 narrative 腿', async () => {
+    // P6 之前 /v3/core/read 的 persona 正文有一条 opt-in 的 narrative 腿。P7 的尾段
+    // 只取 l2 一个 spec，persona spec 不再参与组合——这个开关现在读不读都不影响
+    // 注入面，把「打开后也没有」钉住，免得它悄悄回来。
+    const fixture = installFetch();
+    const fake = await startApp({ headPack: { personaLegacy: true } });
+    await vi.waitFor(() => expect(fake.sectionText()).toContain('## 长期记忆 · 场景索引（L2）'));
     const text = fake.sectionText();
-    expect(text).toContain('- ncc-ct-to-order-generation-chain v3');
-    expect(text.trimEnd().endsWith('</available_skills>')).toBe(true);
-    // The persona keeps the lead position: the listing is appended after it.
-    expect(text.indexOf('# User Narrative Profile')).toBeLessThan(text.indexOf('<available_skills>'));
+    expect(text).not.toContain('# User Narrative Profile');
+    expect(text).toContain('- scene_blocks/scenes/deploy.md — 部署流程');
+    // persona spec 不进 renderPromptTail，所以连 core/read 都不会为它发生。
+    expect(callsTo(fixture.calls, '/v3/core/read')).toHaveLength(0);
+    const ready = fake.logs.find((line) => line.includes('agemem: ready')) ?? '';
+    expect(ready).toMatch(/l2=(ok\(\d+,\d+\)|pending|empty|fail:)/);
   });
 
-  it('drops the skill segment to zero characters when the listing fails, keeping the persona', async () => {
-    installFetch({ fail: (path) => (path === '/v3/skill/listing' ? new Response('boom', { status: 500 }) : undefined) });
-    const fake = await startApp();
-    await vi.waitFor(() => expect(fake.sectionText()).toContain('# User Narrative Profile'));
-    expect(fake.sectionText()).not.toContain('<available_skills>');
-    const composed = fake.rawLogs.find((entry) => String(entry.parts[0]).includes('head pack composed'));
-    expect(composed).toBeDefined();
-    const payload: any = composed!.parts[1];
-    expect(payload.segments).toContain('skills=failed:0');
-  });
-
-  it('strips the persona scene block and serves the index from the L2 segment instead', async () => {
+  it('P7：/v3/core/read 的 persona 正文完全不进注入面，索引只来自 L2', async () => {
     // Shaped like the real /v3/core/read persona: narrative + 14 scene sections,
     // each carrying a long Summary body. Before task-103 this block was
     // compressed in place (~6.2k of a 10k persona) and duplicated the L2 index.
@@ -703,28 +689,20 @@ describe('plugin entry', () => {
     await vi.waitFor(() => expect(fake.sectionText()).toContain('## 长期记忆 · 场景索引（L2）'));
 
     const text = fake.sectionText();
-    // The narrative survives; its trailing index block does not — the L2
-    // segment is the only index now, so no path is listed twice.
-    expect(text).toContain('用户偏好简洁回答。');
+    // P7：persona 正文这一路整条不从 renderPromptTail 走，所以它里面那个
+    // "who am I" 的第三人称叙述、它自带的 14 条场景块，一个字都不会进来。
+    expect(text).not.toContain('用户偏好简洁回答。');
+    expect(text).not.toContain('# User Narrative Profile');
     expect(text).not.toContain('## 🗺️ Scene Navigation');
     expect(text).not.toContain('Summary:');
-    // The persona's own 14-line block is gone entirely (its paths are not in
-    // the /v3/scenario/ls fixture), so the L2 section is the only index.
     expect(text).not.toContain('scene_blocks/scene_01.md');
     expect(text).not.toContain('[agemem head pack truncated at');
-    // The index comes from /v3/scenario/ls (two fixture scenes), not from the
-    // persona body.
+    // 索引只有一条来源：/v3/scenario/ls（fixture 里两个场景）。
     const l2Lines = text.match(/^- scene_blocks\/\S+ — .+$/gm) ?? [];
     expect(l2Lines).toHaveLength(2);
     expect(callsTo(fixture.calls, '/v3/scenario/ls').length).toBeGreaterThan(0);
-    // ...and the whole pack still fits the configured budget.
-    expect(text.length).toBeLessThanOrEqual(20000);
-    // KNOWN, TASK-104-OWNED: HeadPack's structure pass now runs over a pack that
-    // has a scene heading but no heat/date lines in the persona shape it parses,
-    // so it logs its one-shot warning once per process. The behaviour is
-    // harmless (bare-clamp fallback), the log line is noise, and the dead
-    // `fetchScenarios` path in src/head-pack.ts is what task-104 removes.
-    expect(fake.logs.filter((line) => line.includes('no parseable scene index')).length).toBeLessThanOrEqual(1);
+    // persona spec 不进尾段组合，所以这一次 /v3/core/read 压根不会发生。
+    expect(callsTo(fixture.calls, '/v3/core/read')).toHaveLength(0);
   });
   it('writes the scene index once when the persona already lists the path', () => {
     const persona = [
@@ -766,7 +744,10 @@ describe('plugin entry', () => {
 
   it('sends the configured identity to the core', async () => {
     const fixture = installFetch();
-    await startApp({ server: { teamId: 'team-custom' } });
+    const fake = await startApp({ server: { teamId: 'team-custom' } });
+    // agent/created is the remaining caller of /v3/core/read (the head pack's
+    // persona leg is opt-in since 2026-11-22); the identity contract is the same.
+    fake.emit('agent/created', { id: 'a-identity' });
     await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/core/read')).toHaveLength(1));
     const body = callsTo(fixture.calls, '/v3/core/read')[0].body;
     expect(body).toEqual({ team_id: 'team-custom', agent_id: 'agt-test', user_id: 'usr-test' });
@@ -777,7 +758,7 @@ describe('plugin entry', () => {
     const fixture = installFetch();
     const fake = await startApp({ server: { teamId: '', agentId: '', userId: '' } });
     // Section and listeners still register (fail-open), but nothing leaves the process.
-    expect(fake.sections).toHaveLength(4); // P1-2: 口径 + head pack + identity + anchor
+    expect(fake.sections).toHaveLength(1); // P7：注入面只剩一段（人格九节 + 尾段两节）
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(fixture.calls).toHaveLength(0);
     expect(fake.sectionText()).toBe('');
@@ -788,7 +769,7 @@ describe('plugin entry', () => {
     const fake = await startApp();
     await expect(apply(fake.ctx, { enabled: false })).resolves.toBeUndefined();
     expect(fake.sectionText()).toBe('');
-    expect(fake.sections).toHaveLength(4); // P1-2: 口径 + head pack + identity + anchor
+    expect(fake.sections).toHaveLength(1); // P7：注入面只剩一段（人格九节 + 尾段两节）
   });
 
   it('registers nothing when disabled', async () => {
@@ -843,7 +824,7 @@ describe('plugin entry', () => {
     });
     const fake = await startApp({}, { tools: { register } });
     // Still loads, and the log carries the actual rule instead of a bare object.
-    expect(fake.sections).toHaveLength(4); // P1-2: 口径 + head pack + identity + anchor
+    expect(fake.sections).toHaveLength(1); // P7：注入面只剩一段（人格九节 + 尾段两节）
     const warning = fake.logs.find((line) => line.startsWith('warn') && line.includes('memory_recall registration failed'));
     expect(warning).toBeDefined();
     expect(warning).toContain('UNSUPPORTED_SCHEMA');
@@ -876,7 +857,7 @@ describe('plugin entry', () => {
   it('keeps loading when no tool service is mounted', async () => {
     installFetch();
     const fake = await startApp();
-    expect(fake.sections).toHaveLength(4); // P1-2: 口径 + head pack + identity + anchor
+    expect(fake.sections).toHaveLength(1); // P7：注入面只剩一段（人格九节 + 尾段两节）
   });
 
   it('warms the core once on agent/created without blocking the turn', async () => {
@@ -899,13 +880,15 @@ describe('plugin entry', () => {
   });
 
   it('分支会话静默继承父会话的人设卡与身份：零新增取卡、字节相同', async () => {
-    const fixture = installFetch({ card: { version: 7, hash: 'h7', text: 'NAME:审墨|VOICE:短句。' } });
+    const fixture = installFetch({
+      card: { version: 7, hash: 'h7', text: 'NAME:审墨|VOICE:短句。', prompt: { text: '我是审墨，说话很短。' } },
+    });
     const fake = await startApp();
     const parent = { id: 'session-parent', session: { id: 'session-parent' } };
     fake.emit('agent/created', { agent: parent });
     await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/soul/card').length).toBe(1));
 
-    const identitySection = fake.sections.find((candidate) => candidate.name === 'tdb-agemem:persona-identity')!;
+    const identitySection = fake.sections.find((candidate) => candidate.name === PERSONA_PROMPT_SECTION_NAME)!;
     const parentText = (identitySection.text as (c?: unknown) => string)({ agent: parent });
     expect(parentText).toContain('审墨');
 
@@ -945,11 +928,164 @@ describe('plugin entry', () => {
     // 没有任何用户提问往返（弹窗会打到 userQuestions 服务；这里没注入该服务）。
     expect(fake.listenerCount('agent/created')).toBeGreaterThan(0);
   });
+  it('assembles the card into a prompt that was composed before the card landed (209ms race)', async () => {
+    // Measured 2026-11-22 on session-e5565a2d: the host runs
+    // systemPrompt.assemble() BEFORE agent/pre-step, and the picker binds the
+    // card inside pre-step. So the first prompt of a brand-new session had
+    // section-read(identity, anchor) = 0 chars at 09:45:49.431, card-bound at
+    // 09:45:49.640 — the user asked 「你是谁」 and got the bare harness identity.
+    // The repair hook fills only sections the getters left empty.
+    const logDir = mkdtempSync(path.join(tmpdir(), 'agemem-assemble-'));
+    tempDirs.push(logDir);
+    const logPath = path.join(logDir, 'persona-injection.jsonl');
+    const prev = process.env.TDB_PERSONA_LOG;
+    process.env.TDB_PERSONA_LOG = logPath;
+    try {
+      const fixture = installFetch({
+        card: {
+          version: 472,
+          hash: 'h472',
+          text: '第一眼' + LF + '何晨' + LF + '边界' + LF + '不说没验证过的话',
+          prompt: { text: 'PROMPT-SEGMENT' },
+        },
+      });
+      const fake = await startApp();
+      const agent = { id: 'session-late', session: { id: 'session-late' } };
+      fake.emit('agent/created', { agent });
+      await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/soul/card').length).toBe(1));
+
+      // The hook must be registered globally: assemble is dispatched on the agent
+      // scope, and a root-scope listener is filtered out of it otherwise.
+      expect(fake.listenerOptions.get('system-prompt/assemble')).toEqual([{ global: true }]);
+      const listener = fake.listeners.get('system-prompt/assemble')![0];
+
+      const assembled = {
+        sections: [
+          { name: PERSONA_PROMPT_SECTION_NAME, order: 1, interpolate: false, text: '' },
+          { name: 'other:section', order: 5, interpolate: false, text: 'untouched' },
+        ],
+        variables: { a: 1 },
+      };
+      const out = await runAssemble(listener, assembled, { agent }) as typeof assembled;
+      // 补的是「人格九节 + 同一份尾段」，与 getter 逐字节一致，所以用 startsWith 钉人格段在前。
+      expect(out.sections[0].text.startsWith('PROMPT-SEGMENT')).toBe(true);
+      // Repair is scoped to our own sections: everything else is handed back as is.
+      expect(out.sections[1].text).toBe('untouched');
+      expect(out.variables).toEqual({ a: 1 });
+      // Out-of-place: the assembly the host passed in is not mutated.
+      expect(assembled.sections[0].text).toBe('');
+
+      const rows = readFileSync(logPath, 'utf8').trim().split(LF).map((line) => JSON.parse(line));
+      const repired = rows.filter((row) => row.via === 'assemble-hook');
+      expect(repired.map((row) => row.section)).toEqual(['prompt']);
+      expect(repired[0].chars).toBe((out.sections[0].text as string).length);
+      expect(repired[0].version).toBe(472);
+      expect(repired[0].cardHash).toBeTruthy();
+    } finally {
+      if (prev === undefined) delete process.env.TDB_PERSONA_LOG;
+      else process.env.TDB_PERSONA_LOG = prev;
+    }
+  });
+
+  it('binds a brand-new session inside the assemble hook, before the getters run', async () => {
+    // The whole point of running the hook before next(): the getters are
+    // evaluated inside assemble(), so a card bound there is already visible to
+    // them. Nothing else binds this early — agent/created fires with no identity
+    // and pre-step comes after assemble (measured 209ms late on 2026-11-22).
+    const fixture = installFetch({
+      card: { version: 5, hash: 'h5', text: 'CARD', prompt: { text: 'PRE-BOUND-PROMPT' } },
+    });
+    const fake = await startApp();
+    const agent = { id: 'session-early', session: { id: 'session-early' } };
+    // No agent/created here on purpose: this is exactly the ordering the host
+    // uses for a fresh session, where the picker has not run yet.
+    const identitySection = fake.sections.find((candidate) => candidate.name === PERSONA_PROMPT_SECTION_NAME)!;
+    // 没有卡时人格九节是空的，但尾段（团队级内容）照旧出现——这是 P7 的取舍：
+    // 人格没有就不编，技能目录与知识库索引与是谁无关，该有。
+    const before = (identitySection.text as (c?: unknown) => string)({ agent });
+    expect(before).not.toContain('PRE-BOUND-PROMPT');
+
+    const listener = fake.listeners.get('system-prompt/assemble')![0];
+    const assembled = {
+      sections: [
+        { name: PERSONA_PROMPT_SECTION_NAME, order: 1, interpolate: false, text: '' },
+      ],
+    };
+    await runAssemble(listener, assembled, { agent });
+    await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/soul/card').length).toBe(1));
+
+    // The getter — the primary renderer — now answers on its own. This is the
+    // assertion that makes the race moot: repair is only the fallback.
+    expect((identitySection.text as (c?: unknown) => string)({ agent })).toContain('PRE-BOUND-PROMPT');
+  });
+
+  it('never overwrites a section the getter already rendered (one identity per prompt)', async () => {
+    const fixture = installFetch({
+      card: { version: 8, hash: 'h8', text: 'CARD', prompt: { text: 'CARD-PROMPT' } },
+    });
+    const fake = await startApp();
+    const agent = { id: 'session-held', session: { id: 'session-held' } };
+    fake.emit('agent/created', { agent });
+    await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/soul/card').length).toBe(1));
+
+    const listener = fake.listeners.get('system-prompt/assemble')![0];
+    const assembled = {
+      sections: [
+        { name: PERSONA_PROMPT_SECTION_NAME, order: 1, interpolate: false, text: 'GETTER-TEXT' },
+      ],
+    };
+    const out = await runAssemble(listener, assembled, { agent }) as typeof assembled;
+    expect(out.sections[0].text).toBe('GETTER-TEXT');
+  });
+
+  it('does not invent a card when the session has none', async () => {
+    const fixture = installFetch({ card: null });
+    const fake = await startApp();
+    const agent = { id: 'session-bare', session: { id: 'session-bare' } };
+    fake.emit('agent/created', { agent });
+    await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/soul/card').length).toBe(1));
+
+    const listener = fake.listeners.get('system-prompt/assemble')![0];
+    const assembled = {
+      sections: [
+        { name: PERSONA_PROMPT_SECTION_NAME, order: 1, interpolate: false, text: '' },
+      ],
+    };
+    const out = await runAssemble(listener, assembled, { agent }) as typeof assembled;
+    // 没有卡就不编人格九节；但尾段是团队级内容，仍然照实出现。
+    expect(out.sections[0].text).not.toContain('何晨');
+    expect(out.sections[0].text).not.toContain('我是');
+  });
+
+  it('fills the head pack the same way: a pack fetched after the first assemble is not lost', async () => {
+    installFetch();
+    const fake = await startApp();
+    // Wait until the pack has really landed; up to then current() is '' and
+    // there is nothing honest to repair with.
+    await vi.waitFor(() => expect(fake.sectionText()).toContain('## 长期记忆 · 场景索引（L2）'));
+    const listener = fake.listeners.get('system-prompt/assemble')![0];
+    const assembled = { sections: [{ name: PERSONA_PROMPT_SECTION_NAME, order: 1, interpolate: false, text: '' }] };
+    const out = await runAssemble(listener, assembled, { agent: { id: 's-hp', session: { id: 's-hp' } } }) as typeof assembled;
+    expect(out.sections[0].text).toContain('## 长期记忆 · 场景索引（L2）');
+  });
+
+  it('leaves the head pack alone when the pack is switched off', async () => {
+    installFetch();
+    const fake = await startApp({ headPack: { enabled: false } });
+    const listener = fake.listeners.get('system-prompt/assemble')![0];
+    const assembled = { sections: [{ name: PERSONA_PROMPT_SECTION_NAME, order: 1, interpolate: false, text: '' }] };
+    const out = await runAssemble(listener, assembled, { agent: { id: 's-off', session: { id: 's-off' } } }) as typeof assembled;
+    expect(out.sections[0].text).toBe('');
+  });
+
   it('resolves the API key through the credentials ref, not from config', async () => {
     const fixture = installFetch();
     const resolve = vi.fn(async () => ({ value: 'secret-from-store' }));
-    await startApp({}, { credentials: { resolve } });
+    const fake = await startApp({}, { credentials: { resolve } });
     await vi.waitFor(() => expect(resolve).toHaveBeenCalledWith('TDAI_GATEWAY_APIKEY'));
+    // The observable call has to be provoked: the mount no longer reads the core
+    // on its own now that the persona leg is opt-in.
+    fake.emit('agent/created', { id: 'a-key' });
     await vi.waitFor(() => {
       const call = callsTo(fixture.calls, '/v3/core/read')[0];
       expect(call?.headers.authorization).toBe('Bearer secret-from-store');
@@ -959,7 +1095,8 @@ describe('plugin entry', () => {
   it('lets an inline api key win over the credentials ref', async () => {
     const fixture = installFetch();
     const resolve = vi.fn(async () => ({ value: 'ref-key' }));
-    await startApp({ server: { apiKey: 'inline-key' } }, { credentials: { resolve } });
+    const fake = await startApp({ server: { apiKey: 'inline-key' } }, { credentials: { resolve } });
+    fake.emit('agent/created', { id: 'a-inline' });
     await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/core/read')).toHaveLength(1));
     const call = callsTo(fixture.calls, '/v3/core/read')[0];
     expect(call.headers.authorization).toBe('Bearer inline-key');
@@ -1018,7 +1155,9 @@ describe('plugin entry', () => {
     // One warn per failure class, never per request: auth, recall, L0, skill,
     // dead, tools — plus the persona-card read (channel A), which is its own
     // class since task-11 (a 401 there is still reported once, never per retry).
-    expect(fake.logs.filter((line) => line.startsWith('warn'))).toHaveLength(7);
+    // P7 起注入面只剩一段，但宿主没给会话键时仍会 warn 一次（人格九节需要会话键，
+    // 尾段与谁无关照旧给出去）——所以比 7 多这一条，共 8。
+    expect(fake.logs.filter((line) => line.startsWith('warn'))).toHaveLength(8);
 
     // Nothing is left queued for retry: both rows were answered with 401.
     const entries = readFileSync(outboxPath, 'utf8').trim().split(String.fromCharCode(10)).filter((line) => line !== '');
@@ -1063,7 +1202,7 @@ describe('plugin entry', () => {
     // Fail-open: both turns still get the atomic/search fallback block.
     expect(first.messages).toHaveLength(2);
     expect(second.messages).toHaveLength(2);
-    expect(String((second as any).messages[1].content[0].text)).toContain('【agemem');
+    expect(String((second as any).messages[1].content[0].text)).toContain('## 【记忆召回】');
     expect(fake.logs.some((line) => line.includes('circuit open'))).toBe(true);
     // Exactly ONE recall attempt: the circuit is open for the rest of the process.
     expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(1);
@@ -1156,6 +1295,66 @@ describe('plugin entry', () => {
     }
   });
 
+  it('replays a L0 write timeout exactly once, then dead-letters it', async () => {
+    // A local timeout used to be non-retryable ("it was probably in flight").
+    // outbox.dead.jsonl disproved that: the collisions were real 19.9s stalls,
+    // so the turn was lost instead of arriving late. The core dedupes L0 inside
+    // a 10-minute window, so one replay is safe and now happens.
+    const fixture = coreFixture();
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn((input: any, init: any = {}) => {
+      const path = new URL(String(input)).pathname;
+      if (!path.endsWith('/v3/conversation/add')) return fixture.fetchImpl(input, init);
+      attempts += 1;
+      // Hang forever: the client's own AbortController is what ends the attempt.
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init.signal as AbortSignal | undefined;
+        signal?.addEventListener('abort', () => {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      });
+    }));
+    const outboxPath = tempOutbox();
+    vi.useFakeTimers();
+    try {
+      const mounted = await settleOnFakeClock(startApp({ writeback: { outboxPath, skillFeed: false, maxAttempts: 8, retryMs: 100 } }));
+      const fake = mounted.value;
+
+      fake.emit('session/event', { id: 's1' }, { type: 'user/message', data: { turn: 1, message: userMessage('q', 'u1') } });
+      fake.emit('session/event', { id: 's1' }, { type: 'assistant/message', data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'a' }] } } });
+      fake.emit('agent/turn-stopping', { turn: 1, agent: { session: { id: 's1' } } });
+
+      // The first attempt rides the turn path and hangs until writeback.timeoutMs.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts).toBe(1);
+      expect(readDead(outboxPath)).toHaveLength(0);
+
+      // 25s is the write budget, not the 10s read budget: nothing dies early.
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(attempts).toBe(1);
+      expect(readDead(outboxPath)).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(15100);
+      // The timeout landed as retryable, so the row is still queued, not dead.
+      expect(readDead(outboxPath)).toHaveLength(0);
+
+      // Outbox retry timer (floored at 1000ms) fires the one allowed replay.
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(attempts).toBe(2);
+
+      // The replay times out too; only now does it become a dead letter.
+      await vi.advanceTimersByTimeAsync(26000);
+      expect(attempts).toBe(2);
+      const dead = readDead(outboxPath);
+      expect(dead).toHaveLength(1);
+      expect(dead[0].reason.reasonClass).toBe('l0-timeout');
+      expect(dead[0].reason.status).toBeUndefined();
+      expect(dead[0].reason.message).toBe('timed out after 25000ms');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('treats HTTP 200 with a non-zero business code as a rejection', async () => {
     // The skill route validates and answers 200 + code 40001; judging success by
     // the status line alone turned a real rejection into a one-line debug log.
@@ -1227,25 +1426,27 @@ describe('plugin entry', () => {
     expect(callsTo(fixture.calls, '/v3/skill/conversation/add')).toHaveLength(0);
   });
 
-  it('refetches the head pack on the real compaction events only', async () => {
+  it('refetches the tail on the real compaction events only', async () => {
     const fixture = installFetch();
+    // P7：尾段的取数口是 /v3/scenario/ls（L2），persona 那条腿已退场；下面数的是
+    // 这条真实取数口被重取了几次。
     const fake = await startApp();
-    await vi.waitFor(() => expect(fake.sectionText()).toContain('# User Narrative Profile'));
-    const before = callsTo(fixture.calls, '/v3/core/read').length;
+    await vi.waitFor(() => expect(fake.sectionText()).toContain('## 长期记忆 · 场景索引（L2）'));
+    const before = callsTo(fixture.calls, '/v3/scenario/ls').length;
 
     // The pre-fix spelling has zero hits in app.asar: watching it was dead code,
     // so it must stay a no-op here (guards against a silent regression).
     fake.emit('session/event', { id: 's1' }, { type: 'session/compacted' });
     await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(callsTo(fixture.calls, '/v3/core/read').length).toBe(before);
+    expect(callsTo(fixture.calls, '/v3/scenario/ls').length).toBe(before);
 
     // compaction/start clears during compaction (prompt assembly already uses the new pack).
     fake.emit('compaction/start', { id: 's1' });
-    await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/core/read').length).toBe(before + 1));
+    await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/scenario/ls').length).toBe(before + 1));
 
     // compaction/end clears again for the post-compaction assembly.
     fake.emit('compaction/end', { id: 's1' });
-    await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/core/read').length).toBe(before + 2));
+    await vi.waitFor(() => expect(callsTo(fixture.calls, '/v3/scenario/ls').length).toBe(before + 2));
   });
 
   it('appends one volatile block built from the atomic search hits', async () => {
@@ -1259,7 +1460,7 @@ describe('plugin entry', () => {
     expect(decision.messages).toHaveLength(2);
     expect(decision.messages[0]).toBe(claimed[0]);
     const text = decision.messages[1].content[0].text;
-    expect(text).toContain('【agemem 记忆提示】');
+    expect(text).toContain('## 【记忆召回】');
     expect(text).toContain(ATOMIC_ITEMS[0].content);
     expect(decision.messages[1].source.kind).toBe(VOLATILE_SOURCE_KIND);
   });
@@ -1298,18 +1499,16 @@ describe('plugin entry', () => {
    * 口径可能不同）。判据 3/4 的字节约束也钉在这里。
    */
   describe('人格卡接管后 volatile 不再重复注入人格（task-11）', () => {
+    const PROMPT_TEXT = '## 【你的身份】' + LF + '你是「大肥鱼」。' + LF + LF + '## 【关于对面】' + LF + '- 何晨';
     const CARD = {
       version: 9,
       hash: 'cardhash-9',
       text: '### 名称' + LF + '何晨' + LF + LF + '### 风格' + LF + '- 先结论，后证据。',
+      prompt: { text: PROMPT_TEXT },
     };
 
     function sectionOf(fake: FakeContext) {
-      return fake.sections.find((candidate) => candidate.name === PERSONA_IDENTITY_SECTION_NAME);
-    }
-
-    function anchorSectionOf(fake: FakeContext) {
-      return fake.sections.find((candidate) => candidate.name === PERSONA_ANCHOR_SECTION_NAME);
+      return fake.sections.find((candidate) => candidate.name === PERSONA_PROMPT_SECTION_NAME);
     }
 
     /** 宿主给 section getter 的 context：agent.id === session.id 由宿主强制。 */
@@ -1317,15 +1516,7 @@ describe('plugin entry', () => {
 
     function cardText(fake: FakeContext, sessionId = 's1'): string {
       const section = sectionOf(fake);
-      if (!section) throw new Error('persona identity section not registered');
-      const getter = section.text as (context?: unknown) => string;
-      return getter({ agent: agentOf(sessionId) });
-    }
-
-    /** 末尾锚段（P1-2）：旧 Core 的 fixture 没有 anchor，应为空串。 */
-    function anchorText(fake: FakeContext, sessionId = 's1'): string {
-      const section = anchorSectionOf(fake);
-      if (!section) throw new Error('persona anchor section not registered');
+      if (!section) throw new Error('persona prompt section not registered');
       const getter = section.text as (context?: unknown) => string;
       return getter({ agent: agentOf(sessionId) });
     }
@@ -1347,7 +1538,7 @@ describe('plugin entry', () => {
       return decision;
     }
 
-    it('卡非空时：两个 section（identity order 1 / anchor 尾部 10302），volatile 里没有任何 <soul- 段', async () => {
+    it('卡非空时：只有 persona-prompt 一段（order 1），volatile 里没有任何 <soul- 段', async () => {
       installFetch({ card: CARD });
       const fake = await startApp();
       // P1-2：身份段固定前置 1（紧跟 harness:identity −1000 与 persona-prefix 0，早于 WORKING_DIRECTORY 100；
@@ -1357,26 +1548,31 @@ describe('plugin entry', () => {
       expect(section!.order).toBe(1);
       expect(section!.interpolate).toBe(false);
       expect(typeof section!.text).toBe('function');
-      // 末尾锚沿用尾部 order（base 10200 + orderOffset 0 + 2 = 10302）。
-      const anchor = anchorSectionOf(fake);
-      expect(anchor).toBeDefined();
-      expect(anchor!.order).toBe(10302);
-      expect(anchor!.interpolate).toBe(false);
-      // 拆分后旧名单不再注册：不会既注入整卡 section、又注入两段。
-      expect(fake.sections.some((candidate) => candidate.name === 'tdb-agemem:persona-card')).toBe(false);
-      // 绑定之前：没有会话上下文就没有卡（不预热、不兜底）。
-      expect(cardText(fake, 's-not-bound')).toBe('');
-      expect(anchorText(fake, 's-not-bound')).toBe('');
+      // P7：口径段（format-contract）已并入 Core 的【绝对禁止】，不再单独注册。
+      expect(fake.sections).toHaveLength(1);
+      for (const retired of [
+        'tdb-agemem:format-contract',
+        'tdb-agemem:answer-guidance',
+        'tdb-agemem:head-pack',
+        'tdb-agemem:persona-card',
+        'tdb-agemem:persona-identity',
+        'tdb-agemem:persona-anchor',
+        'tdb-agemem:persona-redline',
+        'tdb-agemem:persona-self',
+      ]) {
+        expect(fake.sections.some((candidate) => candidate.name === retired)).toBe(false);
+      }
+      // 绑定之前：没有会话上下文就没有人格九节（不预热、不兜底）；尾段照旧给。
+      expect(cardText(fake, 's-not-bound')).not.toContain('你是「大肥鱼」');
 
       const decision = await bindCard(fake);
-      expect(cardText(fake)).toBe(CARD.text);
-      // 旧 Core 的卡只有 text：身份段退化成整卡，末尾锚为空串（不注入占位）。
-      expect(anchorText(fake)).toBe('');
+      // P7：注入的是 Core 渲染的九节 MD 原文（再加上插件补的尾段）。
+      expect(cardText(fake).startsWith(PROMPT_TEXT)).toBe(true);
 
       const text = decision.messages[1].content[0].text;
       // 人格只走卡 section；volatile 块里不允许再出现人格片断。
       expect(text).not.toContain('<soul');
-      expect(text).toContain('【agemem 记忆提示】');
+      expect(text).toContain('## 【记忆召回】');
       expect(text).toContain('偏好 pnpm workspace');
     });
 
@@ -1402,14 +1598,15 @@ describe('plugin entry', () => {
         expect(cardCalls).toHaveLength(1);
         const body = cardCalls[0].body as any;
         // A3：回报的 hash 是卡正文 SHA-256（64 hex），不再是 Core 的旧快照 hash。
-        expect(body.card).toEqual({ version: CARD.version, hash: sha256(CARD.text), chars: CARD.text.length });
+        // chars 是**实际注入的字节数**（人格九节这一段），不是整卡长度。
+        expect(body.card).toEqual({ version: CARD.version, hash: sha256(CARD.text), chars: PROMPT_TEXT.length });
         expect(body.card.hash).toMatch(/^[0-9a-f]{64}$/);
         expect(JSON.stringify(body)).not.toContain('何晨');
         // 回归：回报必须带**本会话**绑定的身份三元组。缺 sessionId 时会退回挂载三元组
         // （桌面端常为空），Core 直接 422 且错误被 fail-open 吞掉，注入记账静默丢失。
         expect(cardCalls[0].headers['x-tdai-agent-id']).toBeDefined();
       });
-      expect(cardText(fake)).toBe(CARD.text);
+      expect(cardText(fake).startsWith(PROMPT_TEXT)).toBe(true);
 
       // 通道 B：chars 必须等于真实 append 的字节数（clamped），不是召回量。
       await vi.waitFor(() => {
@@ -1440,17 +1637,48 @@ describe('plugin entry', () => {
       });
     });
 
-    it('逐轮段裁到 400 字符并追加在块尾，记忆仍在前', async () => {
-      const longMood = '心境'.repeat(320); // 640 字符，必然被裁
+    it('Core 的 400 字尾巴不再注入（用户 m01596：只按五段示例）', async () => {
+      const longMood = '心境'.repeat(320); // 640 字符，Core 侧本来就会裁到 400
       installFetch({ card: CARD, turn: { text: longMood, openLoops: ['还要取证'] } });
       const fake = await startApp();
       const decision = await bindCard(fake);
       const text = decision.messages[1].content[0].text;
-      expect(text).toContain('【agemem 记忆提示】');
-      // 通道 B 在块尾：恰好 PERSONA_TURN_MAX_CHARS 个字符，不切在中间。
-      expect(text.endsWith('心境'.repeat(PERSONA_TURN_MAX_CHARS / 2))).toBe(true);
-      expect(text.includes('心境'.repeat(PERSONA_TURN_MAX_CHARS / 2 + 1))).toBe(false);
+      expect(text).toContain('## 【记忆召回】');
+      // 尾巴（心境/未完的事/趋势/记得）整段不进块——情绪段已经交代此刻状态。
+      expect(text).not.toContain('心境');
+      expect(text).not.toContain('还要取证');
       expect(text).not.toContain('<soul-');
+    });
+
+    /**
+     * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段由 Core 每轮现渲染，
+     * 插件原样注入；且不占记忆预算（记忆段仍拿满，不被两段挤掉）。
+     */
+    it('每轮实时：性格段与情绪段插在记忆之后，且不挤占记忆预算', async () => {
+      const character = '## 【我的性格】\n- 严谨（认死理）：0.61';
+      const emotion = '## 【我当前的情绪】\n- 此刻：对着「诊断编排器」，是踏实（强度 0.25）';
+      installFetch({
+        card: CARD,
+        turn: { text: '', openLoops: [], sections: { character, emotion } },
+      });
+      const fake = await startApp();
+      const decision = await bindCard(fake);
+      const text = decision.messages[1].content[0].text;
+      expect(text).toContain('## 【记忆召回】');
+      expect(text).toContain(character);
+      expect(text).toContain(emotion);
+      // 顺序：记忆（含 WiKi/人物）→ 性格 → 情绪。
+      expect(text.indexOf('## 【记忆召回】')).toBeLessThan(text.indexOf(character));
+      expect(text.indexOf(character)).toBeLessThan(text.indexOf(emotion));
+    });
+
+    it('每轮实时：Core 不回 sections 时块内没有任何性格/情绪段（旧路径逐字不变）', async () => {
+      installFetch({ card: CARD, turn: { text: '', openLoops: [] } });
+      const fake = await startApp();
+      const decision = await bindCard(fake);
+      const text = decision.messages[1].content[0].text;
+      expect(text).not.toContain('## 【我的性格】');
+      expect(text).not.toContain('## 【我当前的情绪】');
     });
 
     it('取卡 401：fail-open（section 空、回合照常），warn 留 http_status + 401', async () => {
@@ -1471,8 +1699,8 @@ describe('plugin entry', () => {
           .pop();
         expect(warn?.parts[1]).toMatchObject({ reason: 'http_status', status: 401 });
       });
-      // 该会话没有卡：section 空，但回合照常拿到记忆。
-      expect(cardText(fake)).toBe('');
+      // 该会话没有卡：人格九节为空，但尾段与回合记忆照常。
+      expect(cardText(fake)).not.toContain('你是「大肥鱼」');
       expect(decision.messages[1].content[0].text).toContain('偏好 pnpm workspace');
     });
 
@@ -1497,7 +1725,7 @@ describe('plugin entry', () => {
           .pop();
         expect(warn?.parts[1]).toMatchObject({ reason: 'timeout' });
       });
-      expect(cardText(fake)).toBe('');
+      expect(cardText(fake)).not.toContain('你是「大肥鱼」');
     });
   });
 
@@ -1519,14 +1747,20 @@ describe('plugin entry', () => {
     const decision = await runPreStep(listener, { agent: { session: { id: 's1' } }, turn: 1, step: 1 }, { kind: 'enter', messages: claimed });
     expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(1);
     expect(decision.messages).toHaveLength(2);
-    expect(decision.messages[1].content[0].text).toContain('【agemem 记忆提示】');
+    expect(decision.messages[1].content[0].text).toContain('## 【记忆召回】');
     expect(fake.logs.some((line) => line.includes('volatile block served from cache'))).toBe(true);
   });
 
   it('§6：缓存命中时 persona turn 仍每次重取 —— 同一句话不返回旧心境', async () => {
-    const turnPayload: { text: string; openLoops: string[]; state?: Record<string, unknown> } = {
+    const turnPayload: {
+      text: string;
+      openLoops: string[];
+      sections?: { character: string; emotion: string };
+      state?: Record<string, unknown>;
+    } = {
       text: '心境：旧',
       openLoops: [],
+      sections: { character: '## 【我的性格】\n- 旧性格', emotion: '## 【我当前的情绪】\n- 旧情绪' },
       state: {
         flags: { tone: 'neutral', initiative: 'act' },
         asOf: '2026-11-12T00:00:00.000Z',
@@ -1546,8 +1780,8 @@ describe('plugin entry', () => {
       expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(1);
     });
 
-    // 预取之后心境与运行时状态都变了：缓存只该缓存记忆，turn 必须重取。
-    turnPayload.text = '心境：新';
+    // 预取之后性格/情绪与运行时状态都变了：缓存只该缓存记忆，turn 必须重取。
+    turnPayload.sections = { character: '## 【我的性格】\n- 新性格', emotion: '## 【我当前的情绪】\n- 新情绪' };
     turnPayload.state = {
       flags: { tone: 'terse', initiative: 'ask' },
       asOf: '2026-11-12T00:05:00.000Z',
@@ -1559,9 +1793,12 @@ describe('plugin entry', () => {
     expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(1);
     expect(decision.messages).toHaveLength(2);
     const text = (decision.messages[1]!.content as Array<{ text: string }>)[0]!.text;
-    expect(text).toContain('【agemem 记忆提示】');
-    expect(text).toContain('心境：新');
-    expect(text).not.toContain('心境：旧');
+    expect(text).toContain('## 【记忆召回】');
+    // 2026-11-27（用户 m01596）：400 字尾巴不再注入，改成用性格/情绪两段证明「重取」。
+    expect(text).toContain('新性格');
+    expect(text).toContain('新情绪');
+    expect(text).not.toContain('旧性格');
+    expect(text).not.toContain('旧情绪');
     // §6：动态段作为独立段落进块，不塞进 400 字尾巴。
     expect(text).toContain('现在：新的一步');
   });
@@ -1650,10 +1887,10 @@ describe('plugin entry', () => {
     }
   });
 
-  it('A4（r7a4）：没有状态段的那一轮，人格尾巴段的 personaChars 仍必须上报', async () => {
-    // 旧实现把 personaChars 挂在 `persona.state === undefined ? {} : …` 这条分支里：
-    // 状态段缺席时字数被一起丢掉 → Core 侧 pairs.charsVerified 结构性恒 0，
-    // 看起来像「从没对上」，其实是「从没收到」。这条锁的是「两件事互不牵连」。
+  it('A4（r7a4）：没有状态段的那一轮，人格尾巴段不再上报 personaChars', async () => {
+    // 2026-11-27（用户 m01596「不加 400 字那条尾巴」）：尾巴段整段不再注入，
+    // personaChars 一并去掉——「这一轮没有尾巴段」是不上报，不是报 0 装失败。
+    // 旧口径锁的是「状态段缺席时字数别被一起丢掉」，现在两件事都不存在了。
     const logDir = mkdtempSync(path.join(tmpdir(), 'agemem-pchars-'));
     tempDirs.push(logDir);
     const logPath = path.join(logDir, 'persona-injection.jsonl');
@@ -1672,7 +1909,7 @@ describe('plugin entry', () => {
       const appended = lines.find((row: any) => row.event === 'turn-append');
       expect(appended).toBeDefined();
       expect(appended.state).toBeUndefined();
-      expect(appended.personaChars).toBe('心境：稳'.length);
+      expect(appended.personaChars).toBeUndefined();
     } finally {
       if (prev === undefined) delete process.env.TDB_PERSONA_LOG;
       else process.env.TDB_PERSONA_LOG = prev;
@@ -1693,7 +1930,7 @@ describe('plugin entry', () => {
 
     expect(callsTo(fixture.calls, '/v3/recall')).toHaveLength(1);
     expect(decision.messages).toHaveLength(2);
-    expect(decision.messages[1].content[0].text).toContain('【agemem 记忆提示】');
+    expect(decision.messages[1].content[0].text).toContain('## 【记忆召回】');
   });
 
   it('cancels its own slow recall at the budget and falls back to atomic/search', async () => {

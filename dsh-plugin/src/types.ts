@@ -109,12 +109,36 @@ export interface InjectScope {
   [key: string]: unknown;
 }
 
+/**
+ * 宿主 skill 注册表的最小形状（@deepseek-ai/dsh-skill 的 SkillRegistry）。
+ *
+ * 只要 registerProvider 一项：本插件用它把「这个 agent 现在看得见哪些库内技能」
+ * 交给宿主自己的 <available_skills> 目录，而不是手拼字符串塞进系统提示词。
+ *
+ * 作用域由**调用方 ctx** 决定：宿主 registerProvider 内部 `this.layers.effect(
+ * this.ctx, …)`，而 cordis 把服务方法里的 `this.ctx` 重绑到调用方 ctx，所以传
+ * agent.ctx 注册就落进该 agent 的层（ScopedLayers），传插件根 ctx 就是全局。
+ */
+export interface SkillsService {
+  registerProvider(create: (control: { signal: AbortSignal; invalidate: () => void }) => {
+    name: string;
+    list: (options: { cwd?: string; signal?: AbortSignal }) => Promise<unknown>;
+    get: (candidate: any, options: { cwd?: string; signal?: AbortSignal }) => Promise<unknown>;
+  }): () => void;
+}
+
 export interface AgememContext {
   systemPrompt: SystemPromptService;
   on(
     event: string,
     listener: (...args: any[]) => unknown,
-    options?: { prepend?: boolean },
+    /**
+     * `global` is cordis' own escape from the scope filter: a listener registered
+     * here (the plugin root scope) does not see events dispatched on an agent
+     * sub-scope without it, and `system-prompt/assemble` is dispatched on the
+     * agent scope. See `src/index.ts` §1b for why that hook exists at all.
+     */
+    options?: { prepend?: boolean; global?: boolean },
   ): () => void;
   logger?: LoggerLike;
   reflect?: { get(name: string, strict?: boolean): unknown };

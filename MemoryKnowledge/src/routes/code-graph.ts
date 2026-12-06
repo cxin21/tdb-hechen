@@ -12,6 +12,7 @@
  * service_id / code_graph_id 先做路径分段白名单校验（R5）。
  */
 
+import type { Context } from "hono";
 import { Hono } from "hono";
 
 import type { CodeGraphService } from "../store/index.js";
@@ -25,6 +26,7 @@ import {
   wrapOk,
   wrapError,
   toCodeGraphDetail,
+  requestBaseUrl,
   type BatchDeleteResult,
 } from "../api-helpers.js";
 import type { CodeGraphInstancePool } from "../module.js";
@@ -32,8 +34,13 @@ import type { CodeGraphInstancePool } from "../module.js";
 export interface CodeGraphRouteDeps {
   cgService: CodeGraphService;
   instancePool: CodeGraphInstancePool;
-  /** Public base URL for service_url; should already include the API prefix (e.g. http://host:8421/v3). */
-  publicBaseUrl: string;
+  /**
+   * 显式声明的对外基地址（含 API 前缀）。留空则按每个请求的 Host / Forwarded 推导 ——
+   * 见 api-helpers.ts 的 requestBaseUrl()。只有部署在重写 Host 的反代后面才需要填。
+   */
+  publicBaseUrl?: string;
+  /** API 前缀（默认 /v3），用于给推导出的基地址补前缀。 */
+  apiPrefix?: string;
 }
 
 // ───────────────────────── Query Specs ─────────────────────────
@@ -223,7 +230,10 @@ function buildToolParams(
 
 export function createCodeGraphRoutes(deps: CodeGraphRouteDeps): Hono {
   const app = new Hono();
-  const { cgService, instancePool, publicBaseUrl } = deps;
+  const { cgService, instancePool } = deps;
+  /** 本次请求的对外基地址；调用方拿它去调 /tools/list | /tools/call。 */
+  const baseUrlOf = (c: Context): string | undefined =>
+    requestBaseUrl(c, { apiPrefix: deps.apiPrefix ?? "/v3", declaredBaseUrl: deps.publicBaseUrl });
 
   // ═══════════════════ Management ═══════════════════
 
@@ -250,17 +260,17 @@ export function createCodeGraphRoutes(deps: CodeGraphRouteDeps): Hono {
       task_id: idFields.task_id,
     });
 
-    // Persist service_url (tools self-discovery base; resource selected via
-    // knowledge_id in request body, so the URL is service-level, not
-    // resource-scoped). publicBaseUrl already includes the API prefix; proxy
-    // appends `/tools/list` | `/tools/call` directly.
-    if (!existed && publicBaseUrl) {
-      const serviceUrl = publicBaseUrl;
+    // service_url 落库 = 调用方此刻访问本服务的基地址（含 API 前缀；proxy 直接拼
+    // `/tools/list` | `/tools/call`）。它是取数地址而非资源属性，所以**每次创建都刷**，
+    // 不止首次 —— 否则部署搬家后库里的旧地址会被后来的调用方继承（030）。
+    // 优先声明值，其次按本次请求推导；都拿不到就保持库里的原值。
+    const serviceUrl = baseUrlOf(c);
+    if (serviceUrl) {
       const updated = cgService.updateServiceUrl(idFields.service_id, row.code_graph_id, serviceUrl);
-      if (updated) return c.json(wrapOk(toCodeGraphDetail(updated)), 201);
+      if (updated) return c.json(wrapOk(toCodeGraphDetail(updated, serviceUrl)), existed ? 200 : 201);
     }
 
-    return c.json(wrapOk(toCodeGraphDetail(row)), existed ? 200 : 201);
+    return c.json(wrapOk(toCodeGraphDetail(row, serviceUrl)), existed ? 200 : 201);
   });
 
   app.post("/list", async (c) => {
@@ -272,9 +282,11 @@ export function createCodeGraphRoutes(deps: CodeGraphRouteDeps): Hono {
     const limit = typeof body.limit === "number" ? body.limit : 20;
     const offset = typeof body.offset === "number" ? body.offset : 0;
 
-    const items = cgService.list(idFields.service_id, idFields.team_id, { syncStatus: status, limit, offset });
+    const rawItems = cgService.list(idFields.service_id, idFields.team_id, { syncStatus: status, limit, offset });
     const total = cgService.count(idFields.service_id, idFields.team_id, status ? { syncStatus: status } : undefined);
-    return c.json(wrapOk({ items: items.map(toCodeGraphDetail), total }));
+    const serviceUrl = baseUrlOf(c);
+    const items = rawItems.map((row) => toCodeGraphDetail(row, serviceUrl));
+    return c.json(wrapOk({ items, total }));
   });
 
   app.post("/get", async (c) => {
@@ -286,7 +298,7 @@ export function createCodeGraphRoutes(deps: CodeGraphRouteDeps): Hono {
 
     const row = cgService.getById(serviceId, cgId);
     if (!row) return c.json(wrapError(404, "code graph not found"), 404);
-    return c.json(wrapOk(toCodeGraphDetail(row)));
+    return c.json(wrapOk(toCodeGraphDetail(row, baseUrlOf(c))));
   });
 
   app.post("/update-meta", async (c) => {
@@ -307,7 +319,7 @@ export function createCodeGraphRoutes(deps: CodeGraphRouteDeps): Hono {
 
     const updated = cgService.updateMeta(serviceId, cgId, patch);
     if (!updated) return c.json(wrapError(404, "code graph not found"), 404);
-    return c.json(wrapOk(toCodeGraphDetail(updated)));
+    return c.json(wrapOk(toCodeGraphDetail(updated, baseUrlOf(c))));
   });
 
   app.post("/sync", async (c) => {

@@ -234,6 +234,96 @@ describe("§9-3 一次提炼：写 human 行 + 关系边，证据原话留在 me
     expect(closedEntry!.before?.text).toBe(closed.text);
     expect(closedEntry!.beforeHash).toBeTruthy();
   });
+
+  it("§9-4b outdated 排在 add 之前时，旧行仍要拿到 supersededBy（A3 孤儿行回归）", async () => {
+    // 生产实测（2026-11-20 判据3）：soul_persona 里 5 行 active+valid_to 却没有任何后继指针
+    // （human:pp-2717f18fed4f 等）。账本显示 invalidate 与本批新行**同一秒**落库——
+    // 说明后继就在本批里，只是 buildFieldWrites 先处理 outdated、此时 items 还没有新行，
+    // `items.find(...)` 找不到 → supersededBy 整个字段不写。指针是否落库不该取决于字段顺序。
+    const { store, meKey, bossKey } = await setupPair();
+    await runPersonProfileDistill(stubRunner(goodOutput(bossKey)), {
+      store,
+      tenant: TENANT,
+      now: NOW,
+      maxPersons: 6,
+      trigger: "test",
+    });
+
+    const oldRole = profileRows(store, meKey).find(
+      (r) => (r.meta as { profileField?: string }).profileField === "role",
+    )!;
+    store.markSoulPersonProfileAt!(TENANT, meKey, OLD_WATERMARK);
+
+    const second = await runPersonProfileDistill(
+      stubRunner({
+        fields: [
+          // 顺序与 §9-4 相反：outdated 在前，新值在后。
+          {
+            field: "role",
+            text: "负责发布流程",
+            recordId: "m1",
+            quote: "我负责发布流程",
+            op: "outdated",
+            targetRowId: oldRole.itemId,
+          },
+          { field: "role", text: "负责发布与回归", recordId: "m2", quote: "先灰度再全量", op: "add" },
+        ],
+        relations: [],
+      }),
+      { store, tenant: TENANT, now: NOW, maxPersons: 6, trigger: "test" },
+    );
+    expect(second.outdated).toBe(1);
+
+    const all = store.listSoulPersona!(TENANT, { includeSuperseded: true }) as PersonaItem[];
+    const roles = all.filter(
+      (it) => (it.meta as { profileField?: string } | undefined)?.profileField === "role" && it.layer === "human",
+    );
+    const closed = roles.find((r) => r.itemId === oldRole.itemId)!;
+    const fresh = roles.find((r) => r.itemId !== oldRole.itemId)!;
+    expect(closed.validTo).toBeTruthy();
+    // 核心断言：跨字段顺序也必须指到本批的新行。
+    expect(closed.supersededBy).toBe(fresh.itemId);
+    expect(fresh.validTo).toBeUndefined();
+  });
+
+  it("§9-4c 门拒绝型作废（无替补）不得凭空造 supersededBy", async () => {
+    // 与 4b 相对的一半：本批没有同字段新值时，supersededBy 必须真的空着
+    // （生产 human:pp-298e5791c85e 就是这种：gate:subject_not_person 作废，无后继）。
+    const { store, meKey, bossKey } = await setupPair();
+    await runPersonProfileDistill(stubRunner(goodOutput(bossKey)), {
+      store,
+      tenant: TENANT,
+      now: NOW,
+      maxPersons: 6,
+      trigger: "test",
+    });
+    const oldRole = profileRows(store, meKey).find(
+      (r) => (r.meta as { profileField?: string }).profileField === "role",
+    )!;
+    store.markSoulPersonProfileAt!(TENANT, meKey, OLD_WATERMARK);
+
+    await runPersonProfileDistill(
+      stubRunner({
+        fields: [
+          {
+            field: "role",
+            text: "负责发布流程",
+            recordId: "m1",
+            quote: "我负责发布流程",
+            op: "outdated",
+            targetRowId: oldRole.itemId,
+          },
+        ],
+        relations: [],
+      }),
+      { store, tenant: TENANT, now: NOW, maxPersons: 6, trigger: "test" },
+    );
+
+    const all = store.listSoulPersona!(TENANT, { includeSuperseded: true }) as PersonaItem[];
+    const closed = all.find((r) => r.itemId === oldRole.itemId)!;
+    expect(closed.validTo).toBeTruthy();
+    expect(closed.supersededBy).toBeUndefined();
+  });
 });
 
 describe("§9-3 幂等：同一批内容再跑一次，human 行数不增", () => {
@@ -818,6 +908,97 @@ describe("关系时间取证据时间（issue #180 §S9）", () => {
   });
 });
 
+
+describe("A11：称呼栏回填 soul_person.display_name（卡上四轴落句靠它才有名字）", () => {
+  // 生产实测（2026-11-23）：alias 栏已经写进 soul_persona.human（称呼：希望被称作「老何」），
+  // 四轴也攒到 trust 0.66 过了 0.65 阈值，卡面上却一句「我信X…」都没有 —— 因为
+  // card-service 的 readStructuredCardFacts 只认 soul_person.display_name，而它一直是空串。
+  it("称呼正文带引号 → 回填 display_name，且不新建第二行", async () => {
+    const { store, dir } = makeStore();
+    // 先只带平台身份建行：生产就是「L0 只有 user_id，名字要等他自述」。
+    const anonymous = await resolvePerson(store, TENANT, { platform: "cli", platformId: TENANT.userId });
+    expect(anonymous.displayName).toBe("");
+    const OWNER = { platform: "cli", platformId: TENANT.userId };
+    await seed(store, dir, [
+      { id: "m1", content: "以后你叫我老何就行", participants: [OWNER], userId: TENANT.userId },
+      { id: "m2", content: "我今天有点难过", participants: [OWNER], userId: TENANT.userId },
+      { id: "m3", content: "算了 我自己待会儿", participants: [OWNER], userId: TENANT.userId },
+    ]);
+    const report = await runPersonProfileDistill(
+      stubRunner({
+        fields: [
+          { field: "alias", text: "希望被称作「老何」", recordId: "m1", quote: "以后你叫我老何就行", op: "add" },
+        ],
+        relations: [],
+      }),
+      { store, tenant: TENANT, now: NOW, maxPersons: 6, trigger: "test" },
+    );
+    expect(report.failed).toBe(0);
+    expect(report.fields).toBe(1);
+    const all = await store.listSoulPersons(TENANT);
+    expect(all).toHaveLength(1);
+    expect(all[0]!.personKey).toBe(anonymous.personKey);
+    expect(all[0]!.displayName).toBe("老何");
+  });
+
+  // 生产实测形态：alias 行是上一轮写进去的，之后每轮 buildFieldWrites 都判「同文不写」，
+  // fieldWrite.items 里根本没有它 —— 只认本轮写入项就永远补不上名字。
+  it("称呼行已存在但本轮没重写时，也按既有 alias 行回填", async () => {
+    const { store, dir } = makeStore();
+    await resolvePerson(store, TENANT, { platform: "cli", platformId: TENANT.userId });
+    const OWNER = { platform: "cli", platformId: TENANT.userId };
+    await seed(store, dir, [
+      { id: "m1", content: "以后你叫我老何就行", participants: [OWNER], userId: TENANT.userId },
+      { id: "m2", content: "我今天有点难过", participants: [OWNER], userId: TENANT.userId },
+      { id: "m3", content: "算了 我自己待会儿", participants: [OWNER], userId: TENANT.userId },
+    ]);
+    const output = {
+      fields: [{ field: "alias", text: "希望被称作「老何」", recordId: "m1", quote: "以后你叫我老何就行", op: "add" }],
+      relations: [],
+    };
+    await runPersonProfileDistill(stubRunner(output), {
+      store, tenant: TENANT, now: NOW, maxPersons: 6, trigger: "test",
+    });
+    // 模拟「A11 之前就写好了档案、名字从未回填」的库：把名字清掉、水位回退到能再跑一次。
+    // 走强类型断言而不是 store.db：VectorStore.db 是 private，直接摸它会让 typecheck 多出 TS2341。
+    const raw = store as unknown as { db: { prepare: (sql: string) => { run: (...args: unknown[]) => unknown } } };
+    raw.db.prepare("UPDATE soul_person SET display_name='' WHERE team_id=? AND user_id=? AND agent_id=?").run(
+      TENANT.teamId, TENANT.userId, TENANT.agentId,
+    );
+    raw.db.prepare("UPDATE soul_person SET profile_at=NULL, profile_record_id=NULL WHERE team_id=? AND user_id=? AND agent_id=?").run(
+      TENANT.teamId, TENANT.userId, TENANT.agentId,
+    );
+    await runPersonProfileDistill(stubRunner(output), {
+      store, tenant: TENANT, now: "2027-01-02T00:00:00.000Z", maxPersons: 6, trigger: "test",
+    });
+    const all = await store.listSoulPersons(TENANT);
+    expect(all).toHaveLength(1);
+    expect(all[0]!.displayName).toBe("老何");
+  });
+
+  it("称呼正文里取不出名字就不写，绝不猜一个", async () => {
+    const { store, dir } = makeStore();
+    const anonymous = await resolvePerson(store, TENANT, { platform: "cli", platformId: TENANT.userId });
+    const OWNER = { platform: "cli", platformId: TENANT.userId };
+    await seed(store, dir, [
+      { id: "m1", content: "以后你叫我老何就行", participants: [OWNER], userId: TENANT.userId },
+      { id: "m2", content: "我今天有点难过", participants: [OWNER], userId: TENANT.userId },
+      { id: "m3", content: "算了 我自己待会儿", participants: [OWNER], userId: TENANT.userId },
+    ]);
+    const report = await runPersonProfileDistill(
+      stubRunner({
+        fields: [{ field: "alias", text: "称呼随他", recordId: "m1", quote: "以后你叫我老何就行", op: "add" }],
+        relations: [],
+      }),
+      { store, tenant: TENANT, now: NOW, maxPersons: 6, trigger: "test" },
+    );
+    expect(report.failed).toBe(0);
+    const all = await store.listSoulPersons(TENANT);
+    expect(all).toHaveLength(1);
+    expect(all[0]!.personKey).toBe(anonymous.personKey);
+    expect(all[0]!.displayName).toBe("");
+  });
+});
 
 describe("报告形状（§6.5）", () => {
   it("没有候选时不抛、计数全 0", async () => {

@@ -1,0 +1,57 @@
+{
+ "latestSnapshot": {
+  "id": 5254,
+  "ts": "2026-11-20T15:09:08.083Z",
+  "version": 1271
+ },
+ "relProvenance": 20,
+ "bulletCount": 0,
+ "hasRepair": false,
+ "relationshipNow": [
+  {
+   "item_id": "relationship:hx-b5411c37ff4e",
+   "state": "active",
+   "weight": 0.8,
+   "valid_to": null,
+   "last_evidence_at": "2026-11-18T05:02:37.889Z",
+   "t": "对方对我的要求：「配置文档重写，是给客户的配置文档，相关文件需要作为附件插入到文档中而不是搞一个新的文件夹，另外，为什么"
+  },
+  {
+   "item_id": "relationship:hx-a5f33238e868",
+   "state": "active",
+   "weight": 0.8,
+   "valid_to": null,
+   "last_evidence_at": "2026-11-18T02:26:32.592Z",
+   "t": "对方对我的要求：「从第一性原理分析问题根本原因，然后看看采购订单是怎么做的；此外，我发现修订卡片刷新也有问题，我在其他地"
+  },
+  {
+   "item_id": "relationship:hx-fb6f321309fa",
+   "state": "active",
+   "weight": 0.8,
+   "valid_to": null,
+   "last_evidence_at": "2026-11-18T02:14:54.349Z",
+   "t": "对方对我的要求：「审批通过了，你再看看数据对不对」——我只回了话，没改；后来补上了：补丁已按标准流程重出，前后端也合并成"
+  },
+  {
+   "item_id": "relationship:1111c8e91d038566",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "last_evidence_at": "2026-11-09T13:14:23.334Z",
+   "t": "他把界划得很清楚：代码归我改，编译和提交归他——「你改代码就行了，我自己编译」；一旦我碰了不该碰的原文件，他立刻追问「你"
+  },
+  {
+   "item_id": "relationship:318cd72ed031dc00",
+   "state": "degraded",
+   "weight": 0.42,
+   "valid_to": null,
+   "last_evidence_at": "2026-11-10T00:12:35.995Z",
+   "t": "他派活时不只给目标，还把范围划给我，要我守住工具之间的关系——「工具间的关联关系你要做好，注意边界」；我漏掉一处，他不替"
+  }
+ ],
+ "ledgerMax": "2026-11-20T15:09:08.083Z",
+ "snapMax": {
+  "m": "2026-11-20T15:09:08.083Z",
+  "c": 1271
+ }
+}

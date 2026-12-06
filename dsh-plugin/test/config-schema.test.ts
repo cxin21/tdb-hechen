@@ -112,7 +112,11 @@ describeGroup('Config schema shape', () => {
     // dsh-tdb-lifecycle; the page is a thin proxy to its control plane.
     // task-117 v4 (m08428): the session-start card is gone, so askTimeoutMs /
     // skipDefault / askForTask left the identity section (25 -> 22).
-    expect(volatile).toHaveLength(22);
+    // 22 -> 19: the 【工具注入】 section retired (2026-11-26) — the skills
+    // listing moved to the host <available_skills> catalog and the
+    // <knowledge_tools> segment went away, taking skill.headPackChars and the
+    // two volatile.knowledge form knobs with them.
+    expect(volatile).toHaveLength(19);
   });
 
   it('keeps the two secrets out of the form: role=secret and NOT volatile', () => {

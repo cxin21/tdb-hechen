@@ -1,0 +1,13 @@
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('D:/TDB/td-agemem/.scratch/soul-fulltest/r41-db2.db', { readOnly: true });
+const cut = '2026-11-01T00:00:00.000Z';
+const rows = db.prepare("SELECT item_id, layer, state, last_evidence_at, valid_to FROM soul_persona").all();
+const slid = rows.filter(r => String(r.last_evidence_at) < cut);
+const by = (arr, f) => arr.reduce((m, r) => { const k = f(r); m[k] = (m[k]||0)+1; return m; }, {});
+console.log('total', rows.length, 'slidOut', slid.length, 'inWindow', rows.length - slid.length);
+console.log('slidOut by state', JSON.stringify(by(slid, r => r.state)));
+console.log('slidOut active with valid_to', slid.filter(r => r.state==='active' && String(r.valid_to||'')!=='').length);
+console.log('slidOut active without valid_to', slid.filter(r => r.state==='active' && String(r.valid_to||'')==='').length);
+console.log('frozen total', rows.filter(r => r.state==='frozen').length);
+console.log('slidOut layers/state', JSON.stringify(slid.reduce((m,r)=>{const k=r.layer+'/'+r.state;m[k]=(m[k]||0)+1;return m;},{})));
+db.close();
