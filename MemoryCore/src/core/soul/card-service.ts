@@ -18,7 +18,6 @@ import {
 } from "./card-v13.js";
 import { DECLARED_LAYERS } from "./drift.js";
 import {
-  baselineToneOf,
   decayedStoredIntensity,
   isStoredEmotionExpired,
   renderMoodLine,
@@ -28,7 +27,6 @@ import {
 // self/anchor/redline 三段保留只为口径兼容与诊断（插件 P7 起只读 prompt）。
 import {
   renderSoulLiveCharacter,
-  renderSoulLiveEmotion,
   renderSoulPromptV1,
   type SoulPromptAppraisal,
   type SoulPromptCounterpart,
@@ -154,7 +152,7 @@ export interface SoulTurnAssembly {
    * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段由尾巴每轮现渲染，与 text 分开给。
    * 插件按段的形态注入（各带 ## 【…】 头），旧调用方不读这个字段就逐字不变。
    */
-  sections?: { character: string; emotion: string };
+  sections?: { character: string };
 }
 
 export interface SoulCardStorePort {
@@ -1209,20 +1207,7 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
   const counterpart = await readCounterpartFacts(store, tenant, persons, structuredFacts);
   const promptExtras: SoulPromptExtras = {
     axes: state,
-    moodDominance: stateRow?.dominance ?? null,
-    baselineTone:
-      stateRow === null || sampleCount <= 0
-        ? null
-        : baselineToneOf({ valence: curValence, baselineValence, sampleCount }).text,
     recentWork,
-    ...(currentEmotion === null
-      ? {}
-      : {
-          appraisal: currentEmotion.appraisal,
-          emotionLabel: currentEmotion.label,
-          ...(currentEmotion.object !== "" ? { emotionObject: currentEmotion.object } : {}),
-          emotionIntensity: currentEmotion.intensity,
-        }),
     ...(counterpart === null ? {} : { counterpart }),
   };
   const promptSegment = renderSoulPromptV1(v13Input, promptExtras);
@@ -1483,7 +1468,7 @@ export async function assembleSoulTurn(opts: {
   // traitViewsOf/traitSurfaceOf（与卡同一份），情绪五维走 readCurrentEmotion，心境读数直接用
   // 上面刚算好的衰减值。任何一步读失败都按「没有」处理——这两节是锦上添花，不能让一次
   // SQLite 抖动把整条注入打掉（与 turn 其余部分同为 fail-open）。
-  let sections: { character: string; emotion: string } | undefined;
+  let sections: { character: string } | undefined;
   try {
     let liveProfile: AgentProfileLike | null = null;
     if (opts.readAgentProfile) {
@@ -1517,33 +1502,9 @@ export async function assembleSoulTurn(opts: {
       labels: liveLabels.map((label) => ({ label: label.label, gloss: label.gloss ?? null })),
     });
 
-    const liveEmotionRow = await readCurrentEmotion(store, tenant, turnNow);
-    const liveSampleCount = Number(row?.sampleCount ?? 0);
-    const dominance = Number(row?.dominance ?? Number.NaN);
-    const emotion = renderSoulLiveEmotion({
-      mood: {
-        valence: curValence,
-        arousal: curArousal,
-        baselineValence,
-        baselineArousal,
-      },
-      extras: {
-        moodDominance: Number.isFinite(dominance) ? dominance : null,
-        baselineTone:
-          liveSampleCount > 0
-            ? baselineToneOf({ valence: curValence, baselineValence, sampleCount: liveSampleCount }).text
-            : null,
-        ...(liveEmotionRow === null
-          ? {}
-          : {
-              appraisal: liveEmotionRow.appraisal,
-              emotionLabel: liveEmotionRow.label,
-              ...(liveEmotionRow.object !== "" ? { emotionObject: liveEmotionRow.object } : {}),
-              emotionIntensity: liveEmotionRow.intensity,
-            }),
-      },
-    });
-    sections = { character, emotion };
+    // ADR-0032 E3：情绪只从每轮 sections.emotion 走（soul-turn-endpoint 用自评读数渲染）。
+    // 在这里再渲一份旧口径节，等于同一件事说两遍，且素材是读库里上一条情绪行。
+    sections = { character };
   } catch {
     sections = undefined;
   }

@@ -46,8 +46,6 @@ import {
 } from "./types.js";
 import {
   episodeDigest,
-  emotionEventFromEpisode,
-  emotionReappraisalFromEpisode,
   reappraisalDiffers,
   emotionObjectForEpisode,
   episodeRepaired,
@@ -100,7 +98,7 @@ import {
   renderLayerWithBudget,
 } from "./persona.js";
 import { itemHash as itemHashOf } from "./consolidator.js";
-import { integrateMood, emotionFromSignal, activeEmotions, readMood, renderMoodLine, moodBiasLine, decayedIntensity, decayedStoredIntensity, isReusableAffectObject, isEmotionExpired, isStoredEmotionExpired, pickCurrentEmotion, moodFocusOf, moodGrowthGate, EMOTION_LABELS, EMOTION_TEMPLATE_VERSION, rankLabelsByPad, EMOTION_PAD_NEAR_MAX, stepMoodDecayLedger, MOOD_DECAY_LEDGER_MIN_DROP, regulateMood, decayMoodTowardBaseline, normalizeMoodHalfLife } from "./emotion.js";
+import { integrateMood, activeEmotions, readMood, renderMoodLine, moodBiasLine, isReusableAffectObject, pickCurrentEmotion, moodFocusOf, moodGrowthGate, stepMoodDecayLedger, MOOD_DECAY_LEDGER_MIN_DROP, regulateMood, decayMoodTowardBaseline, normalizeMoodHalfLife } from "./emotion.js";
 import { canSelfReset, isDeclaredLayerHold, measureDrift, pushDrift, trackOf } from "./drift.js";
 import { moodHalfLifeScale, temperamentFromState } from "./temperament.js";
 

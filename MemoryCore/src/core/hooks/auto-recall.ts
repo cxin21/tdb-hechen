@@ -11,15 +11,7 @@
  */
 
 import type { MemoryTdaiConfig } from "../../config.js";
-import {
-  decayedIntensity,
-  decayedStoredIntensity,
-  isStoredEmotionExpired,
-  moodSignAt,
-  objectRecurrence,
-  type ObjectHit,
-} from "../soul/emotion.js";
-import { emotionEventFromEpisode, emotionObjectForEpisode, episodeRepaired } from "../soul/episode.js";
+import { moodSignAt, objectRecurrence, type ObjectHit } from "../soul/emotion.js";
 import { foldClusterAwareWithMeta } from "./recall-fold-cluster.js";
 import { stripMemoryLineMeta } from "./memory-line-meta.js";
 import { readSceneIndex } from "../scene/scene-index.js";

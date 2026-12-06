@@ -655,8 +655,8 @@ export async function assembleTurnState(options: AssembleTurnStateOptions): Prom
     return age === "" ? "在做：" + body : "在做：" + body + "（" + age + "）";
   })();
   if (doingChunk !== "") situationChunks.push(doingChunk);
-  const moodChunk = behavior !== null ? String(behavior.mood ?? "") : "";
-  if (moodChunk !== "") situationChunks.push(moodChunk);
+  // ADR-0032 E3：情绪只进 sections.emotion（自评读数渲染），状态段不再叠一句心境词。
+  // 同一轮里两处说「这会儿什么心情」，模型会挑更具体的那句当结论，另一句变噪声。
   // 关系事实不进处境行：那是静态关系（「你与captain：上级」），不是「刚惦记着什么」；
   // 它们已经有一份在稳定前缀的【关于对面】里，这里再印一次只会被读成当前念头。
   const pendingChunk = pickPendingLine(goals.lines, []);

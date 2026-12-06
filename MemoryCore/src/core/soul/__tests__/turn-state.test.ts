@@ -397,19 +397,19 @@ describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", 
     expect(narrow.warnings.some((w) => w.startsWith("budget_dropped:") && w.includes("/"))).toBe(true);
   });
 
-  it("超预算从尾部丢：先丢待办、再丢心境，时间恒在", async () => {
+  it("超预算从尾部丢：先丢待办、再丢「在做」，时间恒在", async () => {
     const store = rtStore({
       readSoulMoodState: async () => rtMood({ label: "开心", valence: 0.6, updated_at: RT_NOW }),
       listSoulGoals: async () => [rtGoal({ title: "交付评审" })],
     });
     const wide = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
     expect(wide.dynamicText).toContain("交付评审");
-    // 开心 + arousal 0.4（未过热）：词是「心里是亮的」，过热才换「人有点扬起来」。
-    expect(wide.dynamicText).toContain("心里是亮的");
-    // 只够放时间 + 心境：待办在尾部，先被丢；丢弃计数分子不超分母。
-    const tight = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW, dynamicMaxChars: 14 });
+    // ADR-0032 E3：心境词已从处境行退场（情绪只进 sections.emotion），
+    // 所以这一轮里能进文本的只剩待办与事实块——心情不再参与预算竞争。
+    expect(wide.dynamicText).not.toContain("心里是亮的");
+    // 只够放时间：待办在尾部，先被丢；丢弃计数分子不超分母。
+    const tight = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW, dynamicMaxChars: 10 });
     expect(tight.dynamicText.startsWith("现在：")).toBe(true);
-    expect(tight.dynamicText).toContain("心里是亮的");
     expect(tight.dynamicText).not.toContain("交付评审");
     expect(tight.warnings).toContain("budget_dropped:dynamic:1/1");
     for (const w of tight.warnings) {
@@ -645,9 +645,10 @@ describe("L5.5：沉过又缓回来 + 他隔了一阵没说话 → 这一轮可�
     });
     const s = await assembleTurnState({ store, tenant: RT_TENANT, now: RT_NOW });
     expect(s.flags.reconnect).toBe(false);
+    // 沉到 withdraw 线以下：这一轮不主动开口（行为由 flags 承载）。
     expect(s.flags.initiative).toBe("withdraw");
-    // 新版尾巴不再写「先收着」这种动作指令，只把此刻的心情说出来。
-    expect(s.dynamicText).toContain("有点沉");
+    // ADR-0032 E3：心境词不再进处境行，情绪由 sections.emotion 单独交代。
+    expect(s.dynamicText).not.toContain("有点沉");
     expect(s.dynamicText).not.toContain("先收着");
   });
 
@@ -696,27 +697,33 @@ describe("L5.5：沉过又缓回来 + 他隔了一阵没说话 → 这一轮可�
  * 开口字集中在「诶/嗯/那」、带问句只有 3 条 —— 那是照着规格演，不是此刻的心情。
  * 现在只交两件事：一句像人会说出口的心情词，和由连续量算出的句式形状（几句、松不松）。
  */
-describe("P5：心境翻成心情词与句式形状，不再翻成行为模板", () => {
+describe("P5 + ADR-0032 E3：心境只进 flags，不写进处境行", () => {
   const liveMood = (label: string, valence: number, arousal = 0.4) => rtStore({
     readSoulMoodState: async () => rtMood({ label, valence, arousal, updated_at: RT_NOW }),
     readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 5, updatedAt: RT_NOW }),
   });
 
-  it("失望：initiative 变 withdraw，尾巴只把心情说成「有点沉」，不写「先收着」", async () => {
+  it("失望：initiative 变 withdraw、tone 转 terse，但尾巴不写心情也不写动作指令", async () => {
     const s = await assembleTurnState({ store: liveMood("失望", -0.4), tenant: RT_TENANT, now: RT_NOW });
     expect(s.flags.initiative).toBe("withdraw");
     expect(s.flags.tone).toBe("terse");
-    expect(s.dynamicText).toContain("有点沉");
+    // ADR-0032 E3：这一轮的心情由 sections.emotion 交代（带时刻与读数），
+    // 处境行只说「现在在做什么」，两处各说一件事。
+    expect(s.dynamicText).not.toContain("有点沉");
     expect(s.dynamicText).not.toContain("先收着");
     expect(s.dynamicText).not.toContain("心里压着事");
   });
 
-  it("同一份沉，热度不同则心情词不同（连续量真的进了词）", async () => {
+  it("同一份沉、热度不同：读数照实记下，但不再被翻成两种心情词", async () => {
     const cold = await assembleTurnState({ store: liveMood("失望", -0.5, 0.2), tenant: RT_TENANT, now: RT_NOW });
     const hot = await assembleTurnState({ store: liveMood("失望", -0.5, 0.9), tenant: RT_TENANT, now: RT_NOW });
-    expect(cold.dynamicText).toContain("心里很沉");
-    expect(hot.dynamicText).toContain("心里堵得慌");
-    expect(cold.dynamicText).not.toBe(hot.dynamicText);
+    // 连续量仍在（arousal 不同，stateHash 因此不同），只是不再由代码挑词：
+    // 挑词这件事归模型自己读读数（ADR-0032 E3/E5）。
+    expect(cold.mood.arousal).toBeCloseTo(0.2, 6);
+    expect(hot.mood.arousal).toBeCloseTo(0.9, 6);
+    expect(cold.stateHash).not.toBe(hot.stateHash);
+    expect(cold.dynamicText).not.toContain("心里很沉");
+    expect(hot.dynamicText).not.toContain("心里堵得慌");
   });
 
   it("害羞：仍是嘴硬否认（initiative=act, tone=warm），但尾巴不写「嘴硬」", async () => {
@@ -727,11 +734,11 @@ describe("P5：心境翻成心情词与句式形状，不再翻成行为模板",
     expect(s.dynamicText).not.toContain("嘴硬");
   });
 
-  it("开心：不只是继续等指令，心情词说出来且是上扬的", async () => {
+  it("开心：initiative=act、tone=warm，且尾巴不写心情词也不写行为模板", async () => {
     const s = await assembleTurnState({ store: liveMood("开心", 0.6, 0.4), tenant: RT_TENANT, now: RT_NOW });
     expect(s.flags.initiative).toBe("act");
     expect(s.flags.tone).toBe("warm");
-    expect(s.dynamicText).toContain("心里是亮的");
+    expect(s.dynamicText).not.toContain("心里是亮的");
     expect(s.dynamicText).not.toContain("主动说一件刚发生的小事");
   });
 
@@ -753,10 +760,11 @@ describe("P5：心境翻成心情词与句式形状，不再翻成行为模板",
     expect(s.dynamicText).not.toContain("嘴硬");
   });
 
-  it("stateHash 认「现在」：只换心情词也要换 hash（否则「注入了什么」不可追）", async () => {
+  it("stateHash 认「现在」：读数变了 hash 就换（否则「注入了什么」不可追）", async () => {
     const a = await assembleTurnState({ store: liveMood("开心", 0.6, 0.4), tenant: RT_TENANT, now: RT_NOW });
     const b = await assembleTurnState({ store: liveMood("失望", -0.5, 0.2), tenant: RT_TENANT, now: RT_NOW });
-    expect(a.dynamicText).not.toBe(b.dynamicText);
+    // 文本可能字字相同（处境行只说事），但 hash 覆盖 v/a 与 flags，
+    // 审计仍能区分「这一轮注入了哪一版状态」。
     expect(a.stateHash).not.toBe(b.stateHash);
   });
 })

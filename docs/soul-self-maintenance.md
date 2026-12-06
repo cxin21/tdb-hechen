@@ -32,7 +32,8 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 | `soul_trait_state` | worker（`driftTraits`，只吃本轮新增事件） | `/v3/soul/trait-state` |
 | `soul_trait_label` | 种子常量 + 判侧提议（过四闸） | 卡片底色行 |
 | `soul_state` | **积分列**：worker（心境积分，写 valence/arousal/baseline/sample_count/emotion_*）；**观测列**：`l1-extractor` 抽取旁路（只写 `observed_valence/observed_arousal/observed_at`，不碰积分列也不推 `updated_at`） | 卡片感受行、召回 `moodSign`（积分列）；观测列目前只作对账读数，未参与渲染 |
-| `soul_emotions` | worker（带对象的事件，按模板版本幂等） | 注意力方向、情绪史查询 |
+| `soul_emotions` | **`POST /v3/soul/turn` 的 LLM 自评**（每轮 before/after 两行，`episode_id` = `turnId#phase` 幂等；只写真读出来的，闸门不过一行不写）。worker 不再写这张表 | 心境积分（`phase='after'` 且未打 `mood_integrated_at`）、注意力方向、`/v3/soul/emotion/trace` |
+| `soul_emotion_turns` | `buildSoulTurn`（每轮一行：`status=hit\|miss`、`miss_reason`、`trace_id`） | `/v3/soul/emotion/trace`、`/v3/soul/injection/stats` 的 `emotion` 块（到账率） |
 | `soul_promises` / `soul_promise_events` | worker（`source=episode-history` → `source=evidence` 迁移） | 卡片「未完的事」 |
 | `soul_ledger` | worker / forgetting | 审计、节流锚、告警抑制、漂移账 |
 | `soul_snapshots` | 卡片 `assembleSoulCard(persist)` | 注入复盘（`payload_json` 即渲染原文） |
@@ -45,7 +46,8 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 ## 3. 注入（两段，都在插件）
 
 - **稳定段**：两个 section——`tdb-agemem:persona-identity`（order 1，读法常量 + 名称/形象/说话方式/使命/红线）与 `tdb-agemem:persona-anchor`（调用方尾部 order，底色 + 未完的事 + 关系 + 自我史）。会话绑定 agent 时取一次并冻结（同会话不重取，保 provider 前缀 KV cache）；`text` 是 getter，永不 await。旧单段 `tdb-agemem:persona-card` 已不注册。
-- **每轮段**：`agent/pre-step` 尾部 volatile 块，`<soul-feeling>` 近期心境 + 未完成提醒，单轮上限 `PERSONA_TURN_MAX_CHARS=400`（单条 360），append-only、producer-owned `source.kind`、两级去重（同 turn 一次 + 近 3 轮同文本）。
+- **每轮段**：`agent/pre-step` 尾部 volatile 块，段序 = 记忆 → 场合 → 性格 → 状态 → 情绪（情绪最后，吃 recency）。`<soul-feeling>` 里只剩状态段（`dynamicText`，上限 400）与情绪段（`sections.emotion`，上限 240），近期心境不再单独成行（ADR-0032 E3：同一轮两处说心情，模型会挑更具体那句当结论）。
+- **情绪段**：由 `POST /v3/soul/turn` 带回，1–3 行逐字渲染：行 1 `- HH:MM <label>（v ±x.xx / a x.xx）`、行 2 首行之后的变化、行 3 与近 48h 心境的对照。**没有读数就没有这一段**（不是空段、不复用上一轮），`emotionMiss` 留在回执与 trace 里。
 - **失败语义**：取卡失败 fail-open（保留上一次冻结文本），四类原因 `http_status / timeout / empty / parse` 各 warn 一次；注入量回报 `POST /v3/soul/injection`（只报长度与指纹，不报正文）。
 - 键不再由 Core 判断启停：Core 提供人格读面（`/v3/soul/card`、`/turn`、`/trait-state`、`/emotions`、`/person`、`/persons`、`/person/search`、`/injection/stats`、`/scene-ledger`）与受控写入面（`POST /v3/soul/injection`、`/introspect`、`/event`、`/gate`）。
 - **场景账本读面**（`GET /v3/soul/scene-ledger?team=&user=&agent=[&hours=1..8760，缺省 24]`）：读 `<dataDir>/profiles/<encoded scope>/logs/` 下的 `scene-compaction.jsonl` 与 `scene-tag-ledger.jsonl`，返回 `{compaction:{present,rows,droppedClaims,droppedEvents,blocks[]}, tags:{present,rows,blocks,net,added,removed,firstKeywords,lastKeywords}}`。`present:false` 表示「这个 scope 还没写过账本」，不是「没丢东西」——两者必须分开读。
@@ -66,9 +68,17 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 
 **特质（6 轴）**：亲和/主导/严谨/开放/稳定/守界，`state ∈ [-1,1]^6` 是漂移唯一载体；`TRAIT_DRIFT_ALPHA=0.02`、单 tick 每轴 `|Δ|≤TRAIT_MAX_STEP=0.05`、`Σ|state|≤TRAIT_L1_MAX=0.5`。标签=空间里的方向向量，`act=clamp((⟨state,d⟩+1)/2)`；声明标签与 evidence 达标的标签都进卡；`AXIS_VERSION` / `TRAIT_PROTOCOL_VERSION` / `CARD_READER_NOTE_VERSION` 三常量写进账本。
 
-**情绪**：24 模板 + PAD dominance，半衰期按模板（1–6h，`emotion.ts:174-229`；`emotionHalfLifeHours` 仅 fallback、永不命中），强度 = `(0.55*目标相关 + 0.45*违背) * 规范一致 * 公开系数`；对象从正文首句确定性抽取（拒问句、拒泛化）；到期 = 衰减后 <0.05 或 >6 个半衰期。情绪门已降级为**观测**（`gates:["mood_gate","observed_only",code]`），不再拦候选。
+**情绪**：LLM 每轮自评（ADR-0031/0032），代码不投票。每轮把「上一条 `after` 读数 + 距今多久 + 本轮原话」交给模型，它回 `{before, after, trigger:{quote, referent}}`；两行落 `soul_emotions`，`phase` 区分，`episode_id=turnId#phase` 保证同轮幂等。
 
-**心境**：基线慢速 EMA（`BASELINE_EMA_ALPHA=0.02`）**+ 向中立收缩**（`MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS=504`，21 天半衰期，现值与基线同乘、只作用于效价轴；R39 V27-11，见 §5.56）；注入写相对偏移；无存活情绪时写「底子」四档（阈值 0.10 / 0.25 / 0.45，见 `emotion.ts` 的 `baselineToneOf`；Round28 R28-13 由三档改成四档）。**四档只表达「与基线比」；|valence| ≥ `MOOD_TONE_LEVEL_MIN`（0.3）时 calm 档不再自称「平静」**，改写「底子稳在偏低/偏高的位置」（R34-8，r6a2 实测 v=bv=−0.55 旧实现输出「底子平静」）。`pickCurrentEmotion` 全过期则四列写 null，不挂陈年原因。
+**六道闸门（all-or-nothing，`emotion-appraisal.ts`）**：G1 结构（JSON strict、未知键拒）→ G2 域（`v∈[-1,1]`、`a∈[0,1]`）→ G3 出处（`trigger.quote` 必须是本轮原话的逐字子串，否则整条不算）→ G4 归属（不得判给对方/用户）→ G5 漂移（相对上一条 `after` 的 `|Δv|≤0.35`，超了就丢，不拉回）→ G6 渲染安全（单行 ≤24 字、无指令词）。任一条不过：**整条丢弃，一行不写**，`miss=gate:Gx` 记账。
+
+**生产路径已切换（一次切换，没有双跑）**：`worker.ts` 与 `auto-recall.ts` 里对 `emotionFromSignal` / `emotionEventFromEpisode` / `emotionReappraisalFromEpisode` / `decayedIntensity` / `decayedStoredIntensity` / `isStoredEmotionExpired` 的引用已删净——心境只吃 `soul_emotions` 里 `phase='after'` 且未打 `mood_integrated_at` 的读数（`listSoulEmotionsForMood`），读完打标，失败不打标下轮重试。读数按原值落库、按原值参与聚合，代码不再按半衰期把它判死。
+
+**仍在仓库、但零生产调用**：24 模板枚举、`pickTemplate*` 优先序栈、`appraiseEmotion`（生产调用 0）、`scoreAffect` 词表打分、`episodeAppraisalRaw` 的语域向量、`emotionEventFromEpisode` 本体。它们此刻由 `soul-episode` / `soul-emotion` 那批用例保活，断言的是旧引擎的形状（24 标签语料、A9 害羞短句）。定性要清楚：**有测试的死代码，不是会被走到的分支**；随新引擎用例补齐后一并退役（ADR-0032 迁移表第 2 项）。
+
+**该留的**：`soul_emotions` 表、`episodeRepaired`（承诺链语义，不是情绪）、`renderMoodLine` 与 `baselineToneOf`（召回行与手记，不进注入面）、`integrateMood` 里的 `decayedIntensity`（聚合权重，不是给单条读数判死）、`/v3/soul/emotions` 读侧的展示衰减。
+
+**心境**：基线慢速 EMA（`BASELINE_EMA_ALPHA=0.02`）**+ 向中立收缩**（`MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS=504`，21 天半衰期，现值与基线同乘、只作用于效价轴；R39 V27-11，见 §5.56）；心境不再写进注入面（ADR-0032 E3：`turn-state-assembler.ts` 的 `behavior.mood` 行已删），只进 `state.flags` 与召回行；「底子」四档（阈值 0.10 / 0.25 / 0.45，见 `emotion.ts` 的 `baselineToneOf`；Round28 R28-13 由三档改成四档）随 `renderMoodLine` 一起只服务召回。**四档只表达「与基线比」；|valence| ≥ `MOOD_TONE_LEVEL_MIN`（0.3）时 calm 档不再自称「平静」**，改写「底子稳在偏低/偏高的位置」（R34-8，r6a2 实测 v=bv=−0.55 旧实现输出「底子平静」）。`pickCurrentEmotion` 全过期则四列写 null，不挂陈年原因。
 
 **承诺**：`factsFromEpisode` 的 promise 事实（对象锚必填、`这件事` 除外）→ `settlePromises`（kept 需 repair 且不早于 fail；broken 需「没守住」+ 我承认）→ `upsertSoulPromise` / `transitionSoulPromise(source=evidence)`；核对只覆盖事件史（LLM 改写句无对象锚，是写下来的边界）。
 

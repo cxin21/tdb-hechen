@@ -290,6 +290,27 @@ export interface SoulEmotionRecord {
   evidenceQuote?: string | null;
 }
 
+/**
+ * 一轮自评的到账记录（soul_emotion_turns，ADR-0032 E9）。
+ *
+ * 为什么单独一张表：读数表只记「读到了什么」，读不到的那一轮在库里什么都不留，
+ * 于是 trace 上「这一轮没读到」与「这一轮根本没发生」不可分辨，命中率也无从算起。
+ * 这里每轮写一行——hit 指向读数，miss 带原因——缺席因此成为一等事实。
+ */
+export interface SoulEmotionTurnRecord {
+  /** 这一轮的键：插件给的 turnId，缺省是 sha1(session\0message)[0:16]。 */
+  turnId: string;
+  /** 请求到达时刻（ISO）。 */
+  at: string;
+  sessionId?: string;
+  /** hit = 本轮有读数；miss = 没有（原因见 miss）。 */
+  status: "hit" | "miss";
+  /** status=miss 时的原因码（llm-timeout / gate:G3 / no-message …）。 */
+  miss?: string | null;
+  /** 命中时这份读数的 traceId（= soul_emotions.episode_id 去掉 #phase）。 */
+  traceId?: string | null;
+}
+
 export interface SoulEpisodeQuery {
   /** 关键词（标题/对象/双方立场/原话的 LIKE 检索）。 */
   text?: string;

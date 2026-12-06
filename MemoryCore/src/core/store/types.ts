@@ -26,6 +26,7 @@ import type { MemoryGenerationRefStore } from "../memory-generation-log/types.js
 import type {
   PersonaItem,
   SoulEmotionRecord,
+  SoulEmotionTurnRecord,
   SoulEpisode,
   SoulEpisodeQuery,
   SoulGateStat,
@@ -1389,6 +1390,21 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
     episodeIds: string[],
     at: string,
   ): MaybePromise<number>;
+  /* —— 每轮自评的到账账本（soul_emotion_turns，ADR-0032 E9）——
+   * 读数表只记「读到了什么」；读不到的那一轮只有这张表能留下痕迹。
+   * 三个方法全部可选：缺实现时 trace/stats 显式 skipped，不冒充 0 命中。 */
+  recordSoulEmotionTurn?(
+    tenant: CoreTenant | undefined,
+    row: SoulEmotionTurnRecord,
+  ): MaybePromise<{ inserted: number }>;
+  listSoulEmotionTurns?(
+    tenant?: CoreTenant,
+    opts?: { limit?: number; since?: string },
+  ): MaybePromise<SoulEmotionTurnRecord[]>;
+  emotionTurnStats?(
+    tenant?: CoreTenant,
+    opts?: { since?: string },
+  ): MaybePromise<{ total: number; hits: number; misses: number; byMiss: Record<string, number> }>;
   /* —— P5 心境层（soul_mood_state / soul_mood_events，2026-11-10 §4.7）——
    * 心境是「按租户一行」的当前态 + append-only 变化账本（appraisal/regulation/decay）。
    * 读侧按 half_life_hours（36–168，默认 48）算衰减；写侧不改 intensity。全部可选：缺实现时

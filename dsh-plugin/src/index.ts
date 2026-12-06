@@ -2050,11 +2050,13 @@ const gatePending = new Set<string>();
     // 状态段不算「块里本来就有东西」：场合行讲的是「这次对话在干嘛」，为状态注入它
     // 会让语义从「有记忆」变成「有状态」（第三轮评审 MINOR）。
     if (sceneLine !== '' && memoryText !== '') parts.push(sceneLine);
-    // 2026-11-27（用户 m01230/m01596）：五段的顺序 = 记忆（WiKi/人物在 memoryText 里）
-    // → 你的性格 → 你当前的情绪。不再追加 Core 的 400 字尾巴。
+    // ADR-0032 E4：五段的顺序 = 记忆（WiKi/人物在 memoryText 里）→ 场合 → 你的性格
+    // → 本轮状态 → 你当前的情绪。情绪放最后是 recency：它是这一轮最新、最该被读到的
+    // 一条读数；放在状态之前会让那句「现在：…在做…」把它挤成背景。
+    // 不再追加 Core 的 400 字尾巴（m01596）。
     if (characterText !== '') parts.push(characterText);
-    if (emotionText !== '') parts.push(emotionText);
     if (stateText !== '') parts.push(stateText);
+    if (emotionText !== '') parts.push(emotionText);
     // append-only：只在尾部加，绝不改写已有内容（判据 4）。整块仍受 volatile.maxChars
     // 约束，所以极端情况下裁掉的只会是尾部，不会切断前缀。
     const joined = parts.join(String.fromCharCode(10, 10));

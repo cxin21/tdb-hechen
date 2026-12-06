@@ -218,14 +218,20 @@ G3 是这套设计的承重墙：**模型必须指到一句真实说过的原话
 ### E9 观测接口
 
 ```http
-GET /v3/soul/emotion/trace?session=s&limit=20&turn=t-8841
-→ [ { "turnId": "t-8841", "at": "22:41",
-       "before": { "label": "…", "valence": 0.05 },
-       "after":  { "label": "…", "valence": -0.42, "arousal": 0.58 },
-       "trigger": { "quote": "这个又炸了", "referent": "接口又挂" },
-       "gates": [{ "g": "G5", "ok": true, "drift": 0.06 }],
-       "injected": { "chars": 94, "lines": 3, "dropped": 0, "labelDropped": false } } ]
+GET /v3/soul/emotion/trace?team=t&user=u&agent=a&hours=24&limit=50
+→ { "code": 0, "data": {
+      "window": { "since": "…", "to": "…", "hours": 24 },
+      "stats":  { "status": "ok", "total": 12, "hits": 11, "misses": 1,
+                  "hitRate": 0.917, "byMiss": { "llm-timeout": 1 } },
+      "turns": [ { "turnId": "t-8841", "at": "22:41", "session": "s",
+                   "status": "hit", "miss": null, "traceId": "e-8841",
+                   "before": { "label": "…", "valence": 0.05, "arousal": 0.40 },
+                   "after":  { "label": "…", "valence": -0.42, "arousal": 0.58 } } ] } }
 ```
+
+`turns` 每轮一行，来源是账本表 `soul_emotion_turns`（`turn_id` + 租户为主键，记 `status=hit|miss`、`miss_reason`、`trace_id`）——读数表只记「读到了什么」，只靠它，没读出来的轮次在时间轴上等于不存在。`before`/`after` 由 `soul_emotions` 按 `turnId` 挂回；`phase` 为空的历史行不挂（它们没有「这一轮」的身份）。`hours` 夹在 1–720，`limit` 夹在 1–200。
+
+实现：`MemoryCore/src/gateway/soul-emotion-trace-endpoint.ts`；账本写入在 `soul-turn-endpoint.ts` 的 `buildSoulTurn`（写失败只 warn，不影响本轮注入）。
 
 没有读数的轮次也出现在时间轴上：`"after": null, "miss": "llm-timeout"`。**缺席要可见**——否则“为什么这几轮她像没情绪”永远查不出来。
 
@@ -235,7 +241,9 @@ GET /v3/soul/emotion/trace?session=s&limit=20&turn=t-8841
 "emotion": { "traceId": "e-8841", "chars": 94, "lines": 3, "dropped": 0, "labelDropped": false }
 ```
 
-`/v3/soul/injection/stats` 增两项：`emotion.hitRate`（有读数的轮次占比）、`emotion.gateRejects`（按闸门分组）。
+`/v3/soul/injection/stats` 的 `emotion` 块（`soul-injection-stats-endpoint.ts`）：`{ status:"ok", total, hits, misses, hitRate, byMiss }`；`total=0` 时 `hitRate` 为 `null`（0/0 不是 0%，写 0 会把「还没开始跑」画成「全挂」）。闸门拒绝不单列字段——它就是 `byMiss` 里的 `gate:G3` 这类原因码，**拒绝和超时在同一个维度上**：都是「这一轮没读出来」。
+
+账本缺实现（`emotionTurnStats` 不在 store 上）时 `status:"skipped", reason:"no_ledger"`；宿主没起 core 或取 store 抛错是 `no_store`；读库抛错是 `db_error`。三者分开，排障时才知道该往哪看。
 
 **没有 `degradedRate`。** 没有降级这回事，就没有可降级的比率；能看的只有“多少轮真的读出来了”和“为什么没读出来”。
 

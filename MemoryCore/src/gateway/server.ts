@@ -57,6 +57,7 @@ import { handleSoulIntrospectRoute } from "./soul-introspect-endpoint.js";
 import { handleSoulCardRoute, handleSoulLabelsRoute, handleSoulTraitStateRoute } from "./soul-card-endpoint.js";
 import { handleSoulTurnRoute } from "./soul-turn-endpoint.js";
 import { handleSoulEmotionsRoute } from "./soul-emotions-endpoint.js";
+import { handleSoulEmotionTraceRoute } from "./soul-emotion-trace-endpoint.js";
 import { handleSoulPersonRoute, handleSoulPersonSearchRoute, handleSoulPersonsRoute } from "./soul-person-endpoint.js";
 import { handleSoulInjectionRoute } from "./soul-injection-endpoint.js";
 import { handleSoulSceneLedgerRoute } from "./soul-scene-ledger-endpoint.js";
@@ -1315,6 +1316,8 @@ export class TdaiGateway {
           pathname === "/v3/soul/turn" ||
           pathname === "/v3/soul/trait-state" ||
           pathname === "/v3/soul/emotions" ||
+          // ADR-0032 E9：每轮自评时间轴（含缺席轮次）；命中率也从同一份账本算。
+          pathname === "/v3/soul/emotion/trace" ||
           pathname === "/v3/soul/labels" ||
           pathname === "/v3/soul/scene-ledger" ||
           // 按前缀放行 /v3/soul/person 家族：新增子路径（如 person/search）不必再回来改白名单，
@@ -1334,6 +1337,7 @@ export class TdaiGateway {
         };
         if (await handleSoulTraitStateRoute(url, method, sendJson, res, deps)) return;
         if (await handleSoulEmotionsRoute(url, method, sendJson, res, deps)) return;
+        if (await handleSoulEmotionTraceRoute(url, method, sendJson, res, deps)) return;
         if (await handleSoulPersonRoute(url, method, sendJson, res, deps)) return;
         if (await handleSoulPersonsRoute(url, method, sendJson, res, deps)) return;
         if (await handleSoulPersonSearchRoute(url, method, sendJson, res, deps)) return;

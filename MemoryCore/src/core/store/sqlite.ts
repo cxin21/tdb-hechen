@@ -239,6 +239,7 @@ import type { TraitLabelRow } from "../soul/trait-drift.js";
 import type {
   PersonaItem,
   SoulEmotionRecord,
+  SoulEmotionTurnRecord,
   SoulEpisode,
   SoulEpisodeQuote,
   SoulGateStat,
@@ -1540,6 +1541,24 @@ export class VectorStore implements IMemoryStore {
         /* 列已存在 */
       }
     }
+    // ADR-0032 E9：每轮自评的到账账本。读数表只记「读到了什么」，读不到的那一轮
+    // 在库里什么都不留 —— 于是 trace 上「没读到」与「没发生」不可分辨，命中率也算不出来。
+    // 一行 = 一轮；hit 指向读数，miss 带原因码。主键含 turn_id，重放同一轮是幂等的。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS soul_emotion_turns (
+      turn_id TEXT NOT NULL,
+      team_id TEXT NOT NULL DEFAULT 'default',
+      user_id TEXT NOT NULL DEFAULT 'default',
+      agent_id TEXT NOT NULL DEFAULT 'default',
+      session_id TEXT NOT NULL DEFAULT '',
+      at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'miss',
+      miss_reason TEXT,
+      trace_id TEXT,
+      PRIMARY KEY (turn_id, team_id, user_id, agent_id)
+    )`);
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_soul_emotion_turns_tenant_at ON soul_emotion_turns(team_id, user_id, agent_id, at)",
+    );
     this.db.exec(
       "CREATE INDEX IF NOT EXISTS idx_soul_episodes_tenant_kind ON soul_episodes(team_id, user_id, agent_id, kind, at)",
     );
@@ -5173,6 +5192,114 @@ export class VectorStore implements IMemoryStore {
         /* 已在回滚态 */
       }
       throw err;
+    }
+  }
+
+  /* —— 每轮自评的到账账本（soul_emotion_turns，ADR-0032 E9）——
+   * 写侧只记「这一轮到没到账」，不记正文：miss 的原因码足够回答「为什么没有」。
+   * 失败只 warn —— 账本写不进去不该让这一轮的注入失败（读数本身已经落库了）。 */
+  recordSoulEmotionTurn(tenant: CoreTenant | undefined, row: SoulEmotionTurnRecord): { inserted: number } {
+    const t = normalizeCoreTenant(tenant);
+    const turnId = typeof row.turnId === "string" ? row.turnId.trim() : "";
+    if (turnId === "") return { inserted: 0 };
+    try {
+      const info = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO soul_emotion_turns (
+            turn_id, team_id, user_id, agent_id, session_id, at, status, miss_reason, trace_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          turnId,
+          t.teamId,
+          t.userId,
+          t.agentId,
+          typeof row.sessionId === "string" ? row.sessionId : "",
+          row.at,
+          row.status === "hit" ? "hit" : "miss",
+          row.status === "hit" ? null : (typeof row.miss === "string" && row.miss !== "" ? row.miss : null),
+          typeof row.traceId === "string" && row.traceId !== "" ? row.traceId : null,
+        );
+      return { inserted: Number(info.changes ?? 0) > 0 ? 1 : 0 };
+    } catch (err) {
+      this.logger?.warn?.(
+        `${TAG} [soul_emotion_turns] record failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { inserted: 0 };
+    }
+  }
+
+  listSoulEmotionTurns(
+    tenant?: CoreTenant,
+    opts?: { limit?: number; since?: string },
+  ): SoulEmotionTurnRecord[] {
+    const t = normalizeCoreTenant(tenant);
+    const limit = Math.max(1, Math.min(5000, Math.floor(opts?.limit ?? 200)));
+    try {
+      const where = ["team_id = ?", "user_id = ?", "agent_id = ?"];
+      const args: Array<string | number> = [t.teamId, t.userId, t.agentId];
+      if (opts?.since) {
+        where.push("at >= ?");
+        args.push(opts.since);
+      }
+      args.push(limit);
+      const rows = this.db
+        .prepare(`SELECT * FROM soul_emotion_turns WHERE ${where.join(" AND ")} ORDER BY at DESC, turn_id DESC LIMIT ?`)
+        .all(...(args as SQLInputValue[])) as unknown as Array<Record<string, unknown>>;
+      return (rows ?? []).map((row) => ({
+        turnId: String(row.turn_id ?? ""),
+        at: String(row.at ?? ""),
+        sessionId: String(row.session_id ?? ""),
+        status: row.status === "hit" ? ("hit" as const) : ("miss" as const),
+        miss: typeof row.miss_reason === "string" ? row.miss_reason : null,
+        traceId: typeof row.trace_id === "string" ? row.trace_id : null,
+      }));
+    } catch (err) {
+      this.logger?.warn?.(
+        `${TAG} [soul_emotion_turns] list failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return [];
+    }
+  }
+
+  /** 窗口内的到账统计：命中率与 miss 分布都从这张表算，不再依赖插件回报。 */
+  emotionTurnStats(
+    tenant?: CoreTenant,
+    opts?: { since?: string },
+  ): { total: number; hits: number; misses: number; byMiss: Record<string, number> } {
+    const t = normalizeCoreTenant(tenant);
+    try {
+      const where = ["team_id = ?", "user_id = ?", "agent_id = ?"];
+      const args: Array<string | number> = [t.teamId, t.userId, t.agentId];
+      if (opts?.since) {
+        where.push("at >= ?");
+        args.push(opts.since);
+      }
+      const rows = this.db
+        .prepare(
+          `SELECT status, miss_reason, COUNT(*) AS n FROM soul_emotion_turns WHERE ${where.join(" AND ")} GROUP BY status, miss_reason`,
+        )
+        .all(...(args as SQLInputValue[])) as unknown as Array<Record<string, unknown>>;
+      let hits = 0;
+      let misses = 0;
+      const byMiss: Record<string, number> = {};
+      for (const row of rows ?? []) {
+        const n = Number(row.n ?? 0);
+        if (!Number.isFinite(n) || n <= 0) continue;
+        if (row.status === "hit") {
+          hits += n;
+          continue;
+        }
+        misses += n;
+        const key = typeof row.miss_reason === "string" && row.miss_reason !== "" ? row.miss_reason : "unknown";
+        byMiss[key] = (byMiss[key] ?? 0) + n;
+      }
+      return { total: hits + misses, hits, misses, byMiss };
+    } catch (err) {
+      this.logger?.warn?.(
+        `${TAG} [soul_emotion_turns] stats failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { total: 0, hits: 0, misses: 0, byMiss: {} };
     }
   }
 

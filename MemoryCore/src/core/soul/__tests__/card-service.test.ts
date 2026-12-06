@@ -378,7 +378,7 @@ describe("soul card service：v13 的实现路径", () => {
    * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段从冻结卡挪到尾巴，
    * 每轮按当前读数重渲染，标题必须是插件侧约定的第一人称。
    */
-  it("通道 B：每轮现渲染的性格段与情绪段（m01230）", async () => {
+  it("通道 B：每轮现渲染的性格段（情绪节已迁出，ADR-0032 E3）", async () => {
     const { store } = makeStore();
     const turn = await assembleSoulTurn({
       store,
@@ -387,7 +387,8 @@ describe("soul card service：v13 的实现路径", () => {
     });
     expect(turn.sections).toBeDefined();
     expect(turn.sections?.character).toContain("## 【你的性格】");
-    expect(turn.sections?.emotion).toContain("## 【你当前的情绪】");
+    // ADR-0032 E3：情绪节不再由卡/尾巴渲染，改由 soul-turn-endpoint 按自评读数给 sections.emotion。
+    expect(turn.sections).toEqual({ character: expect.stringContaining("## 【你的性格】") });
     // 两段与 400 字尾巴分开：尾巴里不该再出现性格节标题。
     expect(turn.text).not.toContain("## 【你的性格】");
   });

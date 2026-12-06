@@ -41,36 +41,9 @@ export const AXIS_MEANINGS: Readonly<Record<string, string>> = {
  * 评价五维打分后落进 24 个模板之一。原来把 moodLabel（「略暖」这类偏离档位词）
  * 印成「综合分析情绪」，等于把心境当情绪讲。现在心境只作背景，冠在情绪之下。
  */
-const MOOD_MEANINGS = {
-  valence: "效价，越高越开心",
-  arousal: "唤醒，越高越绷着",
-  dominance: "掌控，越高越拿得住",
-} as const;
-
-/**
- * 评价五维的释义（判侧 AppraisalVector 的四个数值维 + 归因）。
- *
- * 生产实测（2026-11-25）：情绪节原来只印 valence/arousal/dominance 三个读数，
- * 再把 moodLabel 当「综合分析情绪」印出来——而 moodLabel 是「略暖」这类**偏离档位词**，
- * 不是任何一种情绪。情绪是按这五维打分后落进 24 个模板之一的（emotion.ts），
- * 所以这一节必须先把五维摆出来，再给一句由五维推出来的综合判断。
- */
-const APPRAISAL_MEANINGS = {
-  goalRelevance: "跟你在意的事有多近",
-  expectationViolation: "离你预想的有多少出入",
-  control: "你觉得自己能不能处理",
-  normCompatibility: "和你认的规矩合不合",
-} as const;
-
-/** 情绪五维里四个数值维的字段名（渲染顺序即判侧顺序）。 */
-const APPRAISAL_DIMS = ["goalRelevance", "expectationViolation", "control", "normCompatibility"] as const;
-
-/** 归因（第五维，枚举）的中文说法。 */
-const AGENCY_LABELS: Readonly<Record<string, string>> = {
-  self: "你这边起的",
-  other: "对方那边起的",
-  environment: "环境/事情本身，不怪谁",
-};
+// ADR-0032 E2：情绪节不再进稳定段（系统提示词）。稳定段只放不变设定；
+// 冻结在绑定时刻的读数会被读成恒定属性，且与每轮 sections.emotion 同一件事说两遍。
+// 五维打分/综合结论/心境底子这些档位式结论也一并退场（用户 m01467：结论不进注入面）。
 
 /** 一条真情绪的五维读数（soul_emotions.dimensions_json 的现成形状）。 */
 export interface SoulPromptAppraisal {
@@ -91,20 +64,10 @@ export interface SoulPromptCounterpart {
 export interface SoulPromptExtras {
   /** 六轴当前值（soul_trait_state 现值优先，没有行才用 traits 种子态）。 */
   axes?: AxisVector | null;
-  /** 底子行（baselineToneOf 的 text）；没有样本时传 null。 */
-  baselineTone?: string | null;
-  /** 心境第三维（掌控）：卡结构里没有，只有 soul_state 有，缺就省略这一行。 */
-  moodDominance?: number | null;
+
   /** 「你之前在做的事情」：已按时间排好的条目。 */
   recentWork?: ReadonlyArray<string>;
-  /** 此刻那条真情绪的五维读数（soul_emotions 最近一条未过期的）。 */
-  appraisal?: SoulPromptAppraisal | null;
-  /** 那条情绪的模板名（意外/踏实/失望…），不是「略暖」这类偏离档位词。 */
-  emotionLabel?: string | null;
-  /** 那条情绪对着什么（「假绿」「不写 Markdown」）。 */
-  emotionObject?: string | null;
-  /** 那条情绪的强度（0 到 1）。 */
-  emotionIntensity?: number | null;
+
   /** 对面是谁（姓名 + 档案行 + 关系行 + 连续关系状态）。 */
   counterpart?: SoulPromptCounterpart | null;
 }
@@ -274,98 +237,6 @@ function forbiddenSection(input: SoulCardV13Input): string {
   return section("绝对禁止", bullets(lines));
 }
 
-/**
- * 综合情绪分析：把五维读成一句人话。
- *
- * 原来这一句印的是 moodLabel（「略暖」「偏暖」），那是**心境偏离的档位词**，
- * 不是任何一种情绪——读着她会以为「略暖」就是此刻的心情。情绪是五维打分后
- * 落进 24 个模板之一的那个词（意外/踏实/失望/恼火…），必须带对象。
- * 所以这里只做一件事：把四维高低 + 归因折成一句判断，模板名单独印在上面。
- */
-function appraisalClauses(ap: SoulPromptAppraisal | null): string[] {
-  if (ap === null) return [];
-  const clauses: string[] = [];
-  const goal = num(ap.goalRelevance);
-  const violated = num(ap.expectationViolation);
-  const control = num(ap.control);
-  const norm = num(ap.normCompatibility);
-  if (goal !== null) {
-    clauses.push(goal >= 0.55 ? "跟你真在意的事贴得很近" : goal <= 0.25 ? "离你在意的事还远" : "跟你挂心的事算沾着");
-  }
-  if (violated !== null) {
-    clauses.push(violated >= 0.5 ? "跟你预想的不一样" : violated >= 0.2 ? "有一点出乎预料" : "没跳出你的预料");
-  }
-  if (control !== null) {
-    clauses.push(control >= 0.55 ? "你拿得住" : control <= 0.3 ? "你一时处理不了" : "能不能处理还看不准");
-  }
-  if (norm !== null) {
-    clauses.push(norm <= 0.3 ? "不合你认的规矩" : norm >= 0.7 ? "不犯你认的规矩" : "规矩上说得过去");
-  }
-  const agency = oneLine(ap.agency ?? "");
-  if (agency !== "") clauses.push(AGENCY_LABELS[agency] ?? agency);
-  return clauses;
-}
-
-/**
- * 情绪节：一条真情绪（对象 + 模板名 + 强度 + 五维读数 + 综合判断），
- * 再把心境三个读数与底子行垫在下面当背景。
- *
- * P7 再修（2026-11-26，用户 m04005）：原来只印 valence/arousal/dominance 三个读数，
- * 再把 moodLabel 当「综合分析情绪」印出来——「略暖」不是情绪。现在按用户要求
- * 改成「五维及其分数 + 一条综合情绪分析」，并且除 ## 【标题】外每行都以 - 开头。
- */
-function emotionSection(input: SoulCardV13Input, extras: SoulPromptExtras): string {
-  const lines: string[] = [];
-  const label = oneLine(extras.emotionLabel ?? "");
-  const object = oneLine(extras.emotionObject ?? "");
-  const intensity = num(extras.emotionIntensity);
-  const ap = extras.appraisal ?? null;
-
-  // 一、此刻的那条情绪：先点对象，再点模板名，最后给强度。没有活情绪就不编。
-  if (label !== "") {
-    const head = object !== "" ? `对着「${object}」，是${label}` : `是${label}`;
-    lines.push(intensity !== null ? `- 此刻的情绪：${head}（强度 ${fix2(intensity)}）` : `- 此刻的情绪：${head}`);
-  }
-
-  // 二、五维读数：四个数值维逐条给分，第五维是归因（枚举，不打分）。
-  for (const dim of APPRAISAL_DIMS) {
-    const v = num(ap?.[dim]);
-    if (v === null) continue;
-    lines.push(`- ${dim}（${APPRAISAL_MEANINGS[dim]}）：${fix2(v)}`);
-  }
-  const agency = oneLine(ap?.agency ?? "");
-  if (agency !== "") {
-    lines.push(`- agency（这一下是谁起的）：${AGENCY_LABELS[agency] ?? agency}`);
-  }
-
-  // 三、综合情绪分析：由上面五维折出来的一句判断，不是另一个标签。
-  const clauses = appraisalClauses(ap);
-  if (clauses.length > 0) {
-    const tail = label !== "" ? `，落成「${label}」这口气` : "";
-    lines.push(`- 综合分析情绪：${clauses.join("，")}${tail}。`);
-  }
-
-  // 四、心境：**背景**，不是情绪。三个读数 + 基线 + 底子行。
-  const mood = input.mood ?? null;
-  if (mood !== null) {
-    const v = num(mood.valence);
-    const a = num(mood.arousal);
-    const bv = num(mood.baselineValence);
-    const ba = num(mood.baselineArousal);
-    if (v !== null) lines.push(`- 心境 valence（${MOOD_MEANINGS.valence}）：${fix2(v)}`);
-    if (a !== null) lines.push(`- 心境 arousal（${MOOD_MEANINGS.arousal}）：${fix2(a)}`);
-    const d = num(extras.moodDominance);
-    if (d !== null) lines.push(`- 心境 dominance（${MOOD_MEANINGS.dominance}）：${fix2(d)}`);
-    if (bv !== null && ba !== null) {
-      lines.push(`- 心境基线：valence ${fix2(bv)}、arousal ${fix2(ba)}（长期底色，不随手改）`);
-    }
-  }
-  const tone = oneLine(extras.baselineTone ?? "");
-  if (tone !== "") lines.push(`- 心境底子：${tone}。`);
-  if (lines.length === 0) return "";
-  // 2026-11-27（用户 m00802）：节名第二人称，与其余三节同一口吻。
-  return section("你当前的情绪", lines.join("\n"));
-}
 
 /** 生活节：soul_agent_life 四栏逐条，不把工作口径的 doings 写成她的日子。 */
 function lifeSection(input: SoulCardV13Input): string {
@@ -503,7 +374,6 @@ export function renderSoulPromptV1(
     characterSection(input, extras),
     speechSection(input),
     forbiddenSection(input),
-    emotionSection(input, extras),
     lifeSection(input),
     memorySection(input, extras),
     counterpartSection(extras),
@@ -532,11 +402,3 @@ export function renderSoulLiveCharacter(input: {
   return characterSection(shell, { axes: input.axes ?? null });
 }
 
-/** 每轮实时渲染「你当前的情绪」节：心境三读数 + 此刻那条真情绪的五维（见 emotionSection）。 */
-export function renderSoulLiveEmotion(input: {
-  mood: SoulCardV13Input["mood"];
-  extras: SoulPromptExtras;
-}): string {
-  const shell = { mood: input.mood ?? null } as unknown as SoulCardV13Input;
-  return emotionSection(shell, input.extras);
-}

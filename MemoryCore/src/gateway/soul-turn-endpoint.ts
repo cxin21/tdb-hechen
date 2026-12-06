@@ -264,6 +264,27 @@ export async function buildSoulTurn(payload: SoulTurnPayload, deps: SoulTurnRout
     deps.logger?.warn?.("[soul-turn] 本轮没有情绪读数：" + appraised.miss);
   }
 
+  // ADR-0032 E9：每轮写一行到账记录——命中带 traceId，缺席带原因码。
+  // 没有它，trace 上「这一轮没读到」与「这一轮根本没发生」不可分辨，命中率也无从算起。
+  // 账本写失败不阻断注入：读数已经落库，少一行审计不该让整轮少一段。
+  try {
+    const record = store.recordSoulEmotionTurn;
+    if (typeof record === "function") {
+      await Promise.resolve(
+        record.call(store, tenant, {
+          turnId: payload.turnId,
+          at: now,
+          sessionId: payload.session,
+          status: appraised.ok ? "hit" : "miss",
+          miss: appraised.ok ? null : appraised.miss,
+          traceId: appraised.ok ? appraised.traceId : null,
+        }),
+      );
+    }
+  } catch (err) {
+    deps.logger?.warn?.("[soul-turn] 到账记录写失败：" + (err instanceof Error ? err.message : String(err)));
+  }
+
   const stateData: TurnStateAssembly | null = state;
   return {
     ok: true as const,

@@ -867,6 +867,25 @@ export interface SoulInjectionStats {
   embodiment:
     | ({ status: "ok" } & EmbodimentResult)
     | { status: "skipped"; reason: "no_store" | "no_signatures" | "no_ledger" | "db_error" };
+  /**
+   * ADR-0032 E9：**情绪自评的到账率**——唯一一条 SLO。
+   *
+   * 分子分母都来自 Core 自己的账本（soul_emotion_turns），不靠插件回报：
+   * 插件只看得见「本轮注入了几段」，而命中率问的是「这一轮到底有没有读到读数」。
+   * 没有降级通道可统计（ADR-0032 E12 没有中间态），所以这里不放 degradedRate：
+   * 只有「读到 / 没读到」两种结果，miss 的原因码在 `byMiss` 里。
+   * `hitRate` 为 null 表示窗口内还没跑过一轮——0/0 不是 0%，写 0 会把「没开始」画成「全挂」。
+   */
+  emotion:
+    | {
+        status: "ok";
+        total: number;
+        hits: number;
+        misses: number;
+        hitRate: number | null;
+        byMiss: Record<string, number>;
+      }
+    | { status: "skipped"; reason: "no_store" | "no_ledger" | "db_error" };
   note?: "journal_disabled";
 }
 
@@ -894,6 +913,7 @@ function emptyStats(hours: number, from: string, to: string): SoulInjectionStats
     scanTruncated: { journal: false, plugin: false, pluginBytesSkipped: 0 },
     usage: { rows: 0, sessions: 0, withOverlap: 0, avgOverlapPct: 0, maxOverlapPct: 0, lastAt: null },
     embodiment: { status: "skipped", reason: "no_ledger" },
+    emotion: { status: "skipped", reason: "no_ledger" },
     plugin: {
       path: "",
       rows: 0,
@@ -1283,6 +1303,53 @@ export async function handleSoulInjectionStatsRoute(
       }
     })();
 
+    // ADR-0032 E9：情绪自评的到账率。账本没实现时显式 skipped，不冒充 0 命中——
+    // 「没采集」和「全都没读到」在面板上必须是两种样子，否则缺采集会被洗成事故、事故会被洗成缺采集。
+    const emotion: SoulInjectionStats["emotion"] = await (async () => {
+      if (deps.getStore === undefined) return { status: "skipped" as const, reason: "no_store" as const };
+      let store: unknown;
+      try {
+        store = deps.getStore();
+      } catch {
+        return { status: "skipped" as const, reason: "no_store" as const };
+      }
+      // 拿到 null 和「拿到一个没这方法的对象」是两件事：前者是宿主没起 core（no_store），
+      // 后者是这条链这一版没实现（no_ledger）。混成同一个 reason，排障时会走错方向。
+      if (store === null || store === undefined) return { status: "skipped" as const, reason: "no_store" as const };
+      const fn = (
+        store as {
+          emotionTurnStats?: (tenant?: unknown, opts?: { since?: string }) => unknown;
+        }
+      ).emotionTurnStats;
+      if (typeof fn !== "function") return { status: "skipped" as const, reason: "no_ledger" as const };
+      try {
+        const raw = await Promise.resolve(
+          fn.call(store, { teamId, userId: userId ?? "default", agentId }, { since: from }),
+        );
+        const s = (raw ?? {}) as {
+          total?: number;
+          hits?: number;
+          misses?: number;
+          byMiss?: Record<string, number>;
+        };
+        const total = typeof s.total === "number" && Number.isFinite(s.total) ? s.total : 0;
+        const hits = typeof s.hits === "number" && Number.isFinite(s.hits) ? s.hits : 0;
+        return {
+          status: "ok" as const,
+          total,
+          hits,
+          misses: typeof s.misses === "number" && Number.isFinite(s.misses) ? s.misses : total - hits,
+          hitRate: total > 0 ? Math.round((hits / total) * 1000) / 1000 : null,
+          byMiss: s.byMiss ?? {},
+        };
+      } catch (err) {
+        deps.logger?.warn?.(
+          `[soul-injection-stats] emotion ledger read failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return { status: "skipped" as const, reason: "db_error" as const };
+      }
+    })();
+
     const data: SoulInjectionStats = {
       window: { hours, from, to },
       rows,
@@ -1308,6 +1375,7 @@ export async function handleSoulInjectionStatsRoute(
       plugin: publicPlugin(plugin),
       usage,
       embodiment,
+      emotion,
     };
     sendJson(res, 200, { code: 0, data });
     return true;
