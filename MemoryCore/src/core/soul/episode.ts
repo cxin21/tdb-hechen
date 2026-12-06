@@ -128,6 +128,93 @@ const COST_MARKERS: RegExp[] = [
   /\b(?:give up|sacrifice|costs?|miss|slower|spend (?:more )?time|give up speed|pay the price)\b/iu,
 ];
 
+/** 害羞 / 嘴硬：生活语域里先判这一条——「哼，你才可爱」说的是不好意思，不是打趣。 */
+const SHY_MARKERS: RegExp[] = [
+  /(?:哼|才不是|才没有|才不|哪有那么好|你别夸|别夸我|不好意思|脸红|羞)/u,
+  /\b(?:no way|stop it|you are exaggerating|i am not|blushing)\b/iu,
+];
+
+/** 软情绪词：生活语域里的负向证据（「心里堵得慌」说不出是哪种情绪，但方向是负的）。 */
+const LIFE_NEGATIVE_MARKERS: RegExp[] = [
+  /(?:难过|难受|委屈|失落|烦|累|疲惫|没劲|空落落|心里堵|堵得慌|发飘|发虚|撑不住|不太?想(?:说话|开口|聊|动)|被否|不是滋味|心累|失望|不安|愧疚|尴尬|无奈|悬着|着急|恼火)/u,
+];
+
+/** 偏好：他说自己爱吃什么、受不了什么——生活语域里最稳定的一类事实。 */
+const PREFERENCE_MARKERS: RegExp[] = [
+  /(?:最爱|最喜欢|受不了|不爱吃|讨厌|绝配|必须配|离不开|就好这口|不喜欢)/u,
+  /\b(?:i love|i hate|can not stand|my favorite|i prefer)\b/iu,
+];
+
+/** 日常：他在过日子（睡醒 / 吃饭 / 通勤 / 天气），不是在对我说事。 */
+const DAILY_MARKERS: RegExp[] = [
+  /(?:刚睡醒|起床了|在吃饭|吃过了|追剧|打游戏|在路上|在外面|刚看到|下雨了|出门|下班了|洗漱|睡觉了)/u,
+  /\b(?:just woke up|eating|on my way|out now|just saw|raining|heading home|going to bed)\b/iu,
+];
+
+/** 心情词：命名标签缺席时给方向用；不负责给标签。 */
+const MOOD_MARKERS: RegExp[] = [
+  /(?:开心|高兴|难过|难受|委屈|害羞|不爽|失落|烦|累|疲惫|没劲|空落落)/u,
+  /(?:欣慰|自豪|感激|释然|尴尬|愧疚|同情|失望|振奋|来劲|踏实|安心|笃定)/u,
+  /(?:悬着|没底|着急|恼火|心烦|提不起劲|平静|无奈|意外)/u,
+  /(?:心里堵|堵得慌|发飘|发虚|撑不住|不太?想(?:说话|开口|聊|动)|被否|不是滋味|心累)/u,
+  /\b(?:happy|sad|tired|exhausted|annoyed|anxious|calm|grateful|lonely|down)\b/iu,
+];
+
+/** 打趣：他在跟我玩，不是在派活，也不是在陈述情绪。 */
+const TEASE_MARKERS: RegExp[] = [
+  /(?:好耶|笑死|绝了|离谱|真的假的|emmm|哈哈哈|嘿嘿|乐死|逗你|开玩笑)/iu,
+  /\b(?:lol|lmao|haha|no way|seriously|you are kidding)\b/iu,
+];
+
+/**
+ * 约定：他说定了以后怎么做——这是关系层的长期承诺，不是当轮派活。
+ * 单说「以后」不算：必须有「约定」或「往后 + 禁令 / 要求」的形状。
+ */
+const AGREEMENT_MARKERS: RegExp[] = [
+  /(?:说好|讲好|约好|商量好|约定|定好|一言为定|拉勾)/u,
+  /(?:以后|往后|从今(?:天|儿)?起|今后|每晚|每周)[^。！？]{0,30}(?:别|不要|不用|不必|不许|不准|不能|得|要)/u,
+  /\b(?:deal|agreed|from now on|every night|every week)\b/iu,
+];
+
+/**
+ * S14（A12）：标签 → 典型说法。命中即按这个标签落模板，不再靠 PAD 就近猜；
+ * 表里点不到的说法仍走两档路由（正 / 负），未知情绪宁可粗，也不编一个标签。
+ */
+const LIFE_LABEL_MARKERS: ReadonlyArray<{ label: string; patterns: RegExp[] }> = [
+  { label: "振奋", patterns: [/(?:干劲|来劲|精神一振|恨不得|浑身是劲|斗志|跃跃欲试)/u] },
+  { label: "踏实", patterns: [/(?:按部就班|心里很稳|稳稳当当|踏踏实实|一步一个脚印|心里有底)/u] },
+  { label: "笃定", patterns: [/(?:想清楚|就这么定|不改了|拿定主意|打定主意)/u] },
+  { label: "悬着", patterns: [/(?:悬着|心里没底|结果还没|还没出来|悬在半空|七上八下)/u] },
+  { label: "恼火", patterns: [/(?:惹火|越想越生气|火大|恼火|真气人)/u] },
+  { label: "失望", patterns: [/(?:失望|本来挺期待|白期待|落差)/u] },
+  { label: "不安", patterns: [/(?:不安|心里不踏实|总觉得哪里|心里发慌|忐忑)/u] },
+  { label: "愧疚", patterns: [/(?:愧疚|内疚|对不住|过意不去|是我做错)/u] },
+  { label: "害羞", patterns: [/(?:害羞|不好意思|脸红|羞|哪有那么好)/u] },
+  { label: "委屈", patterns: [/(?:委屈|都怪我|凭什么|明明没做错)/u] },
+  { label: "开心", patterns: [/(?:开心|高兴|快乐|美滋滋|太好了)/u] },
+  { label: "安心", patterns: [/(?:安心|有你在|放心了|踏实了)/u] },
+  { label: "感激", patterns: [/(?:感激|谢谢你|感谢|多亏|辛苦了)/u] },
+  { label: "自豪", patterns: [/(?:自豪|骄傲|我自己弄成|这是我做的)/u] },
+  { label: "着急", patterns: [/(?:着急|来不及|急死|赶不上)/u] },
+  { label: "无奈", patterns: [/(?:无奈|没办法|只能这样)/u] },
+  { label: "意外", patterns: [/(?:意外|没想到|出乎意料|居然)/u] },
+  { label: "平静", patterns: [/(?:平静|没什么起伏|心里很静|淡淡的)/u] },
+  { label: "释然", patterns: [/(?:释然|想通了|放下了|松了一口)/u] },
+  { label: "尴尬", patterns: [/(?:尴尬|下不来台|社死)/u] },
+  { label: "失落", patterns: [/(?:失落|空落落|提不起劲)/u] },
+  { label: "烦躁", patterns: [/(?:烦躁|心烦|静不下来|什么事都做不完)/u] },
+  { label: "欣慰", patterns: [/(?:欣慰|长大了)/u] },
+  { label: "同情", patterns: [/(?:同情|心疼你|难为你了|替你难过)/u] },
+];
+
+/** 她点名了自己的心情时，返回那个标签；否则 null（不猜）。 */
+function firstNamedLifeLabel(text: string): string | null {
+  for (const row of LIFE_LABEL_MARKERS) {
+    for (const p of row.patterns) if (p.test(text)) return row.label;
+  }
+  return null;
+}
+
 /**
  * 每会话「每 tick 最多新增」配额（B1）：由 worker 在 commit 前对「本轮新增」执行。
  * 扫描期不再按它截断——否则最早入账的几条会永久占住名额，后面的合格消息永远进不来。
@@ -194,6 +281,11 @@ export const KIND_ZH: Record<SoulEpisodeKind, string> = {
   complaint: "追责",
   pressure: "催促",
   resignation: "作罢",
+  mood_shift: "心情",
+  preference: "偏好",
+  daily: "日常",
+  tease: "打趣",
+  agreement: "约定",
   work: "任务",
 };
 
@@ -207,6 +299,12 @@ const KIND_BASE_VALENCE: Record<SoulEpisodeKind, number> = {
   complaint: -0.5,
   pressure: -0.25,
   resignation: -0.2,
+  // 生活语域：方向用词面极性，scoreAffect 会按软情绪词再收紧；这里的数只作兜底。
+  mood_shift: -0.15,
+  preference: 0.2,
+  daily: 0.1,
+  tease: 0.3,
+  agreement: 0.25,
   // work 不代表他有情绪：方向恒 0，强度由 scoreAffect 单独给固定小值。
   work: 0,
 };
@@ -221,6 +319,12 @@ const KIND_WEIGHT: Record<SoulEpisodeKind, number> = {
   pressure: 2,
   resignation: 1,
   affect: 1,
+  // 生活语域：心情与偏好比「打趣 / 日常」更值得记，但都低于工作语域里的纠正与追责。
+  mood_shift: 3,
+  preference: 3,
+  agreement: 3,
+  tease: 2,
+  daily: 1,
   // 最低权重：派活是背景信息，不该盖过任何一条真有态度的短句（排序用）。
   work: 0,
 };
@@ -254,8 +358,27 @@ export const EPISODE_KIND_LAYERS: Readonly<Record<SoulEpisodeKind, readonly Soul
   pressure: ["relationship"],
   affect: ["relationship"],
   resignation: ["boundary", "relationship"],
+  mood_shift: ["relationship", "values"],
+  preference: ["values"],
+  daily: ["relationship"],
+  tease: ["relationship"],
+  agreement: ["boundary", "relationship"],
   work: [],
 };
+
+/**
+ * 生活语域 kind（P1）：这五类说的是「她在过自己的日子」，不是「他给了我什么指令」。
+ * 消费方据此分流——工作语域走纠正/追责/派活那几层，生活语域走心情与关系那几层。
+ */
+export function isLifeKind(kind: SoulEpisodeKind): boolean {
+  return kind === "mood_shift" || kind === "preference" || kind === "daily" || kind === "tease" || kind === "agreement";
+}
+
+/** 只由「她的日子」供料的 kind（不含 work：派活不是她的生活，也不是她的心情）。 */
+export const AGENT_LIFE_SOURCE_KINDS: readonly SoulEpisodeKind[] = ["daily", "mood_shift", "preference", "tease"];
+
+/** 「她在过什么日子」的宽口径：work 也算她的一天，但不算她的心情。 */
+export const AGENT_LIFE_DOINGS_SOURCE_KINDS: readonly SoulEpisodeKind[] = ["daily", "mood_shift", "preference", "tease", "work"];
 
 /** layers 的输出次序：固定成注入层序的子集，保证同一批信号每次算出同一个数组（可回放）。 */
 const EPISODE_LAYER_ORDER: readonly SoulLayer[] = ["identity", "values", "boundary", "relationship"];
@@ -366,12 +489,47 @@ interface UserMessageClassification {
   layerSignals: SoulEpisodeSignal[];
 }
 
+/**
+ * 生活语域的二级分类（P1 + A12）：只有工作语域一个都没命中时才轮到它。
+ *
+ * 判定序：嘴硬 → 点名标签 → 心情词 → 打趣 → 偏好 → 约定 → 日常。
+ * 点名标签放在打趣之前：她说「有点失落」是在报心情，不是在跟我开玩笑。
+ */
+function classifyLifeKind(text: string): { kind: SoulEpisodeKind; signals: string[] } | null {
+  const shy = firstHit(text, SHY_MARKERS);
+  if (shy) return { kind: "mood_shift", signals: [shy] };
+  const named = firstNamedLifeLabel(text);
+  if (named !== null) return { kind: "mood_shift", signals: [named] };
+  const mood = firstHit(text, MOOD_MARKERS);
+  if (mood) return { kind: "mood_shift", signals: [mood] };
+  // A14：没点名情绪、但明说自己不好受（「不太想说话 就想坐会儿」）也是心情，
+  // 不能因为没写「难过」两个字就不成事件。判定放在点名标签与心情词之后：
+  // 说得出具体情绪时以那个为准，说不出来才落到这条宽口径。
+  const lifeNeg = firstHit(text, LIFE_NEGATIVE_MARKERS);
+  if (lifeNeg) return { kind: "mood_shift", signals: [lifeNeg] };
+  const tease = firstHit(text, TEASE_MARKERS);
+  if (tease) return { kind: "tease", signals: [tease] };
+  const pref = firstHit(text, PREFERENCE_MARKERS);
+  if (pref) return { kind: "preference", signals: [pref] };
+  const agree = firstHit(text, AGREEMENT_MARKERS);
+  if (agree) return { kind: "agreement", signals: [agree] };
+  const daily = firstHit(text, DAILY_MARKERS);
+  if (daily) return { kind: "daily", signals: [daily] };
+  return null;
+}
+
 /** 主分类：按固定优先序取**一个** kind（这是 episode 的身份，不因附带信号改变）。 */
 function classifyMainKind(text: string): { kind: SoulEpisodeKind; signals: string[] } | null {
   // 只认 Lead 的裁决：builder 自己的完工回报里也写「必修」，那是转述不是被纠正。
   if (/^Team message from\s+lead\b/iu.test(text)) {
     const verdict = firstHit(text, TEAM_VERDICT_MARKERS);
     if (verdict) return { kind: "correction", signals: [verdict] };
+  }
+  // A12 自述优先闸：句子里没有第二人称、又点名了一个情绪标签，就是她在说自己的心情，
+  // 不再往工作语域里猜（「总觉得哪里不对」里的「不对」是她的不安，不是她在纠正我）。
+  const selfNamed = firstNamedLifeLabel(text);
+  if (selfNamed !== null && !/[你您]/u.test(text)) {
+    return { kind: "mood_shift", signals: [selfNamed] };
   }
   const value = firstHit(text, VALUE_MARKERS);
   if (value) return { kind: "value_conflict", signals: [value] };
@@ -399,6 +557,10 @@ function classifyMainKind(text: string): { kind: SoulEpisodeKind; signals: strin
   // 于是 episodes=0、特质 0 票、人格永远长不出来。这里只补最窄的一条：**有动作词的陈述句**。
   // work 是给特质漂移与自我史供料，不代表他有情绪——emotionObjectForEpisode 对它返回空，
   // scoreAffect 也给固定的小强度（不参与心境门）。
+  // 生活语域（P1）：工作语域全落空之后才走，且派活句式不抢——
+  // 「把测试跑完再报」是任务，不是她的心情。
+  const life = classifyLifeKind(text);
+  if (life !== null && !isTaskInstruction(text)) return life;
   if (isTaskInstruction(text)) return { kind: "work", signals: ["task_instruction"] };
   return null;
 }
@@ -504,6 +666,21 @@ function scoreAffect(
   // 2026-11-07（P0-B）：work 不评分——派活句里出现「必须/完全」是任务要求，不是他的情绪。
   // 固定 0 / 0.25 / 0.15：够进事件史与特质投票，够不到心境门的强度阈值。
   if (kind === "work") return { valence: 0, arousal: 0.25, intensity: 0.15, source: "lexicon" };
+  // 生活语域：方向由词面极性给（软情绪词一律负向），强度落 0.42 附近——
+  // 够进心境，又不会被读成一次强冲击。嘴硬 / 害羞给 valence 0：她既没难过也没高兴。
+  if (isLifeKind(kind)) {
+    const exclLife = (userText.match(/[！!]/gu) ?? []).length;
+    const shy = SHY_MARKERS.some((p) => p.test(userText));
+    const neg = hitCount(userText, LIFE_NEGATIVE_MARKERS) > 0;
+    const pos = hitCount(userText, MOOD_MARKERS) > 0 || hitCount(userText, TEASE_MARKERS) > 0;
+    const lifeValence = shy && !neg ? 0 : neg ? -0.45 : pos ? 0.4 : 0.1;
+    return {
+      valence: Number(lifeValence.toFixed(3)),
+      arousal: Number(Math.min(0.85, 0.4 + 0.06 * Math.min(3, exclLife)).toFixed(3)),
+      intensity: Number(Math.min(0.9, 0.42 + 0.06 * Math.min(3, exclLife)).toFixed(3)),
+      source: "lexicon",
+    };
+  }
   const strong = hitCount(userText, INTENSITY_MARKERS);
   const excl = (userText.match(/[！!]/gu) ?? []).length;
   let valence = KIND_BASE_VALENCE[kind];
@@ -620,7 +797,16 @@ export function mineEpisodes(
   const sorted = [...(rows ?? [])]
     .filter((r) => r && typeof r.message_text === "string" && r.message_text.trim() !== "")
     .sort((a, b) => sortKey(a) - sortKey(b) || String(a.record_id).localeCompare(String(b.record_id)));
-  const cutoff = Date.now() - windowDays * 86_400_000;
+  // 窗口锚点取「这批行里最新的一条」，不是墙钟（Round41）：事件挖掘必须是确定性切片——
+  // 同一批 L0 行今天跑与下周跑要逐字相同，否则回放、单测、重算都会随日历漂。
+  // 生产侧的窗口已由 SQL（sinceDays）裁过，这里只做同口径复核，不负责定义「现在」。
+  const newestMs = sorted.reduce((mx, r) => {
+    const iso = toIso(r);
+    const t = iso ? Date.parse(iso) : Number.NaN;
+    return Number.isFinite(t) && t > mx ? t : mx;
+  }, Number.NEGATIVE_INFINITY);
+  const anchorMs = Number.isFinite(newestMs) ? newestMs : Date.now();
+  const cutoff = anchorMs - windowDays * 86_400_000;
   const windowed = sorted
     .filter((r) => {
       const iso = toIso(r);
@@ -651,7 +837,11 @@ export function mineEpisodes(
       // 「我自己说的话」反复触发情绪与关系抽取。放开 assistant 事件属于产品级语义变更，需另立 ADR。
       if (String(row.role) !== "user") continue;
       const raw = stripBullet(row.message_text).replace(/\s+/gu, " ").trim();
-      if (raw.length < Math.max(6, minChars)) continue;
+      // 短句闸：普通发言太短就不成事件（多半是「好的」「收到」）；
+      // 但如果这句话点名了自己的情绪（「今天真的超开心」）或带嘴硬标记（「哼，你才可爱」），
+      // 字数就不再是判据——S14/S14-A9 的两条生产原句正是这样被字数闸挡掉的。
+      const shortLifeUtterance = firstNamedLifeLabel(raw) !== null || firstHit(raw, SHY_MARKERS) !== undefined;
+      if (raw.length < Math.max(6, minChars) && !(shortLifeUtterance && raw.length >= 4)) continue;
       // 注入体先剔掉再分类，否则系统提示词里的「不对/重做」会变成他的情绪事件。
       if (!isUtteranceLike(raw)) continue;
       // 团队频道的 Lead 派单会很长，但里面的裁决句（「发现 3 处收尾缺陷」）是他当众给的纠正，
@@ -747,7 +937,12 @@ export function mineEpisodes(
         (e) =>
           e.sessionId === sessionId &&
           (normalizeText(e.userStance) === key ||
-            (e.kind === cls.kind && e.object === object && Math.abs(Date.parse(e.at) - Date.parse(at)) < 10 * 60_000)),
+            // 对象为空的「同类 + 10 分钟内」不能算重复：抽不到对象时，这条判据退化成
+            // 「同一段对话里只能有一条心情」，会把 12 分钟内的 24 句自述压成一条（S14 实测）。
+            (object !== "" &&
+              e.kind === cls.kind &&
+              e.object === object &&
+              Math.abs(Date.parse(e.at) - Date.parse(at)) < 10 * 60_000)),
       );
       if (nearDup) continue;
       if (sessionEpisodes >= perSessionCap) break;
@@ -905,6 +1100,27 @@ function episodeAppraisalRaw(
     opts?.publicSession === true ||
     /当着|当众|大家|会议上|\b(?:in front of (?:everyone|the team|the group)|publicly|on the (?:call|meeting)|in the meeting)\b/iu.test(both);
   const exposure0: "public" | "private" = publicExposure0 ? "public" : "private";
+  // 生活语域（P1 + A12）：不套工作语域的归因与规范判据——她说的是自己今天怎么样，
+  // 不是我有没有做对。lifeDomain 让 pickTemplate 直接按标签落模板，或按色调落两档。
+  if (isLifeKind(ep.kind)) {
+    const named = firstNamedLifeLabel(utterance);
+    const shy = SHY_MARKERS.some((p) => p.test(utterance));
+    const neg = hitCount(utterance, LIFE_NEGATIVE_MARKERS) > 0;
+    const tone: "positive" | "negative" | "shy" | "tease" =
+      ep.kind === "tease" ? "tease" : shy && !neg ? "shy" : neg ? "negative" : "positive";
+    return {
+      goalRelevance: 0.3,
+      // 约定不是「被违背」：A17 要求这条恒 0——说定了本身没有落差。
+      expectationViolation: ep.kind === "agreement" ? 0 : neg ? 0.5 : 0,
+      control: 0.5,
+      normCompatibility: 0.6,
+      agency: "self",
+      socialExposure: exposure0,
+      lifeDomain: true,
+      lifeTone: tone,
+      ...(named !== null ? { lifeLabel: named } : {}),
+    };
+  }
   // 四类短句的情绪方向由句式决定，不再套「纠正」的默认负值——
   // 否则「辛苦你了」会被算成负向事件，「算了」会被算成失望。
   if (ep.kind === "praise") {
@@ -1125,8 +1341,20 @@ export function episodeAppraisal(
  */
 export const REPAIRED_STANCE = /(?:补上了|已按|已对齐|已改|改完|改口)/u;
 
-export function episodeRepaired(ep: { agentStance?: string; outcome?: string }): boolean {
-  return REPAIRED_STANCE.test(ep.agentStance ?? "") || REPAIRED_STANCE.test(ep.outcome ?? "");
+export function episodeRepaired(ep: {
+  agentStance?: string;
+  outcome?: string;
+  agentStanceFull?: string;
+  outcomeFull?: string;
+}): boolean {
+  // 全文列（*Full）是同一句话的未截断版本：短句里被截掉的修复词在全文里还看得见，
+  // 所以两列任一命中即已修。
+  return (
+    REPAIRED_STANCE.test(ep.agentStance ?? "") ||
+    REPAIRED_STANCE.test(ep.outcome ?? "") ||
+    REPAIRED_STANCE.test(ep.agentStanceFull ?? "") ||
+    REPAIRED_STANCE.test(ep.outcomeFull ?? "")
+  );
 }
 
 /**

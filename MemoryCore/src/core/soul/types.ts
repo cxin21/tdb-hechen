@@ -80,7 +80,10 @@ export interface PersonaItem {
    * 不引入第五个 state 是想让「合并取代」可被单一字段判定，且能原地 revive（删 validTo 即可）。
    */
   supersededBy?: string;
-  /** 取代判定码：当前只有 consolidate:cap（同 (layer, object) 活跃行超过上限）。 */
+  /**
+   * 取代判定码：consolidate:cap（同 (layer, object) 活跃行超过上限）／evidence:duplicate（同证据集、近乎逐字）
+   * ／semantic:duplicate（同层语义同义，写侧 L6.9 去重）。三种都只写 validTo，state 不变。
+   */
   supersededReason?: string;
   /** 结构化的层专属字段：boundary 的 scope/triggerExample、values 的 dilemma、voice 的 fewShot。 */
   meta?: Record<string, unknown>;
@@ -105,6 +108,19 @@ export const SOUL_EPISODE_KINDS = [
   // 八类情绪/裁决标记一个都不命中 → episodes=0、特质 0 票、人格永不长大。
   // work 只给特质漂移与自我史供料，**不代表他有情绪**（emotionObjectForEpisode 对它返回空）。
   "work",
+  // 2026-11-23（人格活起来 P1）：生活语域四类。
+  // 此前九张标记表全是工作/冲突词：PRAISE 要「改得好/辛苦了」、COMPLAINT 要「你搞错」，
+  // 「好耶」「笑死」「刚看到一只猫」「最爱白米饭」一个都不命中 → 判 work 或 null，
+  // 情绪事件恒 0、心境恒平静、卡面「现在」块整块缺席。这四类只补通道，不改既有九类的判据。
+  "mood_shift",
+  "preference",
+  "daily",
+  "tease",
+  // 2026-11-24（S13）：约定/要求语域。此前「说好了」「以后晚上十点以后就别催我干活」
+  // 在九张冲突表与四张生活表上全部零命中，只落到 work 或 null——于是「我们之间说过什么」
+  // 从不成为事件层证据，人格里长不出「答应过的事」这一层。这条只补通道，排在 daily 之后、
+  // 派活之前，九类冲突判据一个字都没动。
+  "agreement",
 ] as const;
 /* 读库时按这张表校验：新增 kind 忘了加进白名单会被静默改写成 decision，
  * 情绪评价随之被换成 0.8 的正向常态（2026-11-06 生产实证）。 */
@@ -153,10 +169,19 @@ export interface SoulEpisode {
   userStance: string;
   /** 我当时的立场/做法（逐字摘句）。 */
   agentStance: string;
+  /**
+   * 同一句话的全文（截到 400 字），判据看它、展示看上面那句。
+   * B10（2026-11-20）：修复措辞常在第 2 句之后（「有。三条都补上了」），首句列丢掉它会让
+   * 「是否已修复」永远为假——承诺停在 open、关系四态记成「只回了话」。
+   * 旧库/旧行缺列 = undefined，判据回落首句字段。
+   */
+  agentStanceFull?: string;
   /** 这件事里被放弃/付出的东西（没有就空串——不编造）。 */
   cost: string;
   /** 后续结果（下一条我的回复首句；没有就空串）。 */
   outcome: string;
+  /** 同 outcome 的全文（截到 400 字）；判据优先读它，缺列回落 outcome。见 agentStanceFull。 */
+  outcomeFull?: string;
   valence: number;
   arousal: number;
   /** 强度 0..1（由词面强度与标点决定，确定性）。 */
@@ -253,6 +278,16 @@ export interface SoulEmotionRecord {
   templateVersion: string;
   /** 判定时刻（ISO）。 */
   appraisedAt: string;
+  /**
+   * 这一条读数是「本轮对话之前」还是「之后」（ADR-0031 D1）。
+   * before = 开口前的起手情绪；after = 这条消息读完之后的情绪。
+   * 旧行（规则链产出）没有这个区分，补列后为 null——不要当成 before。
+   */
+  phase?: "before" | "after" | null;
+  /** 产生这条读数的那一轮（sha1(session\0message)[0:16]）；旧行为 null。 */
+  turnId?: string | null;
+  /** 支撑这条读数的原话（逐字引自本轮消息，G3 兜住）；旧行为 null。 */
+  evidenceQuote?: string | null;
 }
 
 export interface SoulEpisodeQuery {
@@ -318,6 +353,11 @@ export interface SoulLedgerEntry {
     | "contradict"
     | "rollback"
     | "drift"
+    /**
+     * 种子归一（a1r3-F5）：表单改了特质、本轮没有净票位移，轴值按新种子重算。
+     * 与 drift 分开记——否则 updated_at 一刷新，读者分不清「刚漂过」和「只是种子重新归了一次」。
+     */
+    | "trait_normalized"
     | "budget_omit"
     /**
      * 结论合并（P1-1）：同 (layer, meta.object) 活跃行超过上限，超出者标失效（validTo 非空）。

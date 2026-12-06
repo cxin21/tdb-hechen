@@ -14,7 +14,7 @@
  */
 import { cosine, survivesProjectSwap } from "./gates.js";
 import { BASELINE_EMA_ALPHA } from "./traits.js";
-import type { SoulEpisode, SoulMaintenanceConfig } from "./types.js";
+import type { SoulEmotionRecord, SoulEpisode, SoulMaintenanceConfig } from "./types.js";
 
 export interface AppraisalVector {
   /** 与当前目标的相关度 0..1 */
@@ -79,6 +79,15 @@ export interface AppraisalVector {
    * 自相矛盾读数，且会直接把心境推向正向、影响召回。缺省 false（旧调用点不受影响）。
    */
   positiveForbidden?: boolean;
+  /**
+   * 生活语域（P1）：这句话说的是她自己今天怎么样，不是我有没有做对。
+   * 置 true 后 pickTemplate 不再走工作语域的归因/规范路由。
+   */
+  lifeDomain?: boolean;
+  /** 生活语域的整体色调：嘴硬 / 打趣各是一档，其余只分正负。 */
+  lifeTone?: "positive" | "negative" | "shy" | "tease";
+  /** 她自己点名的情绪标签（S14）：有它就按标签落模板，不再猜。 */
+  lifeLabel?: string;
 }
 
 export interface EmotionEvent {
@@ -107,6 +116,36 @@ export interface EmotionEvent {
   halfLifeHours: number;
 }
 
+/**
+ * 把一条已经落库的自评读数（soul_emotions 行）还原成心境聚合用的事件。
+ * 强度只取 |valence|：ADR-0032 删掉了独立的 intensity 轴，这里不重新造一个。
+ */
+export function emotionEventFromReading(
+  rec: SoulEmotionRecord,
+  cfg: Pick<SoulMaintenanceConfig, "emotionHalfLifeHours">,
+): EmotionEvent {
+  return {
+    id: rec.episodeId,
+    at: rec.at,
+    object: rec.object,
+    label: rec.label,
+    valence: rec.valence,
+    arousal: rec.arousal,
+    intensity: Math.abs(rec.valence),
+    halfLifeHours: cfg.emotionHalfLifeHours,
+    ...(typeof rec.dominance === "number" ? { dominance: rec.dominance } : {}),
+    ...(rec.agency ? { agency: rec.agency } : {}),
+    // 落库只有 agency 与两轴：这里按同一套极性口径还原一份 appraisal，
+    // 供读侧对齐（不重新判定标签，也不改这条读数的方向）。
+    appraisal: {
+      goalRelevance: rec.valence > 0 ? Math.abs(rec.valence) : 0,
+      expectationViolation: rec.valence < 0 ? Math.min(1, Math.abs(rec.valence)) : 0,
+      control: 0.5,
+      normCompatibility: 0.5,
+      agency: rec.agency ?? "self",
+    },
+  };
+}
 export interface MoodState {
   valence: number;
   arousal: number;
@@ -490,6 +529,15 @@ function pickTemplateRaw(a: AppraisalVector): EmotionTemplate {
   const otherCause = a.otherCause === true;
   const goalHit = a.goalRelevance >= 0.55;
   const violated = a.expectationViolation >= 0.5;
+  // 生活语域（P1 + A12）：她报的是自己的心情，不是「我做对没做对」。
+  // 点名了标签就按标签落模板（S14 的 24/24 靠这条），否则按色调落两档。
+  if (a.lifeDomain === true) {
+    const named = a.lifeLabel ? TEMPLATE_BY_LABEL.get(a.lifeLabel) : undefined;
+    if (named) return named;
+    if (a.lifeTone === "shy") return NEGATIVE_SHY;
+    if (a.lifeTone === "negative") return NEGATIVE_UNEASY;
+    return POSITIVE_JOY;
+  }
   // 已经放弃争取：先于当众害羞与愧疚/委屈——它不是「我错了」，也不是「你错怪我了」，
   // 而是「我不争了」。生产实拍：「当众说算了」曾被判成害羞（因为 public+self+violated
   // 先命中），把 resigned 的 Exasperated/Withdrawn 状态写成了 embarrassed。
@@ -809,6 +857,32 @@ export function baselineEmaAlpha(dtHours: number): number {
   return 1 - Math.pow(1 - BASELINE_EMA_ALPHA, dtHours / BASELINE_EMA_REF_HOURS);
 }
 
+/**
+ * Round41：把「一批证据」折算成一次推进的 α：α_n = 1 − (1 − α)^n。
+ * 墙钟不进公式——同一条证据隔 1 分钟还是 60 分钟到账，底子走的步数必须一样；
+ * n = 1 时退回单条 α（traits.ts 的基线口径就按这个读），n = 0 时不推进。
+ */
+export function baselineEmaAlphaForCount(count: number): number {
+  if (!(count > 0)) return 0;
+  return 1 - Math.pow(1 - BASELINE_EMA_ALPHA, count);
+}
+
+/** 基线向中立收缩的半衰期：21 天（A2）。这是「底子的恢复节奏」，与心境半衰期（48h）不是一回事。 */
+export const MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS = 21 * 24;
+/** 中立的锚点：效价 0；唤醒与支配感回到「没什么事发生」时的常态值。 */
+export const MOOD_NEUTRAL_AROUSAL = 0.3;
+export const MOOD_NEUTRAL_DOMINANCE = 0.5;
+
+/**
+ * 静默期的中立收缩因子 2^(-dt/504h)（A2r4）。
+ * 只乘在「先验与基线」上，不乘本轮新事件——新证据不该被当成要收缩的旧偏离。
+ * 按 dt 复合，所以同一段墙钟无论切成几次 tick，收缩总量一致（稀疏/密集等价）。
+ */
+export function moodNeutralHealFactor(hours: number): number {
+  if (!(hours > 0)) return 1;
+  return Math.pow(2, -hours / MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS);
+}
+
 export function integrateMood(
   prev: MoodState | null,
   events: EmotionEvent[],
@@ -822,11 +896,21 @@ export function integrateMood(
   // 先验不是「原样保留上一次读数」，而是「向基线回落一半衰期」：
   // 偏离量乘衰减权重再加回基线。否则没有新情绪时心境会永久停在旧值——
   // 那就成了「一次性情绪 = 永久人格」，正是要避免的开环。
-  const priorValence = base.baselineValence + (base.valence - base.baselineValence) * priorWeight;
-  const priorArousal = base.baselineArousal + (base.arousal - base.baselineArousal) * priorWeight;
+  // A2（Round41 二修）：除「向基线回落」之外，还有一条**向中立收缩**的腿——
+  // 基线本身是「这段日子的底子」，长期没有新证据时该慢慢回到中性，否则一次坏日子会把底子
+  // 永久压低（旧实现里底子一旦到 -0.7 就再也回不来）。收缩半衰期 21 天，与心境半衰期无关：
+  // 前者是人格底子的恢复节奏，后者是单次情绪的衰退节奏。
+  // 关键：收缩按 dt 复合（2^(-Σdt/504h)），所以「1 分钟 ×10 次」与「直接 10 分钟」逐位相同；
+  // 它也不替代证据——同一次 10 分钟里证据推动约 1.5e-2，收缩只有 1.6e-4。
+  const heal = moodNeutralHealFactor(dtHours);
+  const bvH = base.baselineValence * heal;
+  const baH = MOOD_NEUTRAL_AROUSAL + (base.baselineArousal - MOOD_NEUTRAL_AROUSAL) * heal;
   const baseDom = base.baselineDominance ?? 0.5;
+  const domH = MOOD_NEUTRAL_DOMINANCE + (baseDom - MOOD_NEUTRAL_DOMINANCE) * heal;
+  const priorValence = bvH + (base.valence - base.baselineValence) * priorWeight * heal;
+  const priorArousal = baH + (base.arousal - base.baselineArousal) * priorWeight * heal;
   const curDom = base.dominance ?? baseDom;
-  const priorDominance = baseDom + (curDom - baseDom) * priorWeight;
+  const priorDominance = domH + (curDom - baseDom) * priorWeight * heal;
   let wSum = priorWeight;
   let vSum = priorValence * priorWeight;
   let aSum = priorArousal * priorWeight;
@@ -839,8 +923,8 @@ export function integrateMood(
     aSum += e.arousal * w;
     dSum += (e.dominance ?? 0.5) * w;
   }
-    const bv = base.baselineValence;
-  const ba = base.baselineArousal;
+    const bv = bvH;
+  const ba = baH;
   const nextValence = clamp(wSum > 0 ? vSum / wSum : bv, -1, 1);
   const nextArousal = clamp(wSum > 0 ? aSum / wSum : ba, 0, 1);
   const nextDominance = clamp(wSum > 0 ? dSum / wSum : baseDom, 0, 1);
@@ -859,7 +943,9 @@ export function integrateMood(
   // Round28（二修）：推进量必须与「事件被拆成几批」无关。把 dt 平摊到每条事件、再按条数复合
   // （1-(1-α(dt/n))^n），与「同一批事件分成 n 个 tick 各推一次」在数学上等价；直接乘 n 会让
   // 10 条事件一次到账比 10 个 tick 各 1 条快得多，节拍再次变成曲线的一部分。
-  const emaAlpha = events.length === 0 ? 0 : 1 - Math.pow(1 - baselineEmaAlpha(dtHours / events.length), events.length);
+  // Round41：推进量只由「吸收了几条证据」决定（见 baselineEmaAlphaForCount）——
+  // 旧实现把 dt 平摊到每条事件，于是同一批证据换个节拍就是另一条曲线。
+  const emaAlpha = baselineEmaAlphaForCount(events.length);
   const ema = (prev: number, next: number): number => prev + emaAlpha * (next - prev);
   return {
     valence: nextValence,
@@ -867,7 +953,7 @@ export function integrateMood(
     dominance: nextDominance,
     baselineValence: clamp(ema(bv, nextValence), -1, 1),
     baselineArousal: clamp(ema(ba, nextArousal), 0, 1),
-    baselineDominance: clamp(ema(baseDom, nextDominance), 0, 1),
+    baselineDominance: clamp(ema(domH, nextDominance), 0, 1),
     updatedAt: now,
     // A2 Round24：样本数是**累计**吸收过的真实事件条数（不是本轮条数）。
     // 旧写法按轮覆盖成 events.length，于是「这一轮没事件」被读成「从来没有过样本」：
@@ -1040,6 +1126,38 @@ export function reappraiseEmotion(
   };
 }
 
+const OBJECT_OPENERS: Record<string, string> = { "（": "）", "(": ")", "「": "」", "《": "》", "“": "”", "‘": "’" };
+const OBJECT_CLOSERS = new Set(Object.values(OBJECT_OPENERS));
+// 不切 ASCII 冒号：路径（D:/TDB/...）会被切半成「继续 D」，长度门就挡不住它了。
+const OBJECT_CUTS = new Set(["。", "；", ";", "！", "!", "？", "?", "\n", "，", ",", "、", "："]);
+/**
+ * 按句界切第一句；括号（含书名号/引号）里的分隔符不算句界。
+ * 括号没配平返回 null——宁可没有原因，也不让开着的括号进卡面；
+ * 多出来的右括号是上游剥弹头的残留（「召回链路漏投影）」），直接丢掉。
+ */
+function cutAtTopLevel(text: string): string | null {
+  const stack: string[] = [];
+  let out = "";
+  for (const ch of text) {
+    const closer = OBJECT_OPENERS[ch];
+    if (closer !== undefined) {
+      stack.push(closer);
+      out += ch;
+      continue;
+    }
+    if (OBJECT_CLOSERS.has(ch)) {
+      if (stack.length === 0) continue;
+      const want = stack.pop()!;
+      if (want !== ch) continue;
+      out += ch;
+      continue;
+    }
+    if (stack.length === 0 && OBJECT_CUTS.has(ch)) break;
+    out += ch;
+  }
+  return stack.length > 0 ? null : out;
+}
+
 /**
  * 情绪对象抽取（确定性，零 LLM）：L1 只有 content 摘要，没有结构化 object 字段，
  * 所以从记录正文首句里取一个「话题短语」当对象（如「被指出假绿」）。
@@ -1060,8 +1178,14 @@ export function deriveEmotionObject(raw?: string | null): string {
   // 取首个句子/分句（情绪对象是「这次什么事」，不是整段记录）。
   // 中文逗号、顿号、冒号也算分句边界：生产里 episode.object 常是整句，
   // 不切开就永远超过 24 字上限，对象锚恒为空、心境门恒不可达。
-  const cut = s.split(/[。；;！!？?\n，,、：]/)[0] ?? "";
+  // 但括号里的分隔符不是句界（P6 生产：按旧口径硬切会把左括号留在句尾、右括号扔掉）。
+  const cut = cutAtTopLevel(s);
+  if (cut === null) return "";
   s = cut.trim().replace(/[，,：:、\s]+$/, "");
+  // 句尾征询剥掉，但整句不丢（S13 生产：「…就别催我干活了 行吗」）。
+  // 丢成空串会让「现在」块退回「心里那点X还在」，对象锚消失。
+  const asked = s.replace(/[\s，,]*(?:行不行|行吗|好吗|好不好|可以吗|成吗|对吧|是吧|对不对|你说呢|怎么样|如何)$/u, "").trim();
+  if (asked !== s && asked.length >= 2) s = asked;
   if (s.length < 2) return "";
   if (/^(?:用户|他|她|我|对方|记录|内容)$/.test(s)) return "";
   // 泛化指代不是对象：拿「这件事」当锚会和任何后续事件误配。
@@ -1074,7 +1198,15 @@ export function deriveEmotionObject(raw?: string | null): string {
 
 /** 从 L1 affect 信号（只有 valence/arousal）构造情绪；对象未知时标为「未定位」。 */
 export function emotionFromSignal(
-  signal: { valence: number; arousal: number; occurred_at: string; excerpt?: string | null; object?: string | null },
+  signal: {
+    valence: number;
+    arousal: number;
+    occurred_at: string;
+    excerpt?: string | null;
+    object?: string | null;
+    /** L1 入库时压好的话题（metadata_json.subject）：可用于当情绪对象。 */
+    subject?: string | null;
+  },
   now: string,
   cfg: Pick<SoulMaintenanceConfig, "emotionHalfLifeHours">,
 ): EmotionEvent {
@@ -1085,15 +1217,21 @@ export function emotionFromSignal(
   const template = appraiseEmotion({
     at: signal.occurred_at,
     object: "",
-    appraisal: { goalRelevance: Math.abs(v), expectationViolation: 0, control: 0.5, normCompatibility: 1, agency: "self" },
+    appraisal: { goalRelevance: v > 0 ? Math.abs(v) : 0, expectationViolation: v < 0 ? clamp01(Math.abs(v)) : 0, control: 0.5, normCompatibility: 1, agency: "self" },
   });
   const label = template.label;
+  // A16：L1 入库时压好的 subject 才是「什么事」；摘要正文首句写的是他的状态，
+  // 拿它当原因会印出「冲着用户情绪低落」。subject 过同一道可复用门才用，否则退回正文抽取。
+  const subject = typeof signal.subject === "string" ? signal.subject.trim() : "";
+  const subjectObject = subject !== "" && isReusableAffectObject(subject) ? subject : "";
   const rawObject = typeof (signal.object ?? signal.excerpt) === "string" ? (signal.object ?? signal.excerpt)!.trim() : "";
   // 整段标题不能直接当对象，但标题里的人/错/要求可以。抽不到才留空。
-  const object = rawObject === "" ? "" : extractAffectReferent(rawObject);
+  const object = subjectObject !== "" ? subjectObject : rawObject === "" ? "" : extractAffectReferent(rawObject);
+  // A2r9：|v| 一律填 goalRelevance，等于说「负效价也让我更接近目标」——
+  // 生产实测「特别不开心」因此被读成踏实。负效价的目标相关度是 0，落差才是 |v|。
   const appraisal: AppraisalVector = {
-    goalRelevance: Math.abs(v),
-    expectationViolation: 0,
+    goalRelevance: v > 0 ? Math.abs(v) : 0,
+    expectationViolation: v < 0 ? clamp01(Math.abs(v)) : 0,
     control: 0.5,
     normCompatibility: 1,
     agency: "self",
@@ -1300,7 +1438,13 @@ export function baselineToneOf(
   if ((mood.sampleCount ?? 0) <= 0) return { tier: "calm", text: "还没有形成可说的底子" };
   const dv = mood.valence - mood.baselineValence;
   const abs = Math.abs(dv);
-  if (abs <= 0.1) return { tier: "calm", text: "底子平静" };
+  if (abs <= 0.1) {
+    // r6a2：偏离小不等于平静——效价与基线同时压在 -0.55 时，读侧看到「平静」是把水位当成了变化。
+    // 绝对水位够低（或够高）时改说「偏低 / 偏高」：tier 仍是 calm（相对没在动），文字不撒谎。
+    if (mood.baselineValence <= -0.3) return { tier: "calm", text: "底子偏低" };
+    if (mood.baselineValence >= 0.3) return { tier: "calm", text: "底子偏高" };
+    return { tier: "calm", text: "底子平静" };
+  }
   if (abs <= 0.25) return { tier: "slight", text: dv > 0 ? "底子略偏积极" : "底子略偏沉" };
   if (abs <= 0.45) return { tier: "lean", text: dv > 0 ? "底子偏积极" : "底子偏沉" };
   return { tier: "strong", text: dv > 0 ? "底子很积极" : "底子很沉" };
@@ -1477,7 +1621,9 @@ export function moodBiasLine(
   // 只要给了 hits 且对象可复用就出判断；偏移门只管没有对象史的那条旧路。
   if (opts?.hits && object !== "" && isReusableAffectObject(object)) {
     const rec = objectRecurrence(opts.hits, object);
-    return `此刻面对「${object}」：${rec.stance}。`;
+    // r6a2：一次旧账不算「对象史」——只要给了 hits 就出判断，曾让 35% 的判断绕开偏移门。
+    // 复发过（≥2 次）才有资格不看心境数值；单次仍回到偏移门。
+    if (rec.count >= 2) return `此刻面对「${object}」：${rec.stance}。`;
   }
   if (Math.abs(dv) < threshold) return null;
   if (object === "" || !isReusableAffectObject(object)) return null;
@@ -1559,6 +1705,9 @@ export function isReusableAffectObject(raw: string): boolean {
   if (s === "他" || s === "她") return true;
   // 与 deriveEmotionObject 的 24 字上限对齐：21–24 字的完整情境短语可当对象，超长一律不算。
   if (s.length < 2 || s.length > 24) return false;
+  // A2r4（2026-11-23）：ASCII 技术词/标识符不是「那个人」。
+  // 生产实测 emotion_object 落库是 degrade，卡面写成「心里那点平静还在，冲着degrade。」。
+  if (/^[\x20-\x7E]+$/u.test(s)) return false;
   // 与 deriveEmotionObject 同一条：泛化指代不算可复用情境（会和任何后续事件误配）。
   if (/^(?:这件事|这事|此事|这次的事|这个问题|那个问题|上述问题)$/u.test(s)) return false;
   if (/最近一次(?:肯定|否定)/u.test(s)) return false;
@@ -1578,7 +1727,9 @@ export function isReusableAffectObject(raw: string): boolean {
   // 一次对话就会被永久写进心境行（"因为「他是林夏的师父」正在消退"），
   // 而且关系本身另有 soul_person_relation 这个一等公民，不该从情绪对象这里侧写。
   // 只挡断言式关系句，正常短语（导出报错、这个报错堆栈）必须放行。
-  if (/^(?:我|你)(?:和|跟|与)(?:他|她|对方|您|你)/u.test(s)) return false;
+  // A15（2026-11-24）：关系的名目不是原因（生产实测「用户与 AI 约定」被写成「冲着用户与 AI 约定」）。
+  // 只挡「主体 + 与/和/跟 + 主体」的紧邻写法，正常短语照旧放行。
+  if (/^(?:我|你|他|她|咱|用户|对方|助手|AI|系统)(?:与|和|跟)\s*(?:我|你|他|她|咱|用户|对方|助手|AI|系统)/u.test(s)) return false;
   if (/(?:是|就是|做为|作为).{1,12}的(?:师父|师傅|徒弟|同事|上级|下级|下属|领导|客户|朋友|伙伴|搭档|负责人|对接人|老师|学生|对手|邻居|队友)/u.test(s)) return false;
   // 「在评审中坚持门禁必须亲手执行」这类「场景 + 主语 + 谓语」的整句陈述同理：
   // 句子越长越像事件描述，不是对象。带「在/于…坚持/要求/指出」的就是陈述句。
@@ -1588,6 +1739,13 @@ export function isReusableAffectObject(raw: string): boolean {
   // 只有说话框、没有说话内容：「你说」「我说过」「他刚才讲」不是原因——它指的是对话本身，
   // 换一句对话就失效（生产实测心境行写成「因为「你说」正在消退」，原因是空的）。
   if (/^(?:我|你|他|她|咱|咱们|用户|对方)(?:刚才|刚刚|先前)?(?:回答|说|讲|问|回|答)(?:过|了|道)?$/u.test(s)) return false;
+  // A16：元话语标签（反思结论 / 复盘摘要 / 会议纪要）描述的是「怎么产出的」，不是原因。
+  if (/^(?:反思|复盘|总结|摘要|结论|记录|纪要|回顾|洞察|分析)(?:结论|摘要|记录|纪要|总结)?$/u.test(s)) return false;
+  // A16：以「用户」起头是 L1 摘要器的第三人称写法（卡上一律称「你」），不是对象。
+  if (/^用户/u.test(s)) return false;
+  // r6a2：语气词/应答词/编码残片不是情境——「算了」「收到」「改吧」当原因，
+  // 心境行会变成对一句口头语的长期偏见。
+  if (/^(?:算(?:了|啦)|好(?:的|吧|啊|呀|嘞)|行(?:吧|啊|了)?|可以了?|收到|明白|知道了|了解|嗯+|哦+|噢+|啊+|呀|哈+|嘿+|等下|等等|稍等|没事|随你|都行|随便|改吧|继续)$/u.test(s)) return false;
   return survivesProjectSwap(s);
 }
 
