@@ -2728,6 +2728,36 @@ cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
 - 每轮多一次 `listSoulEmotions(limit 8)`，只在有存活主情绪时发生；失败不阻塞注入。
 - 强度仍是 `|valence|` 的近似（ADR-0032 删掉独立强度轴留下的口径），本次不改。
 
+### 5.64 在场感：久别带得回时刻与原话（ADR-0042）
+
+#### 5.64.1 病灶
+
+- 注入面里久别只剩半句「有一阵没听见他」：不含量值、无法核对；
+- 唯一那条带天数的「距上一条 N 天」来自插件进程内 Map（`dsh-plugin/src/scene.ts`），重启即丢；
+- Core 侧算过 `silenceHours`，唯一消费是一个布尔闸，产物没有事实。
+
+#### 5.64.2 改法
+
+- 新增 `MemoryCore/src/core/soul/presence-line.ts`：`pickLastUserUtterance` 只取 `quote.role === "user"` 的最后一句（`quote.at` 优先，回落 `episode.at`，晚于 now 的丢掉）；`presenceStamp` 按东八区报 `MM-DD HH:mm`；`renderPresenceLine` 间隔 < 24h 返回空串、引文 > 30 字只报时刻、整行 > 80 字整行丢。
+- `turn-state-assembler.ts` 端口增 `listSoulEpisodes`（limit 40，fail-open），presence 行排在待办之前、红线压掉时一并省略；只有「短间隔但被冷落过」还走旧短语。
+
+#### 5.64.3 为什么不选别的
+
+- 天数交给插件算 → 重启即丢，注册表里没有持久位置；
+- 写「好久没见我了吧」→ 心理话术，不是事实（ADR-0032 铁律）；
+- 尾巴新增一节 → 同一件事两处印。
+
+#### 5.64.4 验收（含负控）
+
+- 纯函数 11 例 + 装配 5 例（含「无事件读面整行不写」与「红线压掉」）；
+- 变异负控：把 `if (presenceLine !== "") situationChunks.push(presenceLine);` 改成永不成立的判断 → 只有「27 小时前他说过一句」那条红，其余 37 条仍绿；
+- `node scripts/typecheck-gate.mjs` 与 `npx vitest run src/core/soul` 全绿。
+
+#### 5.64.5 诚实边界
+
+- 她能看见「上次说话」，但仍然不会主动开口：插件只在 agent/pre-step 注入，没有外发路径；
+- `formatClock` 仍用服务器本地时区的 `getHours()`，与本行的东八区口径不一致（历史问题，未在本节扩散）；
+- 事件表里只有 user 引文时才有效；老库若 `quote` 为空，本行整条不出现。
 ## 6. 排查清单
 
 ```bash

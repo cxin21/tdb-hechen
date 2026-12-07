@@ -134,6 +134,54 @@ function rtStore(overrides: Record<string, unknown> = {}) {
 }
 
 describe("assembleTurnState（issue #180 §6：只读运行时状态装配）", () => {
+/**
+ * ADR-0042：久别这件事必须带得回时刻与原话。
+ * 以前这一档只有「有一阵没听见他」——没有量值、也无法核对，因为 silenceHours 只有布尔消费者。
+ */
+describe("在场感：处境行给出带时刻的逐字原话", () => {
+  const NOW = "2026-11-12T12:00:00.000Z";
+  const episodeStore = (episodes: unknown[]) => rtStore({ listSoulEpisodes: async () => episodes });
+
+  it("27 小时前他说过一句：处境行印出时刻与原话", async () => {
+    const store = episodeStore([
+      { at: "2026-11-11T08:30:00.000Z", quote: { role: "user", text: "先把结论给我", recordId: "r2" } },
+    ]);
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: NOW });
+    expect(s.dynamicText).toContain("上次说话：11-11 16:30「先把结论给我」");
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+  });
+
+  it("三小时前说过：不印久别", async () => {
+    const store = episodeStore([
+      { at: "2026-11-12T09:00:00.000Z", quote: { role: "user", text: "跑一遍", recordId: "r3" } },
+    ]);
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: NOW });
+    expect(s.dynamicText).not.toContain("上次说话");
+  });
+
+  it("只有她自己说过话：不回显（不自问自答）", async () => {
+    const store = episodeStore([
+      { at: "2026-11-10T08:30:00.000Z", quote: { role: "assistant", text: "我把结论给你", recordId: "r4" } },
+    ]);
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: NOW });
+    expect(s.dynamicText).not.toContain("上次说话");
+  });
+
+  it("红线明说别主动开口：久别这行一起压掉", async () => {
+    const store = episodeStore([
+      { at: "2026-11-11T08:30:00.000Z", quote: { role: "user", text: "先把结论给我", recordId: "r2" } },
+    ]);
+    const s = await assembleTurnState({ store, tenant: RT_TENANT, now: NOW, redlines: ["别主动找他"] });
+    expect(s.dynamicText).not.toContain("上次说话");
+  });
+
+  it("store 没有事件读面：整行不写，也不编一句空话补位", async () => {
+    const s = await assembleTurnState({ store: rtStore(), tenant: RT_TENANT, now: NOW });
+    expect(s.dynamicText).not.toContain("上次说话");
+    expect(s.dynamicText).not.toContain("有一阵没听见他");
+  });
+});
+
   it("衰减公式：effective = baseline + (stored - baseline) * 2^(-dt / half_life)（与 emotion.ts 同口径）", async () => {
     const store = rtStore({
       readSoulMoodState: async () => rtMood({ valence: 0.8, half_life_hours: 36, updated_at: "2026-11-10T12:00:00.000Z" }),

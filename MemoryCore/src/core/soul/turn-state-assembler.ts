@@ -10,6 +10,7 @@
 
 
 import { EMOTION_LIVE_HALF_LIVES } from "./emotion.js";
+import { pickLastUserUtterance, renderPresenceLine } from "./presence-line.js";
 
 const NL = String.fromCharCode(10);
 
@@ -94,6 +95,18 @@ interface TurnStateStorePort {
    * 没有这条读面时尾巴只剩时间，与从前一致，不外推。
    */
   listSoulAgentLife?: (tenant?: unknown, opts?: unknown) => MaybePromise<TurnStateLifeRow[] | null | undefined>;
+  /**
+   * 在场感的唯一读面（ADR-0042）：他最后一句逐字原话与那个时刻。
+   * 缺席就整行不写——久别这件事只剩插件进程内的 Map 记着，重启即丢，
+   * 但也绝不编一个「有一阵没听见他」式的空话补位。
+   */
+  listSoulEpisodes?: (tenant?: unknown, opts?: unknown) => MaybePromise<TurnStateEpisodeRow[] | null | undefined>;
+}
+
+/** listSoulEpisodes 的窄读面：只要「他说的那句」与它自己的时刻。 */
+interface TurnStateEpisodeRow {
+  at?: string;
+  quote?: { text?: string; role?: string; at?: string } | null;
 }
 
 /** listSoulAgentLife 的窄读面：只要判「她这两天在忙什么」需要的两栏。 */
@@ -519,14 +532,29 @@ export async function assembleTurnState(options: AssembleTurnStateOptions): Prom
     return age === "" ? "在做：" + body : "在做：" + body + "（" + age + "）";
   })();
   if (doingChunk !== "") situationChunks.push(doingChunk);
+  // 在场感（ADR-0042）：久别这件事必须带得回一个可核对的时刻与一句原话。
+  // 只写事实行（上次说话：12-04 21:14「…」），不写「有一阵没听见他」这种没有量值的空话——
+  // 那句话以前是本文件唯一能给的形态，因为它依赖的 silenceHours 只有布尔消费者。
+  // 红线明说别主动开口时，两者一起压掉：说的是「先别提这件事」，不是「换个说法提」。
+  // 排在待办之前：久别是这一轮最该被知道的事实，预算不够时先让位的是待办。
+  const presenceLine = reconnectSuppressedByRedline
+    ? ""
+    : renderPresenceLine({
+        utterance: pickLastUserUtterance(
+          (await safeRead(() => port.listSoulEpisodes?.(tenant, { limit: 40 }))) as TurnStateEpisodeRow[] | undefined,
+          now,
+        ),
+        nowIso: now,
+      });
+  if (presenceLine !== "") situationChunks.push(presenceLine);
+  // 24h 内的沉默由插件的场合行交代；这里只剩「短间隔但被冷落过」的旧形态。
+  else if (reconnecting) situationChunks.push("有一阵没听见他");
   // ADR-0032 E3：情绪只进 sections.emotion（自评读数渲染），状态段不再叠一句心境词。
   // 同一轮里两处说「这会儿什么心情」，模型会挑更具体的那句当结论，另一句变噪声。
   // 关系事实不进处境行：那是静态关系（「你与captain：上级」），不是「刚惦记着什么」；
   // 它们已经有一份在稳定前缀的【关于对面】里，这里再印一次只会被读成当前念头。
   const pendingChunk = pickPendingLine(goals.lines, []);
   if (pendingChunk !== "") situationChunks.push(squeezeOneLine(pendingChunk, 36));
-  // reconnect 是事实不是指令：只说「有一阵没听见他」，怎么开口由她自己定。
-  if (reconnecting) situationChunks.push("有一阵没听见他");
   const renderSituation = (): string =>
     "现在：" + clockText + (situationChunks.length > 0 ? "，" + situationChunks.join("｜") : "");
   // 调用方可以再收窄（护栏测试与窄窗口通道都靠它）。传了非正数就等于「放不下任何处景」，
