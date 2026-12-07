@@ -423,3 +423,36 @@ describe("L5.5：沉过又缓回来 + 他隔了一阵没说话 → 处境行交�
     expect(s.warnings).toContain("budget_dropped:dynamic:1/1");
   });
 });
+describe("在往哪儿使劲：方向句整行进、整行丢", () => {
+  it("有位置时印在心境之后、未完的事之前", () => {
+    const result = renderSoulTurnState({
+      moodLine: "近期心境：比基线偏沉。",
+      intentLine: "在往哪儿使劲：我想把门禁补完（11-02 你说过）",
+      openLoops: ["把票关了"],
+    });
+    expect(result.text.split("\n")).toEqual([
+      "近期心境：比基线偏沉。",
+      "在往哪儿使劲：我想把门禁补完（11-02 你说过）",
+      "未完的事：把票关了",
+    ]);
+  });
+
+  it("放不下就整行丢：不留半句，也不挤掉心境与未完的事", () => {
+    const intent = "在往哪儿使劲：" + "很长".repeat(20);
+    const result = renderSoulTurnState({
+      moodLine: "近期心境：比基线偏沉。",
+      intentLine: intent,
+      openLoops: ["把票关了"],
+      // 额度只够心境 + 未完的事：方向句整行丢，不切半句。
+      maxChars: 40,
+    });
+    expect(result.text).not.toContain("在往哪儿使劲");
+    expect(result.text).toContain("近期心境");
+    expect(result.text).toContain("未完的事");
+  });
+
+  it("空串表示这轮没有方向：整行不写，不占位", () => {
+    const result = renderSoulTurnState({ moodLine: "近期心境：比基线偏沉。", intentLine: "", openLoops: [] });
+    expect(result.text).toBe("近期心境：比基线偏沉。");
+  });
+});

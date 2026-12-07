@@ -374,6 +374,40 @@ describe("soul card service：v13 的实现路径", () => {
     expect(turn.text).not.toContain("权重");
   });
 
+  it("在往哪儿使劲：库里有通过门禁的 desire 时，尾巴印出方向（ADR-0041 生产接线）", async () => {
+    const { store } = makeStore({
+      listSoulGoals: async () => [
+        ({
+          goal_id: "d1",
+          team_id: "t1",
+          user_id: "u1",
+          agent_id: "a1",
+          owner: "user",
+          kind: "desire",
+          title: "我想学做手擀面",
+          status: "active",
+          source_event_id: "e1",
+          valid_from: NOW,
+          created_at: NOW,
+          updated_at: NOW,
+        } as unknown) as never,
+      ],
+    });
+    const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW });
+    expect(turn.text).toContain("在往哪儿使劲：我想学做手擀面");
+  });
+
+  it("在往哪儿使劲：读目标失败时整行不写（fail-open，不影响心境）", async () => {
+    const { store } = makeStore({
+      listSoulGoals: async () => {
+        throw new Error("goals down");
+      },
+    });
+    const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW });
+    expect(turn.text).not.toContain("在往哪儿使劲");
+    expect(turn.text).toContain("近期心境");
+  });
+
   /**
    * W1（ADR-0033）：性格不再由卡或尾巴渲染「六轴数值 + 综合结论」，
    * 改成每轮从事件池给她自己最近的行为原话 + 时刻（用户 m01467：注入面只给数据与时点）。

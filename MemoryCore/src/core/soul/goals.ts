@@ -95,7 +95,7 @@ function clip(text: string, max: number): string {
 }
 
 /** 去掉 acp 信封/markdown 行首/换行，得到一句可读正文（与 history.ts 的 cleanFix 同一口径）。 */
-function stripEnvelope(text: string): string {
+export function stripEnvelope(text: string): string {
   if (!text) return "";
   return String(text)
     .replace(/<\/?acp[^>]*>/gu, " ")
@@ -447,7 +447,9 @@ export function buildWorkingState(args: { goals: SoulGoalRow[]; now: string }): 
   const open = args.goals.filter((g) => g.status === "active" || g.status === "blocked");
   if (open.length === 0) return null;
   const sorted = sortByUrgency(open);
-  const focus = sorted.find((g) => g.status === "active") ?? null;
+  // desire 不进「在做」：方向由它自己的那一行说（intent-maintenance.ts），
+  // 同一句在这里再印一遍就是两处（注入面铁律）。
+  const focus = sorted.find((g) => g.status === "active" && g.kind !== "desire") ?? null;
   const blocked = sorted.find((g) => g.status === "blocked") ?? null;
   const dueCommitments = sorted
     .filter(

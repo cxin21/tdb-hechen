@@ -186,6 +186,11 @@ export interface CardV13PersonState {
   respect: number;
   obligation: number;
   evidenceIds?: string[];
+  /**
+   * soul_person_state.model_json 原文（ADR-0040 对方模型：窗口内的可数事实）。
+   * 读侧只拿它渲染「数字 + 时刻 + 逐字引文」齐全的行，不解析成结论、不参与四轴。
+   */
+  modelJson?: string;
 }
 
 /** soul_person_relation 的一条现行关系事实（「你与<名字>：<谓词>」）。 */

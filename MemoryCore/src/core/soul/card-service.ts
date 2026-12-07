@@ -1,5 +1,6 @@
 import type { CoreTenant, IMemoryStore, SoulPersonRelationRow, SoulSnapshotRow } from "../store/types.js";
 import type { AgentProfileLike } from "./agent-profile.js";
+import type { SoulGoalRow } from "../store/soul-event-types.js";
 import type { CardRedline, CardSegment } from "./card.js";
 import {
   CARD_V13_BLOCK_MAX_CHARS,
@@ -34,10 +35,12 @@ import {
 } from "./soul-prompt.js";
 import { selectBehaviorRows } from "./behavior-evidence.js";
 import { renderLifeSection, selectLifeNote } from "./life-note.js";
+import { intentTurnLine } from "./intent-maintenance.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
 import { reactionLinesFromEpisodes } from "./reaction.js";
 import { selfModelCardLines } from "./self-model.js";
+import { renderMetaPerceptionLines } from "./meta-perception.js";
 import { renderSoulTurnState } from "./turn-state.js";
 import { moodTrendCardLine, moodTrendFromEvents } from "./mood-trend.js";
 // A2（r7a2 P1-4）：卡侧原先照抄 soul_mood_state.label（= 上一轮 appraisal 的 top 情绪名，如「意外」），
@@ -1623,7 +1626,22 @@ export async function assembleSoulTurn(opts: {
   } catch {
     sections = undefined;
   }
-  return { ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine }), ...(sections === undefined ? {} : { sections }) };
+  // 在往哪儿使劲（ADR-0041）：desire 层一直没有消费者，方向只在库里躺着。
+  // 单独 fail-open：读不到目标就当这轮没有方向，不影响心境/未完的事/行为段。
+  let intentLine = "";
+  try {
+    const goalRows =
+      typeof store.listSoulGoals === "function"
+        ? (((await Promise.resolve(store.listSoulGoals(tenant, { limit: 60 }))) ?? []) as SoulGoalRow[])
+        : [];
+    intentLine = intentTurnLine(goalRows, { now: turnNow });
+  } catch {
+    intentLine = "";
+  }
+  return {
+    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine }),
+    ...(sections === undefined ? {} : { sections }),
+  };
 }
 
 /** 供观测日志/接口复述的卡标识（判据 14：注入端能报出用了哪版）。 */
@@ -1877,6 +1895,8 @@ export async function readStructuredCardFacts(
       respect: Number(row.respect ?? 0.5),
       obligation: Number(row.obligation ?? 0.5),
       evidenceIds: parseIdList(row.evidence_event_ids_json),
+      // ADR-0040：对方模型原文透传，渲染层只挑「数字 + 时刻 + 逐字引文」齐全的行。
+      modelJson: typeof row.model_json === "string" ? row.model_json : "{}",
     }));
   return { relations: built.facts, personStates, warnings: built.warnings };
 }
@@ -1924,6 +1944,13 @@ export async function readCounterpartFacts(
   }
   const fields = await readPersonProfileLines(store, tenant, persons);
   lines.push(...fields);
+
+  // ADR-0040：对方模型（窗口内可数事实）放在这一节的末块——同一批事实只此一个注入点。
+  // 只渲染同时带数字、时刻、逐字原话的行；覆盖日不足时渲染层返回空数组，
+  // 这里就整块不写（不占位、不写「还不了解他」这类话）。
+  for (const state of own) {
+    lines.push(...renderMetaPerceptionLines(state.modelJson ?? ""));
+  }
 
   const others = named.slice(1).map((p) => p.name);
   if (others.length > 0) lines.unshift(`这会儿还有 ${others.join("、")} 在场。`);

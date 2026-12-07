@@ -264,6 +264,13 @@ export interface NarrativeDerivation {
   skippedUnclosed: number;
   /** 内容 hash 与旧 active 相同、不需要重写的周期数。 */
   reasserted: number;
+  /**
+   * 已被重述章锁住、本轮不重算的周期数（ADR-0039 裁决①）。
+   *
+   * 这不是「跳过」，是「让开」：那一周已经有一条回头看过的写法，周重算再按 episode 派生一版，
+   * 会把它顶成 superseded——刚写好的重述章第二天就没了。
+   */
+  skippedRevised: number;
   chapters: NarrativeChapterPlan[];
 }
 
@@ -308,7 +315,14 @@ export function deriveNarrativeChapters(args: {
 }): NarrativeDerivation {
   const now = args.now ?? new Date().toISOString();
   const nowMs = Date.parse(now);
-  const out: NarrativeDerivation = { periods: 0, skippedNoEvidence: 0, skippedUnclosed: 0, reasserted: 0, chapters: [] };
+  const out: NarrativeDerivation = {
+    periods: 0,
+    skippedNoEvidence: 0,
+    skippedUnclosed: 0,
+    reasserted: 0,
+    skippedRevised: 0,
+    chapters: [],
+  };
 
   const groups = new Map<string, { start: string; end: string; episodes: SoulEpisode[] }>();
   for (const ep of args.episodes ?? []) {
@@ -364,6 +378,12 @@ export function deriveNarrativeChapters(args: {
     const prevActive = previous
       .filter((row) => row.period_start === period.start && row.status === "active")
       .sort((a, b) => b.version - a.version);
+    // ADR-0039 裁决①：这一周已经有重述章 → 周重算让开（判定在 hash 之前：重述章的 hash 与派生
+    // hash 永远不会相等，先判 hash 也拦不住它被顶掉）。重述章自己 active，所以它一定在 prevActive 里。
+    if (prevActive.some((row) => row.revision_kind === "retrospective_revision")) {
+      out.skippedRevised += 1;
+      continue;
+    }
     if (prevActive.some((row) => row.hash === hash)) {
       out.reasserted += 1;
       continue;
@@ -401,7 +421,12 @@ export function deriveNarrativeChapters(args: {
  */
 export function narrativeDecayedSalience(row: SoulNarrativeRow, nowIso?: string): number {
   const nowMs = Date.parse(nowIso ?? new Date().toISOString());
-  const anchorMs = Date.parse(row.period_end) || Date.parse(row.created_at) || nowMs;
+  // 重述章的锚是「什么时候重述的」，不是「重述的哪一段时间」（ADR-0039）：它写于现在、讲的是旧周，
+  // 按 period_end 衰减会让刚写出来的重述章一落地就掉到注入门以下，等于白写。
+  const anchorMs =
+    revisionKindOf(row) === "retrospective_revision"
+      ? Date.parse(row.created_at) || Date.parse(row.period_end) || nowMs
+      : Date.parse(row.period_end) || Date.parse(row.created_at) || nowMs;
   const ageDays = Math.max(0, (nowMs - anchorMs) / DAY_MS);
   const decay = Math.pow(0.5, ageDays / NARRATIVE_SALIENCE_HALF_LIFE_DAYS);
   const access = Math.min(10, Math.max(0, Math.trunc(row.access_count ?? 0)));
@@ -414,15 +439,130 @@ export interface NarrativeInjectionLine {
   text: string;
   /** 注入时的有效显著度（审计用：为什么这章进了/没进）。 */
   salience: number;
-  /** 证据 id：注入行不展开证据（正文太长），由面板按 chapterId 回查。 */
+  /** 证据 id：注入行不展开证据（正文太长），由面板按 chapterId 回查。周章恒空，重述章带上回指。 */
   evidenceIds: string[];
+  /** weekly = 按周派生写的；retrospective_revision = 回头看那一周重写的（ADR-0039）。 */
+  revisionKind: "weekly" | "retrospective_revision";
 }
 
-/** 章节 → 注入行：只取 active、过门的，按有效显著度降序，最多 2 条。 */
-export function narrativeInjectionLines(
+/** 候选（还没定文本）：重述行要先按 chapterId 取到真证据、够不够 2 条才知道能不能进卡。 */
+export interface NarrativeInjectionCandidate {
+  row: SoulNarrativeRow;
+  salience: number;
+}
+
+/**
+ * 结论词：注入面只给数据与时点（AGENTS.md 注入面铁律 / 用户 m01467）。
+ *
+ * 重述行是「回头看」的产物，最容易顺手写一句「这说明我其实…」。这一层只在渲染处挡住了，
+ * 是最后一道；上游 buildTitle/buildSummary 本身是模板，正常不会产出这些词。
+ */
+export const NARRATIVE_CONCLUSION_WORDS = [
+  "应该",
+  "应当",
+  "需要",
+  "建议",
+  "必须",
+  "说明",
+  "证明",
+  "表明",
+  "反映",
+  "意味着",
+  "因此",
+  "所以",
+  "总之",
+  "可见",
+  "这就是",
+  "从此",
+  "我意识到",
+  "显然",
+] as const;
+
+function hasConclusionWord(text: string): boolean {
+  return NARRATIVE_CONCLUSION_WORDS.some((word) => text.includes(word));
+}
+
+function revisionKindOf(row: SoulNarrativeRow): "weekly" | "retrospective_revision" {
+  // 归一放在读侧（soul-narrative-store.ts:normalizeRevisionKind）；这里再判一次是为了纯函数可测。
+  return row.revision_kind === "retrospective_revision" ? "retrospective_revision" : "weekly";
+}
+
+function monthDay(iso: string): string {
+  return typeof iso === "string" && iso.length >= 10 ? iso.slice(5, 10) : "";
+}
+
+/**
+ * 重述行文本：`- 10-06~10-12（11-20 重述，据 3 条 11-14~11-20 的对话）：title｜summary 首句`。
+ *
+ * 三个时点缺一就返回 null（C3）：被重述的那一段、这次重述发生在哪天、证据取的是哪一段。
+ * 少任何一个，这行就变成了一句没有出处的断言——那正是注入面不许有的东西。
+ * 超过单行上限时按「保留优先级」从低到高砍：summary 首句 → title → 证据条数，两个时点永不砍。
+ */
+export function retroLineText(
+  row: SoulNarrativeRow,
+  evidenceCount: number,
+  _opts: { now?: string } = {},
+): string | null {
+  const retoldStart = monthDay(String(row.period_start ?? ""));
+  const retoldEnd = monthDay(String(row.period_end ?? ""));
+  const retroAt = monthDay(String(row.created_at ?? ""));
+  const windowStart = monthDay(String(row.evidence_window_start ?? ""));
+  const windowEnd = monthDay(String(row.evidence_window_end ?? ""));
+  if (retoldStart === "" || retoldEnd === "" || retroAt === "" || windowStart === "" || windowEnd === "") return null;
+  // C2：少于 2 条真证据的「重述」只是复述，不进注入面。
+  if (!Number.isFinite(evidenceCount) || evidenceCount < 2) return null;
+  const head = "- " + retoldStart + "~" + retoldEnd;
+  const withCount = head + "（" + retroAt + " 重述，据 " + evidenceCount + " 条 " + windowStart + "~" + windowEnd + " 的对话）";
+  const firstClause = row.summary.split("；")[0] ?? "";
+  const full = withCount + "：" + row.title + "｜" + firstClause;
+  if (full.length <= NARRATIVE_LINE_MAX_CHARS) return full;
+  const noSummary = withCount + "：" + row.title;
+  if (noSummary.length <= NARRATIVE_LINE_MAX_CHARS) return noSummary;
+  const noTitle = withCount;
+  if (noTitle.length <= NARRATIVE_LINE_MAX_CHARS) return noTitle;
+  // 只剩时点：证据条数也砍掉，但绝不留一个没头没尾的半句。
+  const bare = head + "（" + retroAt + " 重述）";
+  if (bare.length <= NARRATIVE_LINE_MAX_CHARS) return bare;
+  return clip(head, NARRATIVE_LINE_MAX_CHARS);
+}
+
+/**
+ * 一章 → 一行注入文本（唯一渲染点）。
+ *
+ * 周章沿用老口径（title｜首句，不带证据 id——证据由卡服务另行回查）；
+ * 重述章必须带 >= 2 条真证据 id，且文本里能自证「哪段、什么时候重述的、据什么」。
+ */
+export function renderNarrativeLine(
+  row: SoulNarrativeRow,
+  evidenceIds: readonly string[] | undefined,
+  opts: { now?: string } = {},
+): { text: string; evidenceIds: string[] } | null {
+  const ids = Array.from(new Set((evidenceIds ?? []).filter((id) => typeof id === "string" && id !== "")));
+  const kind = revisionKindOf(row);
+  if (kind === "retrospective_revision") {
+    const text = retroLineText(row, ids.length, opts);
+    if (text === null) return null;
+    // C1：重述行里出现结论词就不注入（周章不套这条：老口径是数据串，换判据会改存量行为）。
+    if (hasConclusionWord(text)) return null;
+    return { text, evidenceIds: ids };
+  }
+  return {
+    text: clip(row.title + "｜" + (row.summary.split("；")[0] ?? ""), NARRATIVE_LINE_MAX_CHARS),
+    evidenceIds: [],
+  };
+}
+
+/**
+ * 候选：只取 active、过显著度门的，最新一章必进，剩余名额按显著度补。
+ *
+ * A1（2026-11-18 复核）：注入排序不能只看显著度。access 每次注入都 +1，老章会因「被注入过」
+ * 越来越显著，形成「越旧越显眼」的自增强：回放里最新章从未进卡，卡面挂的是 08-17 的老章。
+ * 口径改为「最新一章必进，剩余名额按显著度补」——最近的变化先保证是最近的。
+ */
+export function narrativeInjectionCandidates(
   rows: SoulNarrativeRow[],
   opts: { now?: string; limit?: number; minSalience?: number } = {},
-): NarrativeInjectionLine[] {
+): NarrativeInjectionCandidate[] {
   const now = opts.now ?? new Date().toISOString();
   const min = opts.minSalience ?? NARRATIVE_INJECT_MIN_SALIENCE;
   const limit = Math.max(1, Math.trunc(opts.limit ?? NARRATIVE_INJECT_MAX_LINES));
@@ -431,22 +571,58 @@ export function narrativeInjectionLines(
     .map((row) => ({ row, salience: narrativeDecayedSalience(row, now) }))
     .filter((x) => x.salience >= min);
   if (scored.length === 0) return [];
-  // A1（2026-11-18 复核）：注入排序不能只看显著度。access 每次注入都 +1，老章会因「被注入过」
-  // 越来越显著，形成「越旧越显眼」的自增强：回放里最新章从未进卡，卡面挂的是 08-17 的老章。
-  // 口径改为「最新一章必进，剩余名额按显著度补」——最近的变化先保证是最近的。
   const newest = [...scored].sort((a, b) =>
     String(b.row.period_end ?? "").localeCompare(String(a.row.period_end ?? "")),
   )[0];
   const rest = scored
     .filter((x) => x.row.chapter_id !== newest.row.chapter_id)
     .sort((a, b) => b.salience - a.salience);
-  return [newest, ...rest].slice(0, limit)
-    .map((x) => ({
-      chapterId: x.row.chapter_id,
-      text: clip(x.row.title + "｜" + (x.row.summary.split("；")[0] ?? ""), NARRATIVE_LINE_MAX_CHARS),
-      salience: x.salience,
-      evidenceIds: [],
-    }));
+  return [newest, ...rest].slice(0, limit);
+}
+
+/** 候选 → 注入行：渲染不出（C1/C2/C3 不过）的跳过，最多 limit 条。 */
+export function renderNarrativeCandidates(
+  candidates: readonly NarrativeInjectionCandidate[],
+  evidenceIdsByChapter?: ReadonlyMap<string, readonly string[]>,
+  opts: { now?: string; limit?: number } = {},
+): NarrativeInjectionLine[] {
+  const limit = Math.max(1, Math.trunc(opts.limit ?? NARRATIVE_INJECT_MAX_LINES));
+  const out: NarrativeInjectionLine[] = [];
+  for (const candidate of candidates) {
+    if (out.length >= limit) break;
+    const rendered = renderNarrativeLine(
+      candidate.row,
+      evidenceIdsByChapter?.get(candidate.row.chapter_id),
+      opts,
+    );
+    if (rendered === null) continue;
+    out.push({
+      chapterId: candidate.row.chapter_id,
+      text: rendered.text,
+      salience: candidate.salience,
+      evidenceIds: rendered.evidenceIds,
+      revisionKind: revisionKindOf(candidate.row),
+    });
+  }
+  return out;
+}
+
+/**
+ * 章节 → 注入行（老入口，行为保持不变）。
+ *
+ * 不传 evidenceIdsByChapter 时重述章渲染不出（C2 要求 >= 2 条真证据）→ 这一行不出现。
+ * 这正是要的：没人给它证据，它就不该进卡。
+ */
+export function narrativeInjectionLines(
+  rows: SoulNarrativeRow[],
+  opts: {
+    now?: string;
+    limit?: number;
+    minSalience?: number;
+    evidenceIdsByChapter?: ReadonlyMap<string, readonly string[]>;
+  } = {},
+): NarrativeInjectionLine[] {
+  return renderNarrativeCandidates(narrativeInjectionCandidates(rows, opts), opts.evidenceIdsByChapter, opts);
 }
 
 export interface NarrativeStorePort {
@@ -469,6 +645,8 @@ export interface NarrativeMaintenanceResult {
   superseded: number;
   /** 同 hash 重放、不需要重写的周期数。 */
   reasserted: number;
+  /** 已被重述章锁住、周重算让开的周期数（ADR-0039）。 */
+  skippedRevised: number;
   /** 有事件但回不到 soul_events 的周期数。 */
   skippedNoEvidence: number;
   /** 落在未结束周期、本轮不巩固的 episode 条数（按 episode 计，不是周期数；划分依据是 episode 的 at 所在周有没有走完）。 */
@@ -527,6 +705,7 @@ export async function runNarrativeMaintenance(args: {
     created: 0,
     superseded: 0,
     reasserted: 0,
+    skippedRevised: 0,
     skippedNoEvidence: 0,
     skippedUnclosed: 0,
     evidence: 0,
@@ -548,6 +727,7 @@ export async function runNarrativeMaintenance(args: {
   const derived = deriveNarrativeChapters({ episodes, eventIds, previous, now, tenantTag });
   result.periods = derived.periods;
   result.reasserted = derived.reasserted;
+  result.skippedRevised = derived.skippedRevised;
   result.skippedNoEvidence = derived.skippedNoEvidence;
   result.skippedUnclosed = derived.skippedUnclosed;
 

@@ -22,6 +22,7 @@
 
 import { textHash } from "./gates.js";
 import { factsFromEpisode, type HistoryFact } from "./history.js";
+import { deriveMetaPerception, serializeMetaPerception } from "./meta-perception.js";
 import type { SoulEpisode } from "./types.js";
 import type { SoulPersonStateEventInsert, SoulPersonStateInsert, SoulPersonStateRow } from "../store/soul-event-types.js";
 import type { CoreTenant } from "../store/types.js";
@@ -254,7 +255,9 @@ export function derivePersonState(args: {
       respect: axes.respect,
       obligation: axes.obligation,
       boundaries_json: previous?.boundaries_json ?? "{}",
-      model_json: previous?.model_json ?? "{}",
+      // 对方模型（ADR-0040）：不再是「把上一次的原样搬过去」——每次都从窗口内事件重算，
+      // rows 是重算结果不是追加；与四轴不同，这里**不做衰减**，窗口内计数就是事实。
+      model_json: serializeMetaPerception(deriveMetaPerception({ personKey, episodes: mine, now })),
       last_interaction_at: lastAt === "" ? null : lastAt,
       evidence_event_ids_json: JSON.stringify(evidence),
       confidence,

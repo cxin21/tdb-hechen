@@ -21,6 +21,11 @@ export interface SoulTurnStateInput {
    * 没有就不写——空串/空行会让「几轮都这样」看起来像「这一轮没变化」。
    */
   trendLine?: string;
+  /**
+   * 在往哪儿使劲：由 intent-maintenance.ts 的门禁算出（desire 层，ADR-0041）。
+   * 已经是渲染好的单行；空串 = 没有通过门禁的方向，整行不写。
+   */
+  intentLine?: string;
   maxChars?: number;
 }
 
@@ -40,13 +45,19 @@ export function renderSoulTurnState(input: SoulTurnStateInput): SoulTurnStateRes
   const pending = openLoops.length > 0 ? `未完的事：${openLoops.join("；")}` : "";
   const mood = input.moodLine.trim();
   const trend = oneLine(input.trendLine ?? "");
+  const intent = oneLine(input.intentLine ?? "");
   // 顺序：此刻心境 → 这几轮的方向 → 未完的事 → 校准。方向紧跟心境：
   // 它不是另一件事，是同一件事的时间维度（「偏沉」是几点，「连压三次」是几天）。
   const lines: string[] = [];
   if (mood !== "") lines.push(mood);
+  // 方向紧跟心境（同一件事的时间维度），但同样是整行丢：放不下就不写，不截半句。
+  if (intent !== "") {
+    const withIntent = [mood, intent, pending].filter((line) => line !== "").join("\n");
+    if (withIntent.length <= maxChars) lines.push(intent);
+  }
   if (pending !== "") lines.push(pending);
   if (trend !== "") {
-    const withTrend = [mood, trend, pending].filter((line) => line !== "").join("\n");
+    const withTrend = [mood, trend, intent, pending].filter((line) => line !== "").join("\n");
     // 预算优先保心境与未完的事：方向句放不下就整句丢（不截半句）。
     if (withTrend.length <= maxChars) lines.splice(mood === "" ? 0 : 1, 0, trend);
   }
