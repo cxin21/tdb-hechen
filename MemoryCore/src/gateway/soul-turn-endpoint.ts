@@ -6,7 +6,7 @@
  * 被 URL 长度截断）；turnId 进 body，才可能做幂等（同一轮重放不产生第二条读数）。
  *
  * 一次响应交四样东西（E3/E5）：
- *   1. sections.character —— 她的性格（来自人格层，与情绪无关）
+ *   1. sections.behavior  —— 她最近是怎么做的（带时刻的行为事实，ADR-0033）
  *   2. sections.emotion   —— 本轮情绪读数（≤ emotionBudget，逐字渲染，1-3 行）
  *   3. state              —— 处境行（≤ stateBudget），不带情绪复述
  *   4. emotion            —— 读数元信息（traceId/asOf/轴值），给回执与 trace 对账；
@@ -227,8 +227,8 @@ export async function buildSoulTurn(payload: SoulTurnPayload, deps: SoulTurnRout
   ]);
 
   const sections: Record<string, string> = {};
-  const characterText = character?.sections?.character ?? "";
-  if (characterText !== "") sections.character = characterText;
+  const behaviorText = character?.sections?.behavior ?? "";
+  if (behaviorText !== "") sections.behavior = behaviorText;
   // W5（ADR-0037）：生活段与本轮话题无关时不存在（不是「空字符串」）——插件据此决定注不注。
   const lifeText = character?.sections?.life ?? "";
   if (lifeText !== "") sections.life = lifeText;

@@ -312,7 +312,7 @@ describe("GET /v3/soul/card · /v3/soul/turn（S2 注入数据源）", () => {
   });
 
 
-  it("§6：有行为证据时 sections.character 才出现（无证据不给结论，ADR-0033）", async () => {
+  it("§6：有行为证据时 sections.behavior 才出现（无证据不给结论，ADR-0033）", async () => {
     // 行为节只认 14 天窗口内的事件；端点路没有注入 now，所以夹具必须相对真实时钟取，
     // 写死日期会在跑测试的那天变成「窗口外」而静默空节（这正是本节要防的假绿）。
     const recentAt = new Date(Date.now() - 3_600_000).toISOString();
@@ -349,9 +349,9 @@ describe("GET /v3/soul/card · /v3/soul/turn（S2 注入数据源）", () => {
     };
     const { sendJson } = await call("/v3/soul/turn?team=t&user=u&agent=a", "GET", store);
     const data = (sendJson.mock.calls[0]![2] as { data: Record<string, unknown> }).data;
-    const sections = data.sections as { character?: string } | undefined;
-    expect(sections?.character ?? "").toContain("## 【你最近是怎么做的】");
-    expect(sections?.character ?? "").toContain("你：我先跑了一遍复现");
+    const sections = data.sections as { behavior?: string } | undefined;
+    expect(sections?.behavior ?? "").toContain("## 【你最近是怎么做的】");
+    expect(sections?.behavior ?? "").toContain("你：我先跑了一遍复现");
   });
 
   // ADR-0030 D3 + ADR-0032：尾巴只交代处境，红线不拼成「红线：…」进文本；

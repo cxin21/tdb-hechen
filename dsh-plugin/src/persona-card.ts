@@ -249,10 +249,10 @@ export interface PersonaTurnBlock {
   /** §6：与 text 分开的运行时状态；Core 旧版本不返回。 */
   state?: PersonaTurnRuntimeState;
   /**
-   * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段（你的性格 / 你当前的情绪）。
+   * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段（你最近是怎么做的 / 你当前的情绪）。
    * Core 每轮按当前读数重渲染，插件原样注入；Core 旧版本不返回 → undefined（旧路径逐字不变）。
    */
-  sections?: { character: string; life?: string; emotion: string };
+  sections?: { behavior: string; life?: string; emotion: string };
   /**
    * ADR-0032 E7：本轮情绪读数元信息（traceId / asOf / label / v / a）。Core 不回 → undefined。
    * 只用于审计与回报，不重排版面——版面已由 Core 渲进 sections.emotion。
@@ -417,7 +417,7 @@ export interface PersonaCardHandle {
     text: string;
     state?: PersonaTurnRuntimeState;
     /** 2026-11-27（用户 m01230）：每轮实时的第四、五段；Core 旧版本不返回。 */
-    sections?: { character: string; life?: string; emotion: string };
+    sections?: { behavior: string; life?: string; emotion: string };
     /** ADR-0032 E7：本轮读数元信息与缺席原因（审计用，不重排版面）。 */
     emotion?: { traceId: string; asOf: string; label: string | null; valence: number; arousal: number };
     emotionMiss?: string;
@@ -1216,7 +1216,7 @@ export function createPersonaCard(deps: PersonaCardDeps): PersonaCardHandle {
   ): Promise<{
     text: string;
     state?: PersonaTurnRuntimeState;
-    sections?: { character: string; life?: string; emotion: string };
+    sections?: { behavior: string; life?: string; emotion: string };
     emotion?: PersonaTurnBlock['emotion'];
     emotionMiss?: string;
   }> => {
@@ -1239,11 +1239,11 @@ export function createPersonaCard(deps: PersonaCardDeps): PersonaCardHandle {
       // 2026-11-27（用户 m01230）：第四、五段逐段透传，各自封顶。空段不放进对象，
       // 让调用方只处理「真有内容」的段；Core 旧版本没有 sections → 这里整块省略。
       const rawSections = turn?.sections;
-      let sections: { character: string; life?: string; emotion: string } | undefined;
+      let sections: { behavior: string; life?: string; emotion: string } | undefined;
       if (rawSections !== undefined) {
-        const character =
-          typeof rawSections.character === 'string' && rawSections.character.trim() !== ''
-            ? clampSectionByLines(rawSections.character.trim(), PERSONA_SECTION_MAX_CHARS)
+        const behavior =
+          typeof rawSections.behavior === 'string' && rawSections.behavior.trim() !== ''
+            ? clampSectionByLines(rawSections.behavior.trim(), PERSONA_SECTION_MAX_CHARS)
             : '';
         // W5（ADR-0037）：生活段与本轮话题无关时 Core 不给——这里不补空串、不做兜底。
         const life =
@@ -1254,8 +1254,8 @@ export function createPersonaCard(deps: PersonaCardDeps): PersonaCardHandle {
           typeof rawSections.emotion === 'string' && rawSections.emotion.trim() !== ''
             ? clampSectionByLines(rawSections.emotion.trim(), PERSONA_SECTION_MAX_CHARS)
             : '';
-        if (character !== '' || life !== '' || emotion !== '') {
-          sections = { character, ...(life === '' ? {} : { life }), emotion };
+        if (behavior !== '' || life !== '' || emotion !== '') {
+          sections = { behavior, ...(life === '' ? {} : { life }), emotion };
         }
       }
       // ADR-0032 E7：读数元信息与缺席原因一起透传——上层靠 emotionMiss 知道「这轮为什么没有」。

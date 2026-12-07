@@ -482,18 +482,6 @@ export interface SoulMaintenanceConfig {
   personName: string;
 }
 
-const layerBudget = (n: number): Record<SoulLayer, number> => ({
-  voice: n,
-  identity: n,
-  self: n,
-  values: n,
-  boundary: n,
-  relationship: n,
-  narrative: n,
-  human: n,
-  method: 0,
-});
-
 const layerMaxItems = (n: number): Record<SoulLayer, number> => ({
   voice: n,
   identity: n,

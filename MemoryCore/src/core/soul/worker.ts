@@ -893,7 +893,9 @@ function mergeCandidates(
   // 还把 6h 告警抑制所依赖的「最近 200 行」窗口挤出真实告警）。改按 (day, code, layer) 聚合，
   // 拒绝仍可按 code 统计——只是不再冒充「人格变更」占账本行。
   const gateStats = new Map<string, SoulGateStatBump>();
-  const reject = (layer: SoulLayer, text: string, codes: string[], detail: string, evidenceIds: string[]) => {
+  // 第 5 个参数（evidenceIds）保留在签名上是为了不改 12 处调用点：拒绝不再逐条落账本，
+  // 只按 (day, code, layer) 聚合计数，回归时若要回放「当时拒了哪几条」再从 candidates 里取。
+  const reject = (layer: SoulLayer, text: string, codes: string[], detail: string, _evidenceIds: string[]) => {
     rejections.push({ layer, text, codes, detail });
     // 原文片段仍留在本轮 report.rejections 里（回放校准的输入），只是不进账本。
     const day = now.slice(0, 10);
@@ -2405,7 +2407,6 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
   let moodGateObs: SoulMoodReport["gate"];
   if (typeof store.readSoulState === "function" && typeof store.recentAffectSignals === "function") {
     try {
-      const nowMs = Date.parse(now);
       const prevState = (await Promise.resolve(store.readSoulState(deps.tenant))) as
         | {
             valence?: number;
@@ -3444,7 +3445,6 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
     typeof store.writeSoulState === "function"
   ) {
     try {
-      const nowMs = Date.parse(now);
       const prevState = (await Promise.resolve(store.readSoulState(deps.tenant))) as
         | {
             valence?: number;
@@ -3563,7 +3563,6 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         typeof prevState.emotionIntensity === "number"
           ? prevState.emotionIntensity
           : null;
-      const reading = readMood(mood, { emotion: top, threshold: cfg.moodDeviationThreshold * 0.5 });
       // 落库失败不能连累整轮：情绪表与打标都要以「心境确实写进去了」为前提，
       // 所以先把成败记下来，后面按它决定打不打标（不打标 = 下一 tick 重试这批事件）。
       let moodPersisted = true;
@@ -3684,12 +3683,6 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       if (moodPersisted) {
         const fromValence = prevDecayed?.valence ?? mood.baselineValence;
         const fromArousal = prevDecayed?.arousal ?? mood.baselineArousal;
-        // Round12：阈值按「距上次落库的真实小时数」缩放。常量写法只在 10min tick 下成立，
-        // 节拍改成 60s 就会永远不落账；时间戳缺失或回拨时按一个 tick 计（不拿不确定的间隔造账）。
-        const prevMoodMs = Date.parse(String(prevState?.updatedAt ?? ""));
-        const nowMoodMs = Date.parse(now);
-        const moodElapsedHours =
-          Number.isFinite(prevMoodMs) && Number.isFinite(nowMoodMs) ? (nowMoodMs - prevMoodMs) / 3_600_000 : 1 / 6;
         // 积分量按「本轮新读进的 after 读数条数」记：读数只有一条来源，不再分通道。
         const tickEventCount = events.length;
         if (tickEventCount > 0) {

@@ -1,6 +1,6 @@
 import type { CoreTenant, IMemoryStore, SoulPersonRelationRow, SoulSnapshotRow } from "../store/types.js";
 import type { AgentProfileLike } from "./agent-profile.js";
-import { clampRedlines, type CardRedline, type CardSegment } from "./card.js";
+import type { CardRedline, CardSegment } from "./card.js";
 import {
   CARD_V13_BLOCK_MAX_CHARS,
   CARD_V13_SCHEMA_VERSION,
@@ -28,7 +28,6 @@ import {
 import {
   renderSoulLiveBehavior,
   renderSoulPromptV1,
-  type SoulPromptAppraisal,
   type SoulPromptCounterpart,
   type SoulPromptExtras,
 } from "./soul-prompt.js";
@@ -48,7 +47,6 @@ import {
   HUMAN_MAX_LINES,
   OPEN_LOOPS_MAX,
   TRAIT_TOP_N,
-  emptyAxisVector,
   projectLabels,
   seedStateFromSeeds,
   SEED_LABELS,
@@ -154,7 +152,7 @@ export interface SoulTurnAssembly {
    * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段由尾巴每轮现渲染，与 text 分开给。
    * 插件按段的形态注入（各带 ## 【…】 头），旧调用方不读这个字段就逐字不变。
    */
-  sections?: { character?: string; life?: string };
+  sections?: { behavior?: string; life?: string };
 }
 
 export interface SoulCardStorePort {
@@ -1196,13 +1194,9 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
     recentWorkSeen.add(t);
     recentWork.push(t);
   }
-  // P7 再修（2026-11-26，用户 m04005）：情绪节要「五维及其分数 + 一条综合情绪分析」。
-  // 五维只能从 soul_emotions 的原始行读（soul_state 每租户一行，只剩最后一条的标签与强度）；
   // 【关于对面】要讲真正坐对面的人，素材是 soul_person + 关系边 + 四轴状态 + human 档案行。
-  const currentEmotion = await readCurrentEmotion(store, tenant, now);
   const counterpart = await readCounterpartFacts(store, tenant, persons, structuredFacts);
   const promptExtras: SoulPromptExtras = {
-    axes: state,
     recentWork,
     ...(counterpart === null ? {} : { counterpart }),
   };
@@ -1389,13 +1383,10 @@ export async function assembleSoulTurn(opts: {
     curUpdatedAt = String(moodRow.updated_at ?? curUpdatedAt);
   }
 
-  // A2（2026-11-18 复核）：与卡片侧同一条判据——强度归零/过了 6 个半衰期的情绪不再进尾巴，
-  // 否则「因为「X」正在消退」会永久挂在每轮注入里。
-  // 年龄起算用情绪自己的时刻（emotionAt）；强度门用「落库时刻」的衰减值（updatedAt 每 tick 写 now）：
-  // 拿 emotionAt 当 asOf 会二次衰减（worker 落库强度已是 now 时刻的值），把还活着的情绪提前判死
-  // （A2 Round7 复核 CP5 残留）。
+  // A2（2026-11-18 复核）：强度归零的情绪不再进尾巴，否则「正在消退」会永久挂在每轮注入里。
+  // 强度直接用落库值（worker 落库时已按 now 衰减过），这里不再二次衰减；
+  // at 只作读数时刻回执：取情绪自己的时刻，取不到才退回落库时刻。
   const at = String(row?.emotionAt ?? row?.updatedAt ?? "");
-  const asOf = String(row?.updatedAt ?? row?.emotionAt ?? "");
   // ADR-0032：只留强度门，不做年龄判死（旧实现按标签查半衰期，标签已是自由文本）。
   const emotionLive = Boolean(row?.emotionLabel) && Number(row?.emotionIntensity ?? 0) > 0.01;
   const mood: SoulMoodState = {
@@ -1495,7 +1486,7 @@ export async function assembleSoulTurn(opts: {
   // 读失败按「没有」处理——这一节是锦上添花，不能让一次 SQLite 抖动把整条注入打掉（与 tail 其余部分同为 fail-open）。
   // W5（ADR-0037）：生活四栏从稳定段搬到每轮，按本轮话题取一条。稳定段那份同时删掉——
   // 同一批事实印两遍，模板句会盖过原话（W1/ADR-0033 同款理由）。
-  let sections: { character?: string; life?: string } | undefined;
+  let sections: { behavior?: string; life?: string } | undefined;
   try {
     let behaviorEpisodes: SoulEpisode[] = [];
     if (typeof store.listSoulEpisodes === "function") {
@@ -1520,11 +1511,11 @@ export async function assembleSoulTurn(opts: {
     } catch {
       lifeText = "";
     }
-    const next: { character?: string; life?: string } = {};
-    if (behaviorText !== "") next.character = behaviorText;
+    const next: { behavior?: string; life?: string } = {};
+    if (behaviorText !== "") next.behavior = behaviorText;
     if (lifeText !== "") next.life = lifeText;
     // 空节不占位：没有事实就当这一节不存在，别让插件侧拿到一个空字符串去拼空行。
-    sections = next.character === undefined && next.life === undefined ? undefined : next;
+    sections = next.behavior === undefined && next.life === undefined ? undefined : next;
   } catch {
     sections = undefined;
   }
@@ -1827,7 +1818,7 @@ export async function readCounterpartFacts(
     const text = fact.text.trim();
     if (text !== "") lines.push(text);
   }
-  const fields = await readPersonProfileLines(store, tenant, persons, names);
+  const fields = await readPersonProfileLines(store, tenant, persons);
   lines.push(...fields);
 
   const others = named.slice(1).map((p) => p.name);
@@ -1852,7 +1843,6 @@ async function readPersonProfileLines(
   store: SoulCardStorePort,
   tenant: CoreTenant,
   persons: string[],
-  names: Map<string, string>,
 ): Promise<string[]> {
   if (typeof store.listSoulPersona !== "function") return [];
   const items = (await Promise.resolve(store.listSoulPersona(tenant))) ?? [];
@@ -1886,62 +1876,3 @@ async function readPersonProfileLines(
   return out;
 }
 
-/**
- * P7（2026-11-26，用户 m04005 问题 1）：此刻那条真情绪的五维读数。
- *
- * 只从 soul_emotions 取：soul_state 每租户一行，只留最后一条的标签与强度，
- * 取不到 appraisal 四维、对象和归因。取最近一条「衰减后仍有强度」的——
- * 半衰期过了就整条丢掉，宁可不写也不拿三天前的情绪冒充此刻。
- */
-export async function readCurrentEmotion(
-  store: SoulCardStorePort,
-  tenant: CoreTenant,
-  now: string,
-): Promise<{ label: string; object: string; intensity: number; appraisal: SoulPromptAppraisal } | null> {
-  if (typeof store.listSoulEmotions !== "function") return null;
-  let rows: Awaited<ReturnType<NonNullable<IMemoryStore["listSoulEmotions"]>>> = [];
-  try {
-    rows = (await Promise.resolve(store.listSoulEmotions(tenant, { limit: 8 }))) ?? [];
-  } catch {
-    return null;
-  }
-  for (const row of rows) {
-    const label = String(row.label ?? "").trim();
-    if (label === "") continue;
-    const at = String(row.appraisedAt ?? row.at ?? "");
-    if (at === "") continue;
-    const intensity = Number(row.intensity ?? 0);
-    if (!(intensity > 0)) continue;
-    const raw = (row.dimensions ?? row.appraisal ?? null) as unknown;
-    const appraisal = appraisalOf(raw);
-    return {
-      label,
-      object: String(row.object ?? "").trim(),
-      intensity,
-      appraisal,
-    };
-  }
-  return null;
-}
-
-/** dimensions_json / appraisal_json 的现成形状直接收；字段逐个校验，脏值当没给。 */
-function appraisalOf(raw: unknown): SoulPromptAppraisal {
-  if (typeof raw !== "object" || raw === null) return {};
-  const src = raw as Record<string, unknown>;
-  const out: SoulPromptAppraisal = {};
-  const numeric = (value: unknown): number | null => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : null;
-  };
-  const goal = numeric(src.goalRelevance);
-  if (goal !== null) out.goalRelevance = goal;
-  const violated = numeric(src.expectationViolation);
-  if (violated !== null) out.expectationViolation = violated;
-  const control = numeric(src.control);
-  if (control !== null) out.control = control;
-  const norm = numeric(src.normCompatibility);
-  if (norm !== null) out.normCompatibility = norm;
-  const agency = typeof src.agency === "string" ? src.agency.trim() : "";
-  if (agency !== "") out.agency = agency;
-  return out;
-}

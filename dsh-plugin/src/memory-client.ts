@@ -2159,7 +2159,7 @@ export class MemoryClient {
   ): Promise<{
     text: string;
     openLoops: string[];
-    sections?: { character: string; life?: string; emotion: string };
+    sections?: { behavior: string; life?: string; emotion: string };
     state?: PersonaTurnRuntimeState;
     emotion?: { traceId: string; asOf: string; label: string | null; valence: number; arousal: number };
     emotionMiss?: string;
@@ -2193,14 +2193,20 @@ export class MemoryClient {
     const data = result.data;
     // 2026-11-27：sections 是「每轮现渲染的段」，形状不对就整块当没有，绝不猜。
     const rawSections = data.sections;
-    let sections: { character: string; life?: string; emotion: string } | undefined;
+    let sections: { behavior: string; life?: string; emotion: string } | undefined;
     if (rawSections !== null && typeof rawSections === 'object') {
       const record = rawSections as Record<string, unknown>;
-      const character = typeof record.character === 'string' ? record.character : '';
+      // W1 改名（ADR-0033）：这段是行为事实；旧 Core 仍发 character，兼容只在这一处收口。
+      const behavior =
+        typeof record.behavior === 'string'
+          ? record.behavior
+          : typeof record.character === 'string'
+            ? record.character
+            : '';
       const life = typeof record.life === 'string' ? record.life : '';
       const emotion = typeof record.emotion === 'string' ? record.emotion : '';
-      if (character !== '' || life !== '' || emotion !== '') {
-        sections = { character, ...(life === '' ? {} : { life }), emotion };
+      if (behavior !== '' || life !== '' || emotion !== '') {
+        sections = { behavior, ...(life === '' ? {} : { life }), emotion };
       }
     }
     // POST 把状态装在 data.state 下；soulTurnState 已兼容嵌套键。

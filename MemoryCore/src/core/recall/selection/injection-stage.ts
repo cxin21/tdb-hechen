@@ -643,7 +643,7 @@ export async function applyInjectionSelection(input: InjectionSelectionInput): P
   // 与其往空预算里塞新候选（稀释上下文，句级压缩实验已证劣化），不如把**已入选的那条窗扩回去**：
   // 同一份证据给更多上下文，命中句不容易被切掉，也不会引入新噪声。
   if (enforce && typeof ruler.maxChars === "number" && ruler.maxChars > 0) {
-    const ex = expandKeptWindows({
+    expandKeptWindows({
       kept: judgeKept!,
       order: budgetAlive,
       lines,

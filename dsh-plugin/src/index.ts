@@ -2027,12 +2027,12 @@ const gatePending = new Set<string>();
     // 阶段 4：场合行同样要在预算里先占位（它是固定 ≤60 字的一道指令）。
     const sceneLine = sceneLineFor(context.sessionId, turnText);
     // 2026-11-27（用户 m01230 + m01596「不加 400 字那条尾巴，就按我的示例」）：
-    // 本轮注入只保留五段（记忆 / WiKi / 人物 / 你的性格 / 你当前的情绪）。
+    // 本轮注入只保留五段（记忆 / WiKi / 人物 / 你最近是怎么做的 / 你当前的情绪）。
     // Core 仍会回 400 字尾巴（心境行/未完的事/趋势/记得），这里**不再注入**——
     // 情绪段已经交代了此刻的状态，尾巴会和它说两遍。取回值只用于 state 审计。
     // 两段同样不占 turnSlot：turnSlot 从 1500 的记忆天花板里扣，各扣 320 会把记忆挤没；
     // 整块上限 volatile.maxChars 缺省 6000，记忆 1500 + 两段 640 + 状态 400 才 ~2540。
-    const characterText = (persona.sections?.character ?? '').trim();
+    const behaviorText = (persona.sections?.behavior ?? '').trim();
     // W5（ADR-0037）：生活段只在「本轮话题跟她过过的日子有关」时由 Core 给出；空就是没有这一节。
     const lifeText = (persona.sections?.life ?? '').trim();
     const emotionText = (persona.sections?.emotion ?? '').trim();
@@ -2052,11 +2052,11 @@ const gatePending = new Set<string>();
     // 状态段不算「块里本来就有东西」：场合行讲的是「这次对话在干嘛」，为状态注入它
     // 会让语义从「有记忆」变成「有状态」（第三轮评审 MINOR）。
     if (sceneLine !== '' && memoryText !== '') parts.push(sceneLine);
-    // ADR-0032 E4：五段的顺序 = 记忆（WiKi/人物在 memoryText 里）→ 场合 → 你的性格
+    // ADR-0032 E4：五段的顺序 = 记忆（WiKi/人物在 memoryText 里）→ 场合 → 你最近是怎么做的
     // → 本轮状态 → 你当前的情绪。情绪放最后是 recency：它是这一轮最新、最该被读到的
     // 一条读数；放在状态之前会让那句「现在：…在做…」把它挤成背景。
     // 不再追加 Core 的 400 字尾巴（m01596）。
-    if (characterText !== '') parts.push(characterText);
+    if (behaviorText !== '') parts.push(behaviorText);
     if (lifeText !== '') parts.push(lifeText);
     if (stateText !== '') parts.push(stateText);
     if (emotionText !== '') parts.push(emotionText);

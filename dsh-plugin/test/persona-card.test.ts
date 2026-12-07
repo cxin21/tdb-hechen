@@ -597,12 +597,12 @@ describe('人格卡 · 按会话绑定（task-32）', () => {
     const handle = createPersonaCard({
       enabled: true,
       fetchCard: async () => snapshot('卡A'),
-      fetchTurn: async () => ({ text: '', openLoops: [], sections: { character, emotion } }),
+      fetchTurn: async () => ({ text: '', openLoops: [], sections: { behavior: character, emotion } }),
       timeoutMs: 50,
     });
     handle.installSection(fake.ctx, 10303);
     const block = await handle.turnBlock('a1');
-    expect(block.sections).toEqual({ character, emotion });
+    expect(block.sections).toEqual({ behavior: character, emotion });
 
     const long = createPersonaCard({
       enabled: true,
@@ -610,7 +610,7 @@ describe('人格卡 · 按会话绑定（task-32）', () => {
       fetchTurn: async () => ({
         text: '',
         openLoops: [],
-        sections: { character: '性'.repeat(PERSONA_SECTION_MAX_CHARS + 200), emotion: '' },
+        sections: { behavior: '性'.repeat(PERSONA_SECTION_MAX_CHARS + 200), emotion: '' },
       }),
       timeoutMs: 50,
     });
@@ -618,7 +618,7 @@ describe('人格卡 · 按会话绑定（task-32）', () => {
     const clamped = await long.turnBlock('a1');
     expect(PERSONA_SECTION_MAX_CHARS).toBe(1000);
     // 单行超预算：整行塞不下，退回硬切——绝不返回空串。
-    expect(clamped.sections?.character).toHaveLength(PERSONA_SECTION_MAX_CHARS);
+    expect(clamped.sections?.behavior).toHaveLength(PERSONA_SECTION_MAX_CHARS);
     expect(clamped.sections?.emotion).toBe('');
   });
 
@@ -630,12 +630,12 @@ describe('人格卡 · 按会话绑定（task-32）', () => {
     const handle = createPersonaCard({
       enabled: true,
       fetchCard: async () => snapshot('卡A'),
-      fetchTurn: async () => ({ text: '', openLoops: [], sections: { character, emotion: '' } }),
+      fetchTurn: async () => ({ text: '', openLoops: [], sections: { behavior: character, emotion: '' } }),
       timeoutMs: 50,
     });
     handle.installSection(fake.ctx, 10303);
     const block = await handle.turnBlock('a1');
-    const got = block.sections?.character ?? '';
+    const got = block.sections?.behavior ?? '';
     expect(got.length).toBeLessThanOrEqual(PERSONA_SECTION_MAX_CHARS);
     // 收口落在整行边界：最后一行必须与原文某一行逐字相同，且是完整的那一行。
     const kept = got.split('\n');
@@ -648,7 +648,7 @@ describe('人格卡 · 按会话绑定（task-32）', () => {
     const handle = createPersonaCard({
       enabled: true,
       fetchCard: async () => snapshot('卡A'),
-      fetchTurn: async () => ({ text: '', openLoops: [], sections: { character: '', emotion: '  ' } }),
+      fetchTurn: async () => ({ text: '', openLoops: [], sections: { behavior: '', emotion: '  ' } }),
       timeoutMs: 50,
     });
     handle.installSection(fake.ctx, 10303);

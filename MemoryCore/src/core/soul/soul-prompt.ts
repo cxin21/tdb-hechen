@@ -1,23 +1,24 @@
 /**
- * 单段多节 MD（2026-11-25，P7；2026-12-07 起性格节移出，见 ADR-0033）。
+ * 单段多节 MD（2026-11-25，P7；2026-12-07 两轮收口：性格节移出见 ADR-0033，
+ * 情绪节移出见 ADR-0032，生活节移出见 ADR-0037）。
  *
  * 为什么另起一个渲染器：P6 的 self 段是「五块拼贴」（她是谁/她怎么说话/她怎么选/
  * 她和他之间/她正在过的日子），拼出来读着像设定说明书，不像一个人在说话——
  * 生产实测 1101 字、样貌重复印两遍、工作口径的 doings 被当成她的日子。
  *
- * 这一段换口径：按**人格卡本身的节**组织（身份/样子/性格/说话习惯/绝对禁止/
- * 情绪/生活/记忆/最后自检），每一节都从库里既有属性派生，不改任何属性：
- *  - 性格不再进这一节（ADR-0033）：每轮由 /v3/soul/turn 给带时刻的行为事实；
+ * 稳定段只剩七节，按**人格卡本身的节**组织（身份/样子/说话习惯/绝对禁止/记忆/
+ * 关于对面/最后自检），每一节都从库里既有属性派生，不改任何属性：
+ *  - 性格不进这一节（ADR-0033）：每轮由 /v3/soul/turn 给带时刻的行为事实；
+ *  - 情绪也不进（ADR-0032）：冻结在绑定时刻的读数会被读成恒定属性；
+ *  - 生活也不进（ADR-0037）：四栏按当轮话题取一条，与本轮无关就不出现；
  *  - 说话习惯 = voice 层原话，绝对禁止 = boundary 层条目（不是写死的示例）；
- *  - 情绪 = valence/arousal/dominance 现值与基线，加综合标签与底子行；
- *  - 生活 = soul_agent_life 四栏，记忆 = 目标层最近在做的事 + memory 工具纪律。
+ *  - 记忆 = 目标层最近在做的事 + memory 工具纪律；关于对面 = 人名/关系/档案行。
  *
  * 它只进提示词，不印在卡面（/v3/soul/card 的 text 仍是 who+relation 两段）。
  */
 import { createHash } from "node:crypto";
 import type { CardSegment } from "./card.js";
 import { oneLine, sentences, speakerSafe } from "./card-v13.js";
-import type { AxisVector } from "./traits.js";
 import {
   BEHAVIOR_MAX_CHARS,
   BEHAVIOR_MAX_ROWS,
@@ -38,16 +39,6 @@ import type { SoulCardV13Input } from "./card-v13.js";
 // 冻结在绑定时刻的读数会被读成恒定属性，且与每轮 sections.emotion 同一件事说两遍。
 // 五维打分/综合结论/心境底子这些档位式结论也一并退场（用户 m01467：结论不进注入面）。
 
-/** 一条真情绪的五维读数（soul_emotions.dimensions_json 的现成形状）。 */
-export interface SoulPromptAppraisal {
-  goalRelevance?: number | null;
-  expectationViolation?: number | null;
-  control?: number | null;
-  normCompatibility?: number | null;
-  /** 第五维是枚举归因，不是分数。 */
-  agency?: string | null;
-}
-
 /** 对面是谁：名字由 Core 解析好，其余行都是成品句子。 */
 export interface SoulPromptCounterpart {
   name: string;
@@ -55,21 +46,12 @@ export interface SoulPromptCounterpart {
 }
 
 export interface SoulPromptExtras {
-  /** 六轴当前值（soul_trait_state 现值优先，没有行才用 traits 种子态）。 */
-  axes?: AxisVector | null;
-
   /** 「你之前在做的事情」：已按时间排好的条目。 */
   recentWork?: ReadonlyArray<string>;
 
   /** 对面是谁（姓名 + 档案行 + 关系行 + 连续关系状态）。 */
   counterpart?: SoulPromptCounterpart | null;
 }
-
-function num(value: unknown): number | null {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
 
 function section(title: string, body: string): string {
   const inner = body.trim();
@@ -194,10 +176,8 @@ function forbiddenSection(input: SoulCardV13Input): string {
   return section("绝对禁止", bullets(lines));
 }
 
-
-
 /** 记忆节：记什么 + 之前在做的事情（时间排序）+ memory_recall 用法纪律。 */
-function memorySection(input: SoulCardV13Input, extras: SoulPromptExtras): string {
+function memorySection(extras: SoulPromptExtras): string {
   const recent = (extras.recentWork ?? [])
     .map((row) => oneLine(row))
     .filter((t) => t !== "");
@@ -254,7 +234,7 @@ export function renderSoulPromptV1(
     appearanceSection(input),
     speechSection(input),
     forbiddenSection(input),
-    memorySection(input, extras),
+    memorySection(extras),
     counterpartSection(extras),
     section("最后自检", SELF_CHECK),
   ].filter((s) => s !== "");

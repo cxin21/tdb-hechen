@@ -85,43 +85,6 @@ function isBadRequest400(err: unknown): boolean {
 // Max iterations in the tool-call loop to prevent infinite loops
 const MAX_TOOL_ITERATIONS = 20;
 
-// ============================
-// experimental_telemetry.metadata 组装
-// ============================
-
-/**
- * 组装传给 Vercel AI SDK 的 experimental_telemetry.metadata。
- *
- * 字段策略：
- *   - instanceId  : 始终写入（未传时降级为 "unknown"）
- *   - traceName   : 存在时 → 写入 langfuseTraceName + langfuseUpdateParent=true
- *                  （让 Langfuse 用业务语义命名 trace，覆盖默认的 Unnamed）
- *   - tags        : 非空数组才写入（避免空 tag 污染 Langfuse 索引）
- *   - sessionId   : 非空字符串才写入（Langfuse UI 顶级筛选字段）
- *   - userId      : 非空字符串才写入（Langfuse UI 顶级筛选字段）
- *
- * 未传对应字段时，metadata 里也不出现该键 —— 保持与旧行为完全一致。
- */
-function buildTelemetryMetadata(params: LLMRunParams): Record<string, unknown> {
-  const meta: Record<string, unknown> = {
-    instanceId: params.instanceId ?? "unknown",
-  };
-  if (params.traceName) {
-    meta.langfuseTraceName = params.traceName;
-    // langfuseUpdateParent=true 让子 span 的 name/attrs 传播到 Langfuse trace 根
-    meta.langfuseUpdateParent = true;
-  }
-  if (Array.isArray(params.tags) && params.tags.length > 0) {
-    meta.tags = params.tags;
-  }
-  if (typeof params.sessionId === "string" && params.sessionId.length > 0) {
-    meta.sessionId = params.sessionId;
-  }
-  if (typeof params.userId === "string" && params.userId.length > 0) {
-    meta.userId = params.userId;
-  }
-  return meta;
-}
 
 // ============================
 // Configuration
@@ -293,10 +256,6 @@ function createSandboxedTools(workspaceDir: string, logger?: Logger) {
  * skips the `tools`/`stopWhen` parameters entirely when tools are disabled
  * — see `generateText` invocation below.
  */
-function createReadOnlyTools(_workspaceDir: string, _logger?: Logger) {
-  return {};
-}
-
 // ============================
 // StandaloneLLMRunner
 // ============================

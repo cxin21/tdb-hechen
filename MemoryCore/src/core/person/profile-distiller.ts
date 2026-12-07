@@ -55,7 +55,6 @@ import {
   type ExistingProfileField,
   type ExistingRelationEdge,
   type PersonProfileField,
-  type PersonRelationPred,
   type ProfileDrop,
   type ProfileMemoryInput,
   type RawProfileRelation,

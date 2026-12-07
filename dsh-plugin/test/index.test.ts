@@ -1659,7 +1659,7 @@ describe('plugin entry', () => {
       const emotion = '## 【我当前的情绪】\n- 此刻：对着「诊断编排器」，是踏实（强度 0.25）';
       installFetch({
         card: CARD,
-        turn: { text: '', openLoops: [], sections: { character, emotion } },
+        turn: { text: '', openLoops: [], sections: { behavior: character, emotion } },
       });
       const fake = await startApp();
       const decision = await bindCard(fake);
@@ -1755,12 +1755,12 @@ describe('plugin entry', () => {
     const turnPayload: {
       text: string;
       openLoops: string[];
-      sections?: { character: string; emotion: string };
+      sections?: { behavior: string; emotion: string };
       state?: Record<string, unknown>;
     } = {
       text: '心境：旧',
       openLoops: [],
-      sections: { character: '## 【我的性格】\n- 旧性格', emotion: '## 【我当前的情绪】\n- 旧情绪' },
+      sections: { behavior: '## 【我的性格】\n- 旧性格', emotion: '## 【我当前的情绪】\n- 旧情绪' },
       state: {
         flags: { tone: 'neutral', initiative: 'act' },
         asOf: '2026-11-12T00:00:00.000Z',
@@ -1781,7 +1781,7 @@ describe('plugin entry', () => {
     });
 
     // 预取之后性格/情绪与运行时状态都变了：缓存只该缓存记忆，turn 必须重取。
-    turnPayload.sections = { character: '## 【我的性格】\n- 新性格', emotion: '## 【我当前的情绪】\n- 新情绪' };
+    turnPayload.sections = { behavior: '## 【我的性格】\n- 新性格', emotion: '## 【我当前的情绪】\n- 新情绪' };
     turnPayload.state = {
       flags: { tone: 'terse', initiative: 'ask' },
       asOf: '2026-11-12T00:05:00.000Z',

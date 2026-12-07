@@ -157,7 +157,6 @@ function formatClock(nowMs: number): string {
   if (!Number.isFinite(nowMs)) return "这会儿";
   const d = new Date(nowMs);
   const h = d.getHours();
-  const m = d.getMinutes();
   const cn = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
   const hourWord = (n: number): string => (n <= 10 ? cn[n] : n < 20 ? "十" + cn[n - 10] : "二十" + (n % 20 === 0 ? "" : cn[n % 20]));
   // 报点的那个「二」口语是「两」：下午两点、凌晨两点，不是「二点」。

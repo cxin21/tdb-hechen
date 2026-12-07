@@ -1107,15 +1107,24 @@ describe('#180 §6：/v3/soul/turn 的运行时状态（POST 契约，ADR-0032 E
     dynamicText: '现在：接线',
   };
 
+  it('旧 Core 只发 sections.character 时仍映射为 behavior —— 兼容收口只在这一处', async () => {
+    const { fetchImpl } = coreFixture({
+      turn: { sections: { character: '旧性格段', emotion: '情绪段' } } as any,
+    });
+    const turn = await createClient(fetchImpl).soulTurn({ sessionId: 's1', message: '早' });
+
+    expect(turn?.sections).toEqual({ behavior: '旧性格段', emotion: '情绪段' });
+  });
+
   it('Core 把 state 装在 data.state 下，插件仍要拿到 mood/relation/goals 与 sections', async () => {
     const { fetchImpl, calls } = coreFixture({
-      turn: { sections: { character: '性格段', emotion: '情绪段' }, state: assembly, emotionMiss: 'no-runner' } as any,
+      turn: { sections: { behavior: '行为段', emotion: '情绪段' }, state: assembly, emotionMiss: 'no-runner' } as any,
     });
     const turn = await createClient(fetchImpl).soulTurn({ sessionId: 's1', message: '今天有点累' });
 
     // 2026-12-07（ADR-0032 E3）：新版 Core 不再回 400 字尾巴，text 恒空串。
     expect(turn?.text).toBe('');
-    expect(turn?.sections).toEqual({ character: '性格段', emotion: '情绪段' });
+    expect(turn?.sections).toEqual({ behavior: '行为段', emotion: '情绪段' });
     expect(turn?.state?.state).toMatchObject({
       mood: assembly.mood,
       relation: assembly.relation,

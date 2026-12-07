@@ -19,7 +19,7 @@ import type {
   SoulLayer,
   SoulMaintenanceConfig,
 } from "./types.js";
-import { normalizeText, stripBullet, survivesProjectSwap, textHash } from "./gates.js";
+import { normalizeText, stripBullet, textHash } from "./gates.js";
 import { deriveEmotionObject, extractAffectReferent } from "./emotion.js";
 import { appraiseBlameSlots, claimOfFix } from "./slots.js";
 import { normalizePersonNameCandidate } from "../record/person-hints.js";

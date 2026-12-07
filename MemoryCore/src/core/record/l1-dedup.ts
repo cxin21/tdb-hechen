@@ -16,8 +16,7 @@ import type { ExtractedMemory, MemoryRecord, DedupDecision, MemoryType } from ".
 import { formatBatchConflictPrompt, getConflictDetectionSystemPrompt, type CoreValueCandidate } from "../prompts/l1-dedup.js";
 import type { CandidateMatch } from "../prompts/l1-dedup.js";
 import { sanitizeJsonForParse, salvageTruncatedJsonArray } from "../../utils/sanitize.js";
-import type { IMemoryStore, IsolationFilter, CoreTenant } from "../store/types.js";
-import { normalizeCoreTenant } from "../store/types.js";
+import type { IMemoryStore, IsolationFilter } from "../store/types.js";
 import { buildFtsQuery } from "../store/sqlite.js";
 import type { EmbeddingService } from "../store/embedding.js";
 import type { LLMRunner, Logger, TraceContext } from "../types.js";
@@ -435,7 +434,7 @@ async function runLlmJudgment(
   matches: CandidateMatch[],
   memories: Array<ExtractedMemory & { record_id: string }>,
   logger: Logger | undefined,
-  model: string | undefined,
+  _model: string | undefined,
   promptMode: MemoryPromptMode,
   llmRunner?: LLMRunner,
   traceContext?: TraceContext,

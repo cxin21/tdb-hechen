@@ -11,7 +11,7 @@
  */
 
 import type { MemoryTdaiConfig } from "../../config.js";
-import { moodSignAt, type ObjectHit } from "../soul/emotion.js";
+import { moodSignAt } from "../soul/emotion.js";
 import { foldClusterAwareWithMeta } from "./recall-fold-cluster.js";
 import { stripMemoryLineMeta } from "./memory-line-meta.js";
 import { readSceneIndex } from "../scene/scene-index.js";
@@ -73,7 +73,6 @@ import {
 import { DEFAULT_ISOLATION_ID } from "../store/isolation.js";
 import {
   emotionSalienceOf,
-  buildRankContext,
   certaintyMultiplierOf,
   importanceMultiplierOf,
   importanceGateStats,
@@ -88,7 +87,6 @@ import {
   type RankSignalItem,
   type RankSignals,
   type RecallJournalImportanceGateSpec,
-  type ValueRowLike,
 } from "../tools/recall-signals.js";
 import { isOutsideValidityWindow } from "../recall/filter-invalidated.js";
 import { collapseFactRowsByTurn } from "../recall/fact-turn.js";
@@ -315,7 +313,6 @@ export function foldNearDuplicates(lines: string[], thresholdOrOptions: number |
     for (let i = 0; i < t.length - 1; i++) set.add(t.slice(i, i + 2));
     return set;
   };
-  const keptGramSets: Set<string>[] = [];
   const kept: { line: string; content: string; grams: Set<string>; seq: string[]; session: string | undefined }[] = [];
   for (const line of lines) {
     const content = stripMeta(line);
@@ -2033,7 +2030,6 @@ export async function performLayeredRecall(params: {
     // additive = 上下文行只随结论层走、不挤经验层保底：experienceLimit 按「结论行」算，
     // 上下文行在预算外附加（注入总行数 ≤ maxResults + maxExtraLines）——「摘要+源证据」成对
     // 补信息，而不是用摘要换掉原文行。
-    const r7ContextLines = smallToBigLines.length;
     // #141（2026-10-28）：slot = 复合单元记账——一条结论 + 它必带的一条源证据记 1.5 槽
     // （conclusionLayer.slotCost，clamp [1,3]）。经验层额度 = floor(maxResults − 复合单元槽位)：
     // 「摘要 + 源证据」成对补信息，代价只按 1.5 行记，而不是把两行都算成挤占经验层。
@@ -2883,7 +2879,7 @@ async function performAutoRecallCore(params: {
   /** 透传给 performLayeredRecall（下面的 spread 已带上，这里只是把契约写明）。 */
   isolationFilter?: IsolationFilter;
 }): Promise<RecallResult | undefined> {
-  const { cfg, logger } = params;
+  const { logger } = params;
   const tRecallStart = performance.now();
   const tSearchStart = performance.now();
 
@@ -3066,9 +3062,9 @@ async function performAutoRecallInner(params: {
  * 基线的偏离」这一路 moodSign 供料；读取失败 → 空 labels + moodSign 0（显式告警）。
  */
 async function computeRecallValueSignals(
-  userText: string,
+  _userText: string,
   vectorStore: IMemoryStore,
-  profileIsolation?: ProfileIsolation,
+  _profileIsolation?: ProfileIsolation,
   logger?: Logger,
   soulTenant?: CoreTenant,
 ): Promise<{ firedLabels: string[]; moodSign: number }> {
@@ -3240,39 +3236,6 @@ interface SearchResult {
   gates?: RecallJournalGates;
 }
 
-/**
- * Search memories and return both formatted lines and structured details.
- *
- * This is a thin wrapper around `searchMemories` that also captures
- * the recalled memory metadata for metric reporting (agent_turn event).
- * It parses the returned formatted lines to extract type/content info.
- */
-async function searchMemoriesWithDetails(
-  userText: string,
-  pluginDataDir: string,
-  cfg: MemoryTdaiConfig,
-  logger: Logger | undefined,
-  strategy: "keyword" | "embedding" | "hybrid",
-  vectorStore?: IMemoryStore,
-  embeddingService?: EmbeddingService,
-): Promise<{ lines: string[]; memories: RecalledMemory[]; timing: SearchTiming }> {
-  const result = await searchMemories(userText, pluginDataDir, cfg, logger, strategy, vectorStore, embeddingService);
-
-  // Extract structured data from formatted memory lines.
-  // Format: "- [type|scene] content (活动时间: ...)" or "- [type] content"
-  const memories: RecalledMemory[] = result.lines.map((line, i) => {
-    const match = line.match(MEMORY_LINE_RE);
-    if (match) {
-      const tag = match[1];
-      const content = match[2].trim();
-      const typePart = tag.includes("|") ? tag.split("|")[0] : tag;
-      return { content, score: result.scores?.[i] ?? 0, type: typePart };
-    }
-    return { content: line, score: result.scores?.[i] ?? 0, type: "unknown" };
-  });
-
-  return { lines: result.lines, memories, timing: result.timing };
-}
 
 /**
  * Search memories using the configured strategy.

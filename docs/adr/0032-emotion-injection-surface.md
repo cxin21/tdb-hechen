@@ -76,7 +76,7 @@
 |---|---|---|---|
 | 记忆 | 1500 | `/v3/recall` | `MEMORY_CEILING_CHARS`（`index.ts:1800`） |
 | 场合 | 60 | 本地 `computeScene` | — |
-| 性格 | 1000 | `sections.character` | `PERSONA_SECTION_MAX_CHARS`（`persona-card.ts:194`） |
+| 行为事实 | 1000 | `sections.behavior` | `PERSONA_SECTION_MAX_CHARS`（`persona-card.ts:194`）；2026-12-07 由 `sections.character` 改名，内容自 ADR-0033 起已是带时刻的行为事实 |
 | 状态 | 400（含标头 18） | `state.dynamicText` | `PERSONA_STATE_MAX_CHARS`（`:180`） |
 | 情绪 | **240** | `sections.emotion` | **`EMOTION_SECTION_MAX_CHARS`（新增）** |
 | 合计 | 3200 | | ≤ `volatile.maxChars` 6000 |

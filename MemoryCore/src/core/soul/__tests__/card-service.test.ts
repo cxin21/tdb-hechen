@@ -405,13 +405,13 @@ describe("soul card service：v13 的实现路径", () => {
       ],
     });
     const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW });
-    const character = turn.sections?.character ?? "";
-    expect(character).toContain("## 【你最近是怎么做的】");
-    expect(character).toContain("11-06 09:20");
-    expect(character).toContain("你：我先跑了一遍复现");
+    const behavior = turn.sections?.behavior ?? "";
+    expect(behavior).toContain("## 【你最近是怎么做的】");
+    expect(behavior).toContain("11-06 09:20");
+    expect(behavior).toContain("你：我先跑了一遍复现");
     // A1：低分辨率结论不再进注入面（数值、综合判断都算结论）。
-    expect(character).not.toContain("综合分析性格");
-    expect(character).not.toMatch(/\d\.\d{2}/u);
+    expect(behavior).not.toContain("综合分析性格");
+    expect(behavior).not.toMatch(/\d\.\d{2}/u);
     // 与 400 字尾巴分开：尾巴里不该再出现行为节标题。
     expect(turn.text).not.toContain("## 【你最近是怎么做的】");
   });

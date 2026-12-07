@@ -1568,17 +1568,6 @@ function doingText(raw: string): string {
 const BAND_ENTER = 0.15;
 
 /**
- * 档位词（moodLabelForDeviation 的派生六档）——它们描述「偏离的方向与幅度」，不是对某件事的情绪。
- *
- * A2r7（2026-11-23）生产实测：soul_mood_state 落库 label=失落、衰减后偏离只有 -0.03，
- * 尾巴侧曾按「名与偏离反向」把它换成「平静」，而 soul_state.emotion_object 还是
- * 「我今天有点难过」。卡上于是印出「心里那点平静还在，冲着我今天有点难过」：
- * 前半句说没有情绪，后半句说有一件事在影响我。原因不是数据脏，是两类名词混用了一个句式。
- * 判据落在这里而不是渲染侧临时判断：档位词后面一律不挂宾语。
- */
-const MOOD_BAND_LABELS = new Set<string>(["低落", "偏沉", "略沉", "平静", "略暖", "偏暖", "高涨"]);
-
-/**
  * 情绪词的正负极性。用途只有一个：判断「心里那点 X 还在，冲着 Y」两半是否自洽。
  *
  * A2r9（2026-11-23 生产实测）：A2r7 用「是不是档位词」做判据，挡住了「平静地难过」，
@@ -1676,9 +1665,8 @@ function nowBlock(input: SoulCardV13Input, warnings: string[]): BuiltV13Block | 
     const label = oneLine(structuredMood?.label ?? input.mood?.emotionLabel ?? "");
     // A2：结构化心境行本身带强度（soul_mood_state）；回退的即时情绪看 emotionIntensity/emotionAt。
     // 过期或强度归零一律不写——「正在消退」不能变成永久状态。
-    // A2 Round11：过期判据要用调用方给的「现在」（assembleSoulCard 的 now），否则卡侧
-    // 过期断言无法被 now 钉住，同一输入在不同时刻渲染结果不同。
-    const renderNow = typeof input.now === "string" && input.now !== "" ? input.now : new Date().toISOString();
+    // A2 Round11 的「按 now 钉住过期」在 ADR-0032 之后不再需要：年龄不再判死，
+    // 落库强度本身就是写入时的值（见下），同一输入在任何时刻渲染结果相同。
     // A2：结构化慢心境同样会过期。旧实现只在 structuredMood === null 时判，
     // 于是 soul_mood_state 里 intensity=0 / 19 天前的「平静」仍会写「心里那点平静还在」。
     // ADR-0032：年龄不再判死。落库强度已是写入时的值，时刻由卡面自己的时间戳承担。
@@ -1929,10 +1917,6 @@ export function buildV13Blocks(input: SoulCardV13Input): BuiltV13 {
 function renderV13Block(block: BuiltV13Block): string {
   if (block.id === "firstLook") return block.lines.join("\n");
   return `${CARD_V13_BLOCK_TITLES[block.id]}\n${block.lines.join("\n")}`;
-}
-
-function renderV13Body(blocks: ReadonlyArray<BuiltV13Block>): string {
-  return blocks.map(renderV13Block).join("\n\n");
 }
 
 /**
