@@ -240,6 +240,14 @@ export interface EpisodeMineOptions {
   /** 每个会话的候选防爆上限（缺省 EPISODE_SESSION_CANDIDATE_CEILING=200）。
    *  注意：这不是「每 tick 入库上限」——那个在 worker 的 commit 前执行。 */
   perSessionCap?: number;
+  /**
+   * B4（ADR-0036）：LLM 判读给出的「这句是证据、属于哪类」覆盖表，键 = L0 record_id。
+   * 语义是**只增不改删**：命中即用判读 kind（规则漏掉的词表外发言因此能进事件池），
+   * 但落库字段（标题、证据 id、speaker、affect）仍由本函数同一段代码造——两条路共用一份。
+   * 判读没提到的行完全走原规则。类型结构上等价于 episode-discovery.ts 的 KindOverride，
+   * 这里写成内联形状是为了不引入 episode ↔ episode-discovery 的模块依赖。
+   */
+  kindOverrides?: ReadonlyMap<string, { kind: SoulEpisodeKind; object?: string; signal: string }>;
 }
 
 /**
@@ -258,6 +266,12 @@ export interface EpisodeMineStats {
   personaCandidates: number;
   /** 带 layers 但 kind=work 的条数：只作判侧上下文，永不计入人格候选。 */
   contextOnly: number;
+  /** B4：本 tick 命中判读覆盖的行数（判读提到、且走到了分类这一步）。 */
+  llmJudged: number;
+  /** B4：其中规则完全没认出来、靠判读才进事件池的条数——W2 的直接读数。 */
+  llmAdded: number;
+  /** B4：规则认出来了但判读改了 kind 的条数（说明词表把这类判错了）。 */
+  llmKindChanged: number;
 }
 
 export interface EpisodeMineResult {
@@ -830,6 +844,10 @@ export function mineEpisodes(
   const episodes: SoulEpisode[] = [];
   const voiceQuotes: SoulEpisodeQuote[] = [];
   const quoteSeen = new Set<string>();
+  // B4：判读覆盖的三个读数（分别对应「判了」「只有判读认出来」「判读改了规则的结论」）。
+  let llmJudged = 0;
+  let llmAdded = 0;
+  let llmKindChanged = 0;
 
   for (const [sessionId, list] of bySession) {
     let sessionEpisodes = 0;
@@ -912,12 +930,37 @@ export function mineEpisodes(
       ) {
         cls = { ...cls, kind: "decision", signals: [...cls.signals, "slot:instruction"] };
       }
-      if (raw.length > 800) {
+      // B4（ADR-0036）：判读覆盖在规则链**之后**应用——规则先判，判读再补或改。
+      // 为什么不先判读再让规则兜底：规则那几十条槽位（blame/taskLike/复发）是多轮生产校准出来的，
+      // 判读拿不到「我上一轮自称已修」这类跨轮信号；两边冲突时保住槽位、只换它给出的 kind 结论，
+      // 是唯一不会让已修好的判定倒退的叠法。
+      const override = opts?.kindOverrides?.get(String(row.record_id ?? ""));
+      if (override) {
+        // 覆盖只换「结论」，不丢「证据」：规则命中的 signals 整批保留，再追加来源戳。
+        const priorKind = cls ? cls.kind : "none";
+        cls = {
+          kind: override.kind,
+          signals: [...(cls?.signals ?? []), override.signal, `rule:${priorKind}`],
+          layerSignals: cls?.layerSignals ?? collectLayerSignals(raw),
+        };
+        llmJudged += 1;
+        if (priorKind === "none") llmAdded += 1;
+        else if (priorKind !== override.kind) llmKindChanged += 1;
+      }
+      // 800/400 两道长度闸是给「粘贴的文档」设的；判读已经看过这条并认定它是证据，
+      // 再按长度丢掉等于白判一次（stanceText 仍只取标记句，注入面不会被长文灌满）。
+      if (!override && raw.length > 800) {
         // 长派单里偶尔也带「错/不对」字样，但只有裁决句才算纠正。
         if (!teamLead || cls?.kind !== "correction" || !TEAM_VERDICT_MARKERS.some((p) => p.test(raw))) continue;
       }
       // 情绪句式是短句：超过 400 字还能命中，多半是粘贴的日志，不是他此刻的态度。
-      if (cls && (cls.kind === "praise" || cls.kind === "complaint" || cls.kind === "pressure" || cls.kind === "resignation") && raw.length > 400) continue;
+      if (
+        !override &&
+        cls &&
+        (cls.kind === "praise" || cls.kind === "complaint" || cls.kind === "pressure" || cls.kind === "resignation") &&
+        raw.length > 400
+      )
+        continue;
       if (!cls) continue;
       const at = toIso(row);
       if (!at) continue;
@@ -930,7 +973,10 @@ export function mineEpisodes(
       // 对象「关于什么」：抽不到就留空，绝不退回「原文前 24 字」——那条兜底会把
       // 「他」「例会」这类指代/场地当对象（90 天回放实测 4 条可疑里 1 条是纯代词），
       // 而空对象在展示侧本来就有「未定位」，不缺这一句。
-      const objectRaw = extractAffectReferent(stanceText) || cleanObjectPhrase(stanceText);
+      // 判读给了「关于什么」就用它：规则那两条抽取只认代词与场地名词，判读读得懂上下文。
+      const objectRaw = override?.object
+        ? override.object
+        : extractAffectReferent(stanceText) || cleanObjectPhrase(stanceText);
       // 抽出来的是纯代词也不算对象：`extractAffectReferent` 会先命中「他」，
       // 生产实测出现过 `任务：他`（11-07T17:30:45）。这类短语换个人、换件事都成立，
       // 留着只会让「上次因为什么」检索误配。
@@ -1052,6 +1098,9 @@ export function mineEpisodes(
     byKind,
     personaCandidates: capped.filter((ep) => ep.kind !== "work" && (ep.layers?.length ?? 0) > 0).length,
     contextOnly: contextEpisodes.length,
+    llmJudged,
+    llmAdded,
+    llmKindChanged,
   };
   return { episodes: capped, voiceQuotes, contextEpisodes, stats };
 }

@@ -17,6 +17,7 @@ import type { NarrativeMaintenanceResult } from "../soul/narrative.js";
 import type { ValueMaintenanceResult } from "../soul/value-maintenance.js";
 import type { AgentLifeMaintenanceResult } from "../soul/agent-life-maintenance.js";
 import { createTraitJudge } from "../soul/trait-judge.js";
+import { createEpisodeDiscovery } from "../soul/episode-discovery.js";
 import { createPersonProfiler, type PersonProfileReport } from "../person/profile-distiller.js";
 
 export interface LifecycleConfig {
@@ -370,6 +371,11 @@ export async function runSoulMaintenanceTick(deps: SoulTickDeps): Promise<SoulTi
         // P2（2026-11-24）：她自己的生活提炼（soul_agent_life）。同一个 runner、独立一次调用，
         // 不吃 llmCallBudget；runner 缺失时整条通道缺席，worker 的 report.agentLife 保持 undefined。
         agentLifeLlm: deps.llmRunner ?? undefined,
+        // B4（ADR-0036）：事件发现的判读通道。同一个 runner、独立一次调用，不吃 llmCallBudget；
+        // runner 缺失时整条通道缺席，worker 的 report.episodeDiscovery 标 no_runner，规则发现照旧。
+        episodeDiscovery: deps.llmRunner
+          ? createEpisodeDiscovery(deps.llmRunner, { logger: deps.logger })
+          : undefined,
         // 漂移检测要向量器；缺省时 worker 如实标注 driftSkipped，不用词面相似伪造分数。
         embed: deps.embeddingService
           ? async (text: string) => Array.from(await deps.embeddingService!.embed(text))

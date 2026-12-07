@@ -53,6 +53,15 @@ import {
   mineEpisodes,
   personsForEpisode,
 } from "./episode.js";
+import {
+  collectDiscoveryTurns,
+  EPISODE_DISCOVERY_MAX_TURNS,
+  formatDiscoveryCursor,
+  parseDiscoveryCursor,
+  toKindOverrides,
+  type EpisodeDiscovery,
+  type KindOverride,
+} from "./episode-discovery.js";
 import { normalizePersonName, resolvePerson } from "../person/resolve.js";
 import { normalizePersonNameCandidate } from "../record/person-hints.js";
 import type { AgentProfileLike } from "./agent-profile.js";
@@ -314,6 +323,14 @@ export interface SoulWorkerDeps {
       maxTokens?: number;
     }): Promise<string>;
   };
+  /**
+   * B4（ADR-0036）：事件发现的 LLM 判读通道。缺席 = 本轮只走规则发现（如实标 no_runner），
+   * 绝不用「规则没命中」假装「没有证据」。与 traitJudge / agentLifeLlm 同口径：独立一次调用，
+   * 不吃 llmCallBudget。
+   */
+  episodeDiscovery?: EpisodeDiscovery;
+  /** B4：每 tick 最多判读几轮（缺省 EPISODE_DISCOVERY_MAX_TURNS=24）。 */
+  episodeDiscoveryMaxTurns?: number;
 }
 
 /** 单条条目的漂移结果（可审计；分数来自与真实行为锚的比对，不是自比）。 */
@@ -479,6 +496,24 @@ export interface SoulWorkerReport {
    * `judge_failed`（判侧抛错，或返回零票且 invalid>0——原始输出非空却没解析出一条可用票）。
    */
   traitSkipped?: "no_trait_judge" | "no_new_episode" | "judge_failed" | `trait_failed: ${string}`;
+  /**
+   * B4（ADR-0036）：事件发现通道本轮账。只有注入了 `episodeDiscovery` 才出现
+   * （否则 undefined，与「跑了但 0 条」可区分）。`skipped` 三态不静默：
+   * `no_runner` 没接线 / `no_turn` 没有新原话 / `failed` 判读抛错（游标已推进，
+   * 这一批退回规则行为，不会把管道卡死）。
+   */
+  episodeDiscovery?: {
+    turns: number;
+    judged: number;
+    invalid: number;
+    skipped?: "no_runner" | "no_turn" | "failed";
+  };
+  /** B4：判读覆盖命中的行数（挖掘侧读数，与 `episodeDiscovery.turns` 不同层）。 */
+  llmJudged?: number;
+  /** B4：规则完全没认出来、靠判读才进事件池的条数——W2 的直接判据。 */
+  llmAdded?: number;
+  /** B4：规则认出来了但判读改了 kind 的条数。 */
+  llmKindChanged?: number;
   /** D3：本轮把表单特质写成 seedState 了吗（左栏「你设定的」数据源）。 */
   seedState?: { written: boolean; from: "form" | "prev" };
   /** D5：tick 末组装的卡（内容变才追加 soul_snapshots 一行）。 */
@@ -1619,7 +1654,50 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
       if (!/^\s*Team message from/iu.test(String(row.message_text ?? ""))) continue;
       if (row.session_id) publicSessions.add(row.session_id);
     }
-    const minedEpisodes = mineEpisodes(l0, cfg, { windowDays: cfg.episodeWindowDays });
+    // B4（ADR-0036）：事件发现换成一次 LLM 判读。规则链照旧跑（它那几十条槽位是多轮生产
+    // 校准出来的），判读只负责两件事：词表外但明显是行为证据的发言也进池；规则判错 kind 的改回来。
+    // 只增不改删——判读不能撤销规则已接受的事件，否则等于抽掉刚接好的行为证据注入面（ADR-0033）。
+    //
+    // 游标「尝试即推进」：判读抛错也把游标推到本批末尾。否则一条判读不了的轮次会把发现永久
+    // 卡在原地（每 tick 重试同一批），代价是这一批退回今天的规则行为——少记几条，而不是停摆。
+    let discoveryOverrides: Map<string, KindOverride> | undefined;
+    if (deps.episodeDiscovery) {
+      try {
+        const cursor = parseDiscoveryCursor(await scopedMetaGet("episodeDiscoveryCursor"));
+        const turns = collectDiscoveryTurns(l0, {
+          ...(cursor ? { after: cursor } : {}),
+          maxTurns: deps.episodeDiscoveryMaxTurns ?? EPISODE_DISCOVERY_MAX_TURNS,
+        });
+        if (turns.length === 0) {
+          report.episodeDiscovery = { turns: 0, judged: 0, invalid: 0, skipped: "no_turn" };
+        } else {
+          // 游标在**外呼之前**推进：判读是增强，不是前置。挂在后面推进的话，一条判读不了的
+          // 轮次会让下一 tick 重试同一批、永远卡在原地（ADR-0036 决定 5 的「尝试即推进」）。
+          // 代价仅是这一批退回今天的规则行为——少记几条，而不是停摆。
+          await scopedMetaSet("episodeDiscoveryCursor", formatDiscoveryCursor(turns[turns.length - 1]));
+          const judged = await deps.episodeDiscovery(turns);
+          discoveryOverrides = toKindOverrides(judged);
+          report.episodeDiscovery = {
+            turns: turns.length,
+            judged: judged.judgements.length,
+            invalid: judged.invalid,
+          };
+        }
+      } catch (err) {
+        // 判读是增强，不是前置：失败只降级成纯规则发现，绝不阻断本轮人格维护。
+        deps.logger?.warn?.(
+          `[soul-worker] episode discovery failed (fallback to rules): ${err instanceof Error ? err.message : String(err)}`,
+        );
+        report.episodeDiscovery = { turns: 0, judged: 0, invalid: 0, skipped: "failed" };
+        discoveryOverrides = undefined;
+      }
+    } else {
+      report.episodeDiscovery = { turns: 0, judged: 0, invalid: 0, skipped: "no_runner" };
+    }
+    const minedEpisodes = mineEpisodes(l0, cfg, {
+      windowDays: cfg.episodeWindowDays,
+      ...(discoveryOverrides && discoveryOverrides.size > 0 ? { kindOverrides: discoveryOverrides } : {}),
+    });
     // 判侧票是一次性证据（G3）：只有「本轮真正新入库」的事件才配投票。
     // mineEpisodes 每 tick 都会把整个窗口重算一遍，若直接把 minedEpisodes.episodes 喂给判侧，
     // 同一批事件会被反复投票 → 净票翻倍、漂移被同一批证据反复推。故先快照已存在的事件 id，
@@ -1835,6 +1913,9 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
     report.personaCandidates = minedEpisodes.stats.personaCandidates;
     report.byKind = { ...minedEpisodes.stats.byKind };
     report.contextOnly = minedEpisodes.stats.contextOnly;
+    report.llmJudged = minedEpisodes.stats.llmJudged;
+    report.llmAdded = minedEpisodes.stats.llmAdded;
+    report.llmKindChanged = minedEpisodes.stats.llmKindChanged;
     // S4：特质层——六轴 state 只由「本轮新增 episode 的显式行为票」推动（G3），
     // 标签是方向视图（不存独立权重）。判侧缺席就如实标注，绝不用词面相似伪造漂移。
     if (typeof store.readSoulTraitState === "function") {

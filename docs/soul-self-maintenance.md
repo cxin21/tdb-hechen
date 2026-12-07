@@ -2604,6 +2604,49 @@ S10 的重复率口径同期修正为 `layer + (meta.person.key ?? meta.object ?
 - **只看她说过话的行**：`agentStanceFull` 与 `userStance` 同时非空才入选，因此「她做了事但没说话」的轮次不会出现在这一节。这是有意的保守（宁可少给，不给独白），代价是纯执行型轮次的证据进不来。
 - **`focusText` 目前没有接线**：`assembleSoulTurn` 已支持，但 `/v3/soul/turn` 路由还没把本轮原话传进来（W5 生活按话题注入时一并接）。在此之前排序恒为「时刻降序」。
 - **卡面 character 块未同步**：`card-v13.ts` 渲染的卡内 character 块仍走自己的路径（`sources.character = observed`），本次只改注入段。卡面与注入段是否要统一，留给后续单独立项。
+## 5.61 W2：事件发现从词表换成判读（ADR-0036）
+
+### 5.61.1 病灶
+
+1. **发现是纯正则。** `episode.ts` 的 `mineEpisodes` 用八张词表把发言归进 15 类，没命中就整条不进事件池；她的行为证据只剩「下一句回复」一列。实测：`这段时间我更想把精力放在长期结构上，短期数字先不追`（一句清楚的偏好）纯规则下产出 0 条。
+2. **计票侧早就是 LLM。** 缺的不是判读能力，是上游候选面——词表筛掉的东西，`trait-judge` 再准也看不见。
+3. **槽位不能扔。** `appraiseBlameSlots` 用「我上一轮是否自称已修」「我下一条怎么回」判是不是冲我的交付来的，这是跨轮信号，单次判读拿不到。
+
+### 5.61.2 逐处改法
+
+- `core/soul/episode-discovery.ts`（新增）：游标 `at|recordId`、`collectDiscoveryTurns`（只取用户原话 + 前后各一条助手回复）、`EPISODE_DISCOVERY_SYSTEM_PROMPT`（信息屏障：不看卡、不看轴值、不看上一轮判过什么）、`parseEpisodeDiscoveryOutput`（未知 kind / 未知 id / 重复各记 `invalid`，承诺不抛）、`createEpisodeDiscovery`（只对推理吃光 token 重试一次）、`toKindOverrides`。
+- `core/soul/episode.ts`：`EpisodeMineOptions.kindOverrides`、`EpisodeMineStats.llmJudged/llmAdded/llmKindChanged`；覆盖在规则链**之后**应用，只换 `kind`，规则 `signals` 整批保留并追加 `llm:discovery` 与 `rule:<旧kind>`；覆盖行跳过 800/400 两道长度闸。
+- `core/soul/worker.ts`：`deps.episodeDiscovery`/`episodeDiscoveryMaxTurns`；游标键 `episodeDiscoveryCursor.<tenantScope>`（`scopedMetaGet/Set`）；判读抛错也推进游标（尝试即推进）；`report.episodeDiscovery{turns,judged,invalid,skipped}` + 三个挖掘读数。
+- `core/lifecycle/lifecycle-scheduler.ts`：`createEpisodeDiscovery(deps.llmRunner, { logger })`，runner 缺失时整条通道缺席。
+
+### 5.61.3 为什么不选别的
+
+- 让判读直接产出完整 episode（title/quote/affect）：注入面字段交给模型，刻度会漂，两条路各造一份迟早分叉。
+- 塞进 `trait-judge` 同一次调用：判侧有信息屏障，发现需要前后文，混一起会让判侧看到不该看的。
+- 先判读、规则只兜底：槽位的跨轮信号全丢，已校准的关系史倒退。
+- 不设游标、每 tick 重判整窗：token 随窗口线性涨，结果不稳时 `kind` 会来回改。
+
+### 5.61.4 验收（含负控）
+
+```bash
+cd MemoryCore && npx vitest run src/core/soul/__tests__/episode-discovery.test.ts src/core/soul/__tests__/episode-kind-override.test.ts
+cd MemoryCore && node scripts/typecheck-gate.mjs
+```
+
+两条变异负控（都跑过，红绿都取到了）：
+
+1. 把 `episode.ts` 的 `if (!override && raw.length > 800)` 改回 `if (raw.length > 800)` → 长文用例红（`expected [] to have a length of 1`）；改回即 5/5 绿。
+2. 把 `episode-discovery.ts` 的分组改回「只收 user」（恢复无助手上下文的旧行为）→ 前后文用例红（`prevAssistant` 为 undefined）；改回即 21/21 绿。
+
+注：这两条负控第一次跑之前，单测本身先抓出了两个真缺陷——分组时漏收 assistant（前后文永远是空的）、`extractJson` 只认 `{`（裸数组被判成空输出）。负控是在修好之后才成立的。
+
+### 5.61.5 诚实边界
+
+- 判读只看这批原话与前后各一条回复，看不到「更早发生过什么」；跨会话重复发言靠会话分组各自判，不做全局去重。
+- `object` 由判读给，质量取决于模型；抽不出就不写键，绝不退回「原文前 24 字」（那是已被否掉的兜底）。
+- 判读失败只让**这一批**退回纯规则（少记几条），不会卡住管道；但失败轮次的读数是 `skipped: "failed"`，要盯 `report.episodeDiscovery`。
+- 判读不吃 `llmCallBudget`，与 `traitJudge`/`personProfiler`/`agentLife` 同口径；一个 tick 最多多一次调用（≤24 轮）。
+- 规则分类没有退场，它仍是槽位与展示标签的来源；「只增不改删」意味着规则误判的事件**仍然存在**，只是 `kind` 可能被改。
 ## 6. 排查清单
 
 ```bash
