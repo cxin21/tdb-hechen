@@ -858,11 +858,14 @@ export function mineEpisodes(
       // 「我自己说的话」反复触发情绪与关系抽取。放开 assistant 事件属于产品级语义变更，需另立 ADR。
       if (String(row.role) !== "user") continue;
       const raw = stripBullet(row.message_text).replace(/\s+/gu, " ").trim();
+      // B4（ADR-0036）：判读覆盖先取出来，短句闸要给它让路——判读最小 6 字、短句闸缺省 8 字，
+      // 否则「判读说是证据、闸说太短」的 6-7 字原话会被静默丢掉，llmJudged 也永远计不到它。
+      const override = opts?.kindOverrides?.get(String(row.record_id ?? ""));
       // 短句闸：普通发言太短就不成事件（多半是「好的」「收到」）；
       // 但如果这句话点名了自己的情绪（「今天真的超开心」）或带嘴硬标记（「哼，你才可爱」），
       // 字数就不再是判据——S14/S14-A9 的两条生产原句正是这样被字数闸挡掉的。
       const shortLifeUtterance = firstNamedLifeLabel(raw) !== null || firstHit(raw, SHY_MARKERS) !== undefined;
-      if (raw.length < Math.max(6, minChars) && !(shortLifeUtterance && raw.length >= 4)) continue;
+      if (!override && raw.length < Math.max(6, minChars) && !(shortLifeUtterance && raw.length >= 4)) continue;
       // 注入体先剔掉再分类，否则系统提示词里的「不对/重做」会变成他的情绪事件。
       if (!isUtteranceLike(raw)) continue;
       // 团队频道的 Lead 派单会很长，但里面的裁决句（「发现 3 处收尾缺陷」）是他当众给的纠正，
@@ -934,7 +937,6 @@ export function mineEpisodes(
       // 为什么不先判读再让规则兜底：规则那几十条槽位（blame/taskLike/复发）是多轮生产校准出来的，
       // 判读拿不到「我上一轮自称已修」这类跨轮信号；两边冲突时保住槽位、只换它给出的 kind 结论，
       // 是唯一不会让已修好的判定倒退的叠法。
-      const override = opts?.kindOverrides?.get(String(row.record_id ?? ""));
       if (override) {
         // 覆盖只换「结论」，不丢「证据」：规则命中的 signals 整批保留，再追加来源戳。
         const priorKind = cls ? cls.kind : "none";

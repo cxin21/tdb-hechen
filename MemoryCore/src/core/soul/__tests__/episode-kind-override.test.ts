@@ -87,6 +87,22 @@ describe("判读覆盖：只增不改删", () => {
     expect(res.episodes[0]?.userStance.length ?? 0).toBeLessThanOrEqual(160);
   });
 
+  it("六七个字的判读证据不被短句闸丢掉（闸缺省 8 字，判读最小 6 字）", () => {
+    const short = "先别动召回入口";
+    expect(short.length).toBe(7);
+    // 基线：规则不认，短句闸也判它太短。
+    expect(mineEpisodes([row("r-short", short, 0)], {}, { windowDays: 3650 }).episodes).toHaveLength(0);
+
+    const res = mineEpisodes([row("r-short", short, 0)], {}, {
+      windowDays: 3650,
+      kindOverrides: overridesOf([{ id: "r-short", kind: "decision", object: "召回入口" }]),
+    });
+    // 判读已经认定它是证据，字数不再是判据；否则判了也白判，llmJudged 还会少计。
+    expect(res.episodes).toHaveLength(1);
+    expect(res.episodes[0]?.kind).toBe("decision");
+    expect(res.stats.llmJudged).toBe(1);
+  });
+
   it("判读没提到的行完全走原规则（不因为开了通道就少记）", () => {
     const rows = [row("r-corr", RULE_CORRECTION, 0), row("r-miss", MISSED_PREFERENCE, 1)];
     const res = mineEpisodes(rows, {}, {
