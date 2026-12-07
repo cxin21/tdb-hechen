@@ -38,6 +38,10 @@ const VS_PAST = "2026-01-01T00:00:00.000Z";
 const VS_FUTURE = "2026-12-01T00:00:00.000Z";
 const VE_PAST = "2026-09-01T00:00:00.000Z";
 const VE_FUTURE = "2026-12-20T00:00:00.000Z";
+/** 墙钟相关用例专用：相对当前时间的「未来」。硬编码的 2026-12-01 会被现实时间追上
+ *  （2026-12-07 已踩：三条断言当时把「未来」当成了过去），故这两处改用相对时刻。 */
+const VS_FUTURE_REL = new Date(Date.now() + 30 * 86_400_000).toISOString();
+const VE_FUTURE_REL = new Date(Date.now() + 60 * 86_400_000).toISOString();
 
 describe("Task 8 isOutsideValidityWindow（完整区间 valid_start ≤ now ≤/＜ valid_end）", () => {
   it("valid_end 过去 → 排除；未来 → 保留（isInvalidated 语义逐位保持）", () => {
@@ -81,7 +85,7 @@ describe("#136 filterByValidity soft（工具路：只丢 future，保留失效�
   it("soft：失效行保留、未生效行丢弃、生效行保留", () => {
     const rows = [
       { id: "expired", valid_start: VS_PAST, valid_end: VE_PAST },
-      { id: "future", valid_start: VS_FUTURE },
+      { id: "future", valid_start: VS_FUTURE_REL },
       { id: "live", valid_start: VS_PAST },
     ];
     expect(filterByValidity(rows, undefined, "soft").map((r) => r.id)).toEqual(["expired", "live"]);
@@ -102,7 +106,7 @@ describe("Task 8 钩子路/工具路一致性（同一批行同 include/exclude 
   const batch: WinRow[] = [
     { id: "normal", valid_start: VS_PAST, valid_end: null },
     { id: "invalidated", valid_start: VS_PAST, valid_end: VE_PAST },
-    { id: "future", valid_start: VS_FUTURE, valid_end: VE_FUTURE },
+    { id: "future", valid_start: VS_FUTURE_REL, valid_end: VE_FUTURE_REL },
     { id: "parse-fail", valid_start: "oops", valid_end: "not-a-date" },
     { id: "no-window", valid_start: null, valid_end: null },
     { id: "open-ended", valid_start: VS_PAST, valid_end: "" },
