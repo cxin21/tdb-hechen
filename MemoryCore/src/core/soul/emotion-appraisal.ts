@@ -202,7 +202,6 @@ function bodyLines(input: {
   now: string;
   reading: EmotionReading;
   before: EmotionReading | null;
-  mood: { valence: number; arousal: number } | null;
   labelBudget: number;
 }): string[] {
   const stamp = emotionStamp(input.asOf, input.now);
@@ -218,32 +217,30 @@ function bodyLines(input: {
       lines.push("- 起手 v " + from + " → 现在 v " + signed(input.reading.valence));
     }
   }
-  if (input.mood !== null) {
-    lines.push("- 48 小时心境 v " + signed(input.mood.valence) + " / a " + plain(input.mood.arousal));
-  }
   return lines;
 }
 
 /**
- * 渲染情绪节。逐字格式见 ADR-0032 E5：
+ * 渲染情绪节。逐字格式见 ADR-0032 E5（2026-12-07 修订：行 3「48 小时心境」已删）：
  *   行 1 时刻 + 情绪词 + 两根轴（永不淘汰）
  *   行 2 起手 → 现在（|Δv| ≥0.05 或情绪词变了才出现）
- *   行 3 48 小时心境
- * 超预算先丢行 3、再丢行 2；行 1 还在超就把情绪词收到 12 字，再不行只留轴。
+ * 超预算先丢行 2；行 1 还在超就把情绪词收到 12 字，再不行只留轴。
+ *
+ * 为什么删行 3：同一份 48 小时心境在同一轮已经被尾巴的「近期心境：…」整句说过一次
+ * （turn-state.ts 的 renderSoulTurnState 第一行，且预算优先级最高）。同一状态两个注入点
+ * 是 ADR-0037 明令禁止的污染；原始数值仍在 soul_mood_state 与情绪账本里，诊断侧可取。
  */
 export function renderEmotionSection(input: {
   asOf: string;
   now: string;
   reading: EmotionReading;
   before?: EmotionReading | null;
-  mood?: { valence: number; arousal: number } | null;
   budget?: number;
   title?: string;
 }): string {
   const budget = input.budget ?? EMOTION_SECTION_MAX_CHARS;
   const title = input.title ?? EMOTION_SECTION_TITLE;
   const header = "## 【" + title + "】";
-  const mood = input.mood ?? null;
   if (input.asOf.trim() === "") return "";
   const variants = [input.reading.label === null ? 0 : input.reading.label.length];
   for (const labelBudget of variants) {
@@ -252,7 +249,6 @@ export function renderEmotionSection(input: {
       now: input.now,
       reading: input.reading,
       before: input.before ?? null,
-      mood,
       labelBudget,
     });
     for (let keep = lines.length; keep >= 1; keep -= 1) {
@@ -265,7 +261,6 @@ export function renderEmotionSection(input: {
     now: input.now,
     reading: { label: null, valence: input.reading.valence, arousal: input.reading.arousal },
     before: null,
-    mood: null,
     labelBudget: 0,
   }).join("\n");
 }

@@ -7,7 +7,7 @@
  *
  * 一次响应交四样东西（E3/E5）：
  *   1. sections.behavior  —— 她最近是怎么做的（带时刻的行为事实，ADR-0033）
- *   2. sections.emotion   —— 本轮情绪读数（≤ emotionBudget，逐字渲染，1-3 行）
+ *   2. sections.emotion   —— 本轮情绪读数（≤ emotionBudget，逐字渲染，1-2 行；心境句只在尾巴）
  *   3. state              —— 处境行（≤ stateBudget），不带情绪复述
  *   4. emotion            —— 读数元信息（traceId/asOf/轴值），给回执与 trace 对账；
  *                            缺席时只给 emotionMiss，绝不复用上一轮文本（E12）。
@@ -98,30 +98,6 @@ async function withBudget<T>(
   }
 }
 
-/** 心境读数：soul_mood_state 按自身半衰期衰减到此刻（心境是聚合模型，不是某条读数）。 */
-async function moodAt(
-  store: IMemoryStore,
-  tenant: CoreTenant,
-  now: string,
-): Promise<{ valence: number; arousal: number } | null> {
-  try {
-    const row = store.readSoulMoodState ? await Promise.resolve(store.readSoulMoodState(tenant)) : null;
-    if (!row) return null;
-    const halfLifeRaw = Number(row.half_life_hours);
-    const halfLife = Number.isFinite(halfLifeRaw) && halfLifeRaw > 0 ? halfLifeRaw : 36;
-    const updatedMs = Date.parse(String(row.updated_at ?? ""));
-    const nowMs = Date.parse(now);
-    const dtHours =
-      Number.isFinite(updatedMs) && Number.isFinite(nowMs) ? Math.max(0, (nowMs - updatedMs) / 3600000) : 0;
-    const decay = Math.pow(2, -dtHours / halfLife);
-    const v = Number(row.valence);
-    const a = Number(row.arousal);
-    if (!Number.isFinite(v) || !Number.isFinite(a)) return null;
-    return { valence: v * decay, arousal: a * decay };
-  } catch {
-    return null;
-  }
-}
 
 /** 表单里仍生效的红线（与 GET 路径同口径）：读不到就当没有。 */
 async function activeRedlines(deps: SoulTurnRouteDeps, tenant: CoreTenant): Promise<string[]> {
@@ -246,13 +222,11 @@ export async function buildSoulTurn(payload: SoulTurnPayload, deps: SoulTurnRout
   let emotionMiss: EmotionMiss | undefined;
   if (appraised.ok) {
     const reading: EmotionReading = appraised.appraisal.after;
-    const mood = await moodAt(store, tenant, now);
     const section = renderEmotionSection({
       asOf: now,
       now,
       reading,
       before: appraised.appraisal.before,
-      mood,
       budget: payload.emotionBudget,
     });
     if (section !== "") sections.emotion = section;

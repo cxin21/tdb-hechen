@@ -133,19 +133,20 @@ describe("renderEmotionSection", () => {
   const NOW = "2026-12-06T15:30:00.000Z";
   const READING: EmotionReading = { label: "被戳到了", valence: -0.6, arousal: 0.55 };
 
-  it("三行齐全，行 1 带时刻与前缀", () => {
+  it("两行齐全（心境行已归尾巴），行 1 带时刻与前缀", () => {
     const text = renderEmotionSection({
       asOf: "2026-12-06T15:29:30.000Z",
       now: NOW,
       reading: READING,
       before: { label: "有点沉", valence: -0.42, arousal: 0.4 },
-      mood: { valence: -0.2, arousal: 0.35 },
     });
     const lines = text.split("\n");
     expect(lines[0]).toBe("## 【你当前的情绪】");
     expect(lines[1]).toMatch(/^- \d\d:\d\d 被戳到了（v -0\.60 \/ a 0\.55）$/);
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(3);
     expect(text.length).toBeLessThanOrEqual(EMOTION_SECTION_MAX_CHARS);
+    // 防回退：同一份 48 小时心境不在情绪节再印一遍（尾巴的「近期心境：…」是唯一出处）。
+    expect(text).not.toContain("48 小时心境");
   });
 
   it("没有变化就不写行 2", () => {
@@ -154,7 +155,6 @@ describe("renderEmotionSection", () => {
       now: NOW,
       reading: { label: "有点沉", valence: -0.41, arousal: 0.4 },
       before: { label: "有点沉", valence: -0.42, arousal: 0.4 },
-      mood: null,
     });
     expect(text.split("\n")).toHaveLength(2);
   });
@@ -168,13 +168,12 @@ describe("renderEmotionSection", () => {
     expect(text.split("\n")[1]).toBe("- 15:29（v +0.00 / a 0.30）");
   });
 
-  it("超预算先丢行 3 再丢行 2，行 1 不淘汰", () => {
+  it("超预算丢行 2，行 1 不淘汰", () => {
     const text = renderEmotionSection({
       asOf: "2026-12-06T15:29:30.000Z",
       now: NOW,
       reading: READING,
       before: { label: "有点沉", valence: -0.42, arousal: 0.4 },
-      mood: { valence: -0.2, arousal: 0.35 },
       budget: 60,
     });
     const lines = text.split("\n");

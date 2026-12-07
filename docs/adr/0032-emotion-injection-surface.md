@@ -106,9 +106,9 @@
 
 **行 2（有条件）**：`|after.v − before.v| ≥ 0.05` 或 `after.label ≠ before.label` 时出现，给“读之前”的读数与时刻。
 
-**行 3（有条件）**：`|after.v − before.v| ≥ 0.05` 时出对照；心境有样本时出后半句。
+**行 3（2026-12-07 删除）**：原为「48 小时心境 v {v} / a {a}」。删因：同一份 48 小时心境在同一轮已被尾巴的「近期心境：…」整句说过一次（`renderSoulTurnState` 第一行，预算优先级最高），数值再印一遍就是同一状态两个注入点，违反 ADR-0037 的「同一批事实只允许一个注入点」。原始数值仍在 `soul_mood_state` 与情绪账本里，诊断侧可取。
 
-**超预算淘汰顺序**：先丢行 3，再丢行 2；行 1 不淘汰——若行 1 单独超 240，把 label 截到 12 字（仅在此时截断）。
+**超预算淘汰顺序**：只剩行 2 可丢；行 1 不淘汰——若行 1 单独超 240，把 label 截到 12 字（仅在此时截断）。
 
 **删**：`appraisalClauses` 结论句（`soul-prompt.ts:285-307`）、心境底子行 `:363-364`、`emotionBehaviorHint`、`baselineToneOf`、`moodWordFor` 七档词。档位是结论，结论不进注入面。
 
@@ -323,7 +323,7 @@ agent/pre-step
 | 3 | 每行可 join | 扫最近 200 条注入快照，全部能按 `(session, turnId, asOf)` 命中 `soul_emotions` |
 | 4 | 幂等 | 同一 `(session, turnId)` 连发两次，`sections.emotion` 逐字节相同，`soul_emotions` 行数不变 |
 | 5 | 库里只有真读数 | `select count(*) from soul_emotions where phase='after' and evidence_quote is null` == 0 —— G3 保证每条读数都指着一句真说过的话；这条为 0 就证明没有一条是凑出来的 |
-| 6 | 时钟无关 | 把系统时间拨 +48h，同一条读数渲染出的行 1/行 2 **逐字节不变**（行 3 心境按窗口自然变化） |
+| 6 | 时钟无关 | 把系统时间拨 +48h，同一条读数渲染出的行 1/行 2 **逐字节不变**（2026-12-07 起情绪节只剩这两行，心境只在尾巴） |
 | 7 | 并发 | 打开慢召回（灌 2400ms），总墙钟 ≤ 2600ms，证明两者并发而非相加 |
 | 8 | 失败不留假值 | 停掉 LLM：`sections.emotion` 不存在、`emotionMiss=llm-timeout`、`soul_emotions` 零新增行、`hitRate` 下降 |
 
