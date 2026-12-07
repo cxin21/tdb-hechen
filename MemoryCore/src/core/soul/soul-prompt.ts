@@ -195,82 +195,6 @@ function forbiddenSection(input: SoulCardV13Input): string {
 }
 
 
-/** 生活节：soul_agent_life 四栏逐条，不把工作口径的 doings 写成她的日子。 */
-function lifeSection(input: SoulCardV13Input): string {
-  const observed = input.profile.lifeObserved;
-  const lines: string[] = [];
-  // boundary 层的原话别在「生活」里再印一遍：生产实测 dislikes 里装的是
-  // 「库的钥匙往外递，这个真不行」这种工作红线，印在「受不了」下面读着像生活禁忌。
-  const boundaries = (input.lines?.boundary ?? [])
-    .map((l) => oneLine(l.text))
-    .filter((t) => t !== "");
-  // 两条原话措辞常常不同（「库的钥匙往外递，这个真不行」对「库的钥匙不往外递，谁来问都一样」），
-  // 所以不能整串包含，要看最长公共子串够不够长——8 字以上就算同一件事。
-  const longestCommon = (a: string, b: string): number => {
-    let best = 0;
-    for (let i = 0; i < a.length; i += 1) {
-      for (let j = i + best + 1; j <= a.length; j += 1) {
-        if (b.includes(a.slice(i, j))) best = j - i;
-        else break;
-      }
-    }
-    return best;
-  };
-  const isBoundary = (text: string) =>
-    boundaries.some((b) => Math.max(longestCommon(text, b), longestCommon(b, text)) >= 8);
-  const stripPrefix = (text: string) =>
-    text.replace(/^(?:我)?(?:最)?(?:喜欢|爱|爱吃|受不了|反感|平常|通常|一般)/u, "").trim();
-  // 观察层里混着抽取时带上的口头尾巴（「…很治愈，投这个」），它不是她的日子。
-  const stripNote = (text: string) => text.replace(/[，,](?:投这个|投它|就这个|这个好)[。！…]*$/u, "").trim();
-  // 生活节不收工作口径：库里这些行是抽取时连工作一起收进来的（「库的钥匙往外递」
-  // 「代码测试部署」），印在「生活」下面读着像工作日报。判据只认明确的词，不猜。
-  const WORKISH =
-    /(?:代码|部署|数据库|补丁|报表|分支|编译|接口|需求|上线|客户|评审|提交|版本|脚本|测试|重构|日志|配置|库的钥匙|仓库)/u;
-  // 一条「喜欢」里常带转折（「喜欢白米饭；菜太多盖住饭会嫌弃」），拆开后后半句是雷点。
-  const isDislike = (text: string) => /(?:会嫌弃|受不了|不喜欢|讨厌|烦|受不了)/u.test(text);
-  const push = (prefix: string, rows: ReadonlyArray<string> | undefined) => {
-    // 同一栏里的两条常常是同一件事的两种说法（「白米饭，没有之一」对「白米饭配热汤，很治愈」），
-    // 开头的实词一样就先留一条：不然「喜欢」下面会连着两行都以「白米饭」起头。
-    const heads: string[] = [];
-    for (const row of rows ?? []) {
-      // 一条观察里常有「；」接的两句（「白米饭，没有之一；菜太多盖住饭会嫌弃」），
-      // 拆成两条才读得清是两件事。
-      const pieces = oneLine(row)
-        .split(/[；;]/u)
-        .map((piece) => stripNote(stripPrefix(piece.trim())))
-        .filter((piece) => piece !== "");
-      for (const piece of pieces) {
-        if (isBoundary(piece) || WORKISH.test(piece)) continue;
-        const head = piece.slice(0, 3);
-        if (head.length >= 3 && heads.some((h) => h === head)) continue;
-        const text = piece;
-        if (text === "") continue;
-        if (head.length >= 3) heads.push(head);
-        const label = prefix === "喜欢：" && isDislike(piece) ? "受不了：" : prefix;
-        const line = `- ${label}${text}`;
-        if (!lines.includes(line)) lines.push(line);
-      }
-    }
-  };
-  push("喜欢：", observed?.likes);
-  push("受不了：", observed?.dislikes);
-  push("平常：", observed?.routine);
-  // 设定栏（表单声明）优先于观察层，两边都缺才不出行。
-  if (lines.length === 0) {
-    push("喜欢：", input.profile.likes ? [input.profile.likes] : undefined);
-    push("受不了：", input.profile.dislikes ? [input.profile.dislikes] : undefined);
-    push("平常：", input.profile.routine ? [input.profile.routine] : undefined);
-  }
-  if (lines.length === 0) return "";
-  // P7（2026-11-25）：doings 不进这一节。生产实测它装的是工作口径
-  //（「P5 三层已经做完了」「写模拟脚本」），印在「生活」下面读着像工作日报；
-  // 它改由【记忆】节的「你之前在做的事情」承担，那一节本来就是讲在弄什么的。
-  const body = [
-    lines.join("\n"),
-    "这些是你自己的日子。提到吃饭、发消息、出门的时候自然带出来，不用每次都讲。",
-  ].join("\n");
-  return section("你的生活", body);
-}
 
 /** 记忆节：记什么 + 之前在做的事情（时间排序）+ memory_recall 用法纪律。 */
 function memorySection(input: SoulCardV13Input, extras: SoulPromptExtras): string {
@@ -330,7 +254,6 @@ export function renderSoulPromptV1(
     appearanceSection(input),
     speechSection(input),
     forbiddenSection(input),
-    lifeSection(input),
     memorySection(input, extras),
     counterpartSection(extras),
     section("最后自检", SELF_CHECK),
@@ -338,7 +261,7 @@ export function renderSoulPromptV1(
 
   const text = sections.join("\n\n");
   if (text === "") {
-    return { text: "", chars: 0, hash: "", warnings: [...warnings, "soul_prompt_empty:八节都没有素材"] };
+    return { text: "", chars: 0, hash: "", warnings: [...warnings, "soul_prompt_empty:七节都没有素材"] };
   }
   return { text, chars: text.length, hash: sha256(text), warnings };
 }

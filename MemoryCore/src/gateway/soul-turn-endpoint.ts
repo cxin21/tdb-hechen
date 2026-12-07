@@ -185,11 +185,13 @@ export async function buildSoulTurn(payload: SoulTurnPayload, deps: SoulTurnRout
   const redlines = await activeRedlines(deps, tenant);
 
   // 三件事互不依赖：性格、处境、自评。并发跑，各自超时各自缺席（E11）。
+  // W5（ADR-0037）：生活段要按本轮话题挑一条，所以原话必须进装配（W1 起就留了这个口子）。
   const characterTask = assembleSoulTurn({
     store,
     tenant,
     now,
     ...(readAgentProfile ? { readAgentProfile } : {}),
+    ...(payload.message.trim() === "" ? {} : { focusText: payload.message }),
   });
   const stateTask = assembleTurnState({
     store,
@@ -227,6 +229,9 @@ export async function buildSoulTurn(payload: SoulTurnPayload, deps: SoulTurnRout
   const sections: Record<string, string> = {};
   const characterText = character?.sections?.character ?? "";
   if (characterText !== "") sections.character = characterText;
+  // W5（ADR-0037）：生活段与本轮话题无关时不存在（不是「空字符串」）——插件据此决定注不注。
+  const lifeText = character?.sections?.life ?? "";
+  if (lifeText !== "") sections.life = lifeText;
 
   let emotionMeta:
     | {

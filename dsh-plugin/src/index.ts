@@ -2033,6 +2033,8 @@ const gatePending = new Set<string>();
     // 两段同样不占 turnSlot：turnSlot 从 1500 的记忆天花板里扣，各扣 320 会把记忆挤没；
     // 整块上限 volatile.maxChars 缺省 6000，记忆 1500 + 两段 640 + 状态 400 才 ~2540。
     const characterText = (persona.sections?.character ?? '').trim();
+    // W5（ADR-0037）：生活段只在「本轮话题跟她过过的日子有关」时由 Core 给出；空就是没有这一节。
+    const lifeText = (persona.sections?.life ?? '').trim();
     const emotionText = (persona.sections?.emotion ?? '').trim();
     const turnSlot =
       (stateText === '' ? 0 : stateText.length + 2) +
@@ -2055,6 +2057,7 @@ const gatePending = new Set<string>();
     // 一条读数；放在状态之前会让那句「现在：…在做…」把它挤成背景。
     // 不再追加 Core 的 400 字尾巴（m01596）。
     if (characterText !== '') parts.push(characterText);
+    if (lifeText !== '') parts.push(lifeText);
     if (stateText !== '') parts.push(stateText);
     if (emotionText !== '') parts.push(emotionText);
     // append-only：只在尾部加，绝不改写已有内容（判据 4）。整块仍受 volatile.maxChars

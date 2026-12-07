@@ -2647,6 +2647,49 @@ cd MemoryCore && node scripts/typecheck-gate.mjs
 - 判读失败只让**这一批**退回纯规则（少记几条），不会卡住管道；但失败轮次的读数是 `skipped: "failed"`，要盯 `report.episodeDiscovery`。
 - 判读不吃 `llmCallBudget`，与 `traitJudge`/`personProfiler`/`agentLife` 同口径；一个 tick 最多多一次调用（≤24 轮）。
 - 规则分类没有退场，它仍是槽位与展示标签的来源；「只增不改删」意味着规则误判的事件**仍然存在**，只是 `kind` 可能被改。
+## 5.62 W5：生活从卡面常驻改成按话题取一条（ADR-0037）
+
+### 5.62.1 病灶
+
+1. **不被话题触发。** 生活节在稳定段（6 小时冻结）里躺着，用户聊到吃饭时它不会更靠前，也不会被单独取出来。
+2. **读不到新行。** 她今天新说的一句口味，最晚要等 6 小时才可能进注入面；卡面还有字数上限，四栏 × 三条会把更该被读到的东西挤掉。
+3. **末尾那句是指令。** 「提到吃饭、发消息、出门的时候自然带出来，不用每次都讲」在替模型决定什么时候想起生活——正撞 m01467。
+
+### 5.62.2 逐处改法
+
+- `core/soul/life-note.ts`（新增）：`cleanLifeStatement`（去称谓、去口头尾、折叠空白）、`selectLifeNote`（要求与本轮原话共享 ≥1 个二字词，无共享返回 null）、`renderLifeSection`；常量 `LIFE_NOTE_MAX_CHARS=80`、`LIFE_NOTE_FIELDS=["likes","dislikes","routine"]`；排序 overlap↓ confidence↓ updated_at↓ life_id↑；同句去重；沿用 `WORKISH` 剔工作行。
+- `core/soul/soul-prompt.ts`：删 `lifeSection` 整段与 sections 数组里的调用，稳定段九节→七节，空卡 warning 文案改七节。
+- `core/soul/card-service.ts`：`SoulTurnAssembly.sections` 改 `{ character?, life? }`；`assembleSoulTurn` 读 `listSoulAgentLife`（独立 try/catch fail-open）→ `renderLifeSection(selectLifeNote(...))`，两段皆空才 `sections === undefined`。
+- `gateway/soul-turn-endpoint.ts`：POST 传 `focusText: message`，响应按非空回填 `sections.life`。
+- `gateway/soul-card-endpoint.ts`：GET 读 `?focus=`（裁 800 字）传 `focusText`。
+- `dsh-plugin/src/{memory-client,persona-card}.ts`：`sections.life` 透传，空串不放键（旧 Core 不返回时字段缺席）。
+- `dsh-plugin/src/index.ts`：每轮段顺序 记忆 → 场合 → 性格 → **生活** → 处境 → 心境。
+- 标记表两侧各加 `## 【你最近在过的日子】`。
+
+### 5.62.3 为什么不选别的
+
+- 卡面保留 + 每轮再加一条：同一批事实两处出现，冻的那份与热的那份会冲突（违 A2）。
+- 每轮固定注入最近一条：解决新鲜度不解决相关性，用户聊代码时报一句爱吃什么等于新的装饰。
+- 向量相似度挑行：每轮多一次 embedding，而这些短句用二字词重叠已够分辨「聊吃」与「聊部署」。
+
+### 5.62.4 验收（含负控）
+
+```bash
+cd MemoryCore && npx vitest run src/core/soul/__tests__/life-note.test.ts
+cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
+cd dsh-plugin && npm test
+```
+
+变异负控：删掉 `selectLifeNote` 里 `if (overlap === 0) continue`（或等价的相关性闸），
+「跟这轮无关就不注入」用例必须转红；恢复即绿。
+
+### 5.62.5 诚实边界
+
+- 相关性判据只有二字词重叠：同义不同词（「下馆子」对「吃饭」）会漏；宁可漏，也不退回常驻。
+- 每轮最多一行，且只从 likes/dislikes/routine 取；doings 仍只走处境行。
+- 生活行的写面不变：`agent-life-maintenance` 仍按原四栏维护，退休策略不变；本改只动读与注入。
+- 卡面 `blocks.life`（面板回显）不动——那是审计面。
+
 ## 6. 排查清单
 
 ```bash

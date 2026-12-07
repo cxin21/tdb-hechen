@@ -31,6 +31,8 @@ import {
   type SoulPromptExtras,
 } from "./soul-prompt.js";
 import { selectBehaviorRows } from "./behavior-evidence.js";
+import { renderLifeSection, selectLifeNote } from "./life-note.js";
+import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
 import { reactionLinesFromEpisodes } from "./reaction.js";
 import { selfModelCardLines } from "./self-model.js";
 import { renderSoulTurnState } from "./turn-state.js";
@@ -150,7 +152,7 @@ export interface SoulTurnAssembly {
    * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段由尾巴每轮现渲染，与 text 分开给。
    * 插件按段的形态注入（各带 ## 【…】 头），旧调用方不读这个字段就逐字不变。
    */
-  sections?: { character: string };
+  sections?: { character?: string; life?: string };
 }
 
 export interface SoulCardStorePort {
@@ -1456,7 +1458,9 @@ export async function assembleSoulTurn(opts: {
   // 注入面只给数据与时点，结论由模型自己下（用户 m01467）。素材只取 soul_episodes：
   // 她自己的原话（agentStanceFull/agentStance）+ 时刻 + 场合，近 14 天、最多 6 条、整节 ≤600 字。
   // 读失败按「没有」处理——这一节是锦上添花，不能让一次 SQLite 抖动把整条注入打掉（与 tail 其余部分同为 fail-open）。
-  let sections: { character: string } | undefined;
+  // W5（ADR-0037）：生活四栏从稳定段搬到每轮，按本轮话题取一条。稳定段那份同时删掉——
+  // 同一批事实印两遍，模板句会盖过原话（W1/ADR-0033 同款理由）。
+  let sections: { character?: string; life?: string } | undefined;
   try {
     let behaviorEpisodes: SoulEpisode[] = [];
     if (typeof store.listSoulEpisodes === "function") {
@@ -1469,8 +1473,23 @@ export async function assembleSoulTurn(opts: {
     }
     const rows = selectBehaviorRows(behaviorEpisodes, { now: turnNow, focusText: opts.focusText ?? "" });
     const behaviorText = renderSoulLiveBehavior({ rows });
+    // 生活段单独 fail-open：SQLite 抖一下不该把已经算好的行为段一起打掉。
+    let lifeText = "";
+    try {
+      const lifeRows =
+        typeof store.listSoulAgentLife === "function"
+          ? (((await Promise.resolve(store.listSoulAgentLife(tenant, { status: "active", limit: 60 }))) ??
+              []) as SoulAgentLifeRow[])
+          : [];
+      lifeText = renderLifeSection(selectLifeNote(lifeRows, { focusText: opts.focusText ?? "" }));
+    } catch {
+      lifeText = "";
+    }
+    const next: { character?: string; life?: string } = {};
+    if (behaviorText !== "") next.character = behaviorText;
+    if (lifeText !== "") next.life = lifeText;
     // 空节不占位：没有事实就当这一节不存在，别让插件侧拿到一个空字符串去拼空行。
-    sections = behaviorText === "" ? undefined : { character: behaviorText };
+    sections = next.character === undefined && next.life === undefined ? undefined : next;
   } catch {
     sections = undefined;
   }

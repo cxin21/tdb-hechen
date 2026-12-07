@@ -427,10 +427,13 @@ export async function handleSoulCardRoute(
     // 冻结的卡，改为尾巴每轮现渲染。sections 与 text 分开给：旧调用方只读 text 时逐字不变，
     // 插件按段注入。装配自身 fail-open——出错就没有 sections，绝不打掉整条注入。
     const turnReadAgentProfile = deps.getReadAgentProfile?.() ?? undefined;
+    // W5（ADR-0037）：GET 是面板/回溯用的只读通道，话题从 ?focus= 来；不带就不注入生活段。
+    const turnFocus = (url.searchParams.get("focus") ?? "").trim().slice(0, 800);
     const turn = await assembleSoulTurn({
       store,
       tenant,
       ...(turnReadAgentProfile ? { readAgentProfile: turnReadAgentProfile } : {}),
+      ...(turnFocus === "" ? {} : { focusText: turnFocus }),
     });
     const data: Record<string, unknown> = { text: turn.text, openLoops: turn.openLoops, chars: turn.text.length };
     if (turn.sections) data.sections = turn.sections;
