@@ -21,10 +21,30 @@ import { normalizeCoreTenant } from "../store/types.js";
 import { buildFtsQuery } from "../store/sqlite.js";
 import type { EmbeddingService } from "../store/embedding.js";
 import type { LLMRunner, Logger, TraceContext } from "../types.js";
+import { FACT_ROW_META } from "./fact-row.js";
 import { buildTraceParams } from "../types.js";
 import { cosineSimilarity } from "../hooks/soul-anchor-scorer.js";
 
 const TAG = "[memory-tdai][l1-dedup]";
+
+/**
+ * ADR-0034：去重判定的比较文本用「事实短语」，不是行 content。
+ *
+ * 事实行的 content 在 ADR-0034 之后是**情境叙事**（一个情境一条，150-400 字，
+ * 覆盖整段因果）。而判定「这条新记忆是不是已经存在」的单位始终是原子断言：
+ * 拿叙事去比，同一情境里的**另一条**断言会看起来已被覆盖 → 判 skip 不落库，
+ * 索引悄悄丢一条；粒度差也会让向量候选召回变钝。
+ *
+ * 所以比较文本取 metadata.fact_phrase（写侧保证原子断言在这里）；普通记忆行
+ * 没有该键，逐位回落 content（零行为变化）。注入面不受影响：那边仍用 content
+ * （叙事），只有判重看短语。
+ */
+export function comparisonContentOf(content: string, metadata: Record<string, unknown> | undefined): string {
+  const raw = metadata?.[FACT_ROW_META.factPhrase];
+  if (typeof raw !== "string") return content;
+  const phrase = raw.trim();
+  return phrase === "" ? content : phrase;
+}
 
 // ── T15-A（向量健康）进程级 warn-once 标记（R3：部分降级也要可见，但不刷屏）──
 /** 覆盖率分级 warn（coveredRows/metaRows < 0.9，R2-2 条数口径）：每进程只发一次。 */
@@ -529,20 +549,24 @@ async function findCandidatesByVector(
       excluded.length > 0 && typeof excluded[0].score === "number" ? excluded[0].score : undefined;
     const candidates: MemoryRecord[] = excluded
       .slice(0, topK)
-      .map((r) => ({
-        id: r.record_id,
-        content: r.content,
-        type: r.type as MemoryRecord["type"],
-        priority: r.priority,
-        scene_name: r.scene_name,
-        source_message_ids: [],
-        metadata: {},
-        timestamps: [r.timestamp_str].filter(Boolean),
-        createdAt: "",
-        updatedAt: "",
-        sessionKey: r.session_key,
-        sessionId: r.session_id,
-      }));
+      .map((r) => {
+        const metadata = r.metadata_json ? (() => { try { return JSON.parse(r.metadata_json) as Record<string, unknown>; } catch { return {}; } })() : {};
+        return {
+          id: r.record_id,
+          // ADR-0034：比较文本落在原子断言上（见 comparisonContentOf 头注）。
+          content: comparisonContentOf(r.content, metadata),
+          type: r.type as MemoryRecord["type"],
+          priority: r.priority,
+          scene_name: r.scene_name,
+          source_message_ids: [],
+          metadata,
+          timestamps: [r.timestamp_str].filter(Boolean),
+          createdAt: "",
+          updatedAt: "",
+          sessionKey: r.session_key,
+          sessionId: r.session_id,
+        };
+      });
 
     matches.push(topScore === undefined ? { newMemory: mem, candidates } : { newMemory: mem, candidates, topScore });
   }
@@ -578,20 +602,24 @@ async function findCandidatesByFts(
       const candidates: MemoryRecord[] = ftsResults
         .filter((r) => !newRecordIds.has(r.record_id))
         .slice(0, 5)
-        .map((r) => ({
-          id: r.record_id,
-          content: r.content,
-          type: r.type as MemoryRecord["type"],
-          priority: r.priority,
-          scene_name: r.scene_name,
-          source_message_ids: [],
-          metadata: r.metadata_json ? (() => { try { return JSON.parse(r.metadata_json); } catch { return {}; } })() : {},
-          timestamps: [r.timestamp_str].filter(Boolean),
-          createdAt: "",
-          updatedAt: "",
-          sessionKey: r.session_key,
-          sessionId: r.session_id,
-        }));
+        .map((r) => {
+          const metadata = r.metadata_json ? (() => { try { return JSON.parse(r.metadata_json) as Record<string, unknown>; } catch { return {}; } })() : {};
+          return {
+            id: r.record_id,
+            // ADR-0034：同向量路——判重比较用事实短语，行 content 只做注入。
+            content: comparisonContentOf(r.content, metadata),
+            type: r.type as MemoryRecord["type"],
+            priority: r.priority,
+            scene_name: r.scene_name,
+            source_message_ids: [],
+            metadata,
+            timestamps: [r.timestamp_str].filter(Boolean),
+            createdAt: "",
+            updatedAt: "",
+            sessionKey: r.session_key,
+            sessionId: r.session_id,
+          };
+        });
       matches.push({ newMemory: mem, candidates });
     } else {
       matches.push({ newMemory: mem, candidates: [] });
