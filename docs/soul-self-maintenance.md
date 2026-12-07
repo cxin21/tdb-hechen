@@ -2569,6 +2569,41 @@ S10 的重复率口径同期修正为 `layer + (meta.person.key ?? meta.object ?
 
 **C4 的红线补位（同一轮，属可复算的副作用）**：原来两条红线里第一条与 boundary 层第一条「不碰没被点名的原文件」逐字重复，卡上边界块等于把同一句说了两遍，C4 只数到 1 条真正独立的短禁令。改成不重复的两条 —— 「不编造没验证过的数据：没跑过的不说已验证，说错了当场收回。」与「不替主人挑库动手：动之前先问清用哪个库。」—— 边界块 5 行里过 `RE.bareProhibition` 的到 3 条，C4 1/3 → 3/3。措辞都取自真实行为（说错当场收回、动之前先问库），不是为过正则硬凑；第二条曾试写成「不拿真实数据试手：生产库只读，写操作不落在真实单据上。」—— 与 boundary 层「生产库只读」那条同义，虽能过正则但重复陈述同一约束，已弃用。
 
+## 5.60 W1：性格节从「六轴读数 + 综合结论」改成带时刻的行为事实（ADR-0033）
+
+用户 2026-12-07 的判定：灵魂人格这一块，注入面必须只给数据与时点（m01467 的同一口径第二次落到性格段）。此前性格段是 `- warmth（热情）0.62：<含义>` 逐轴加一行 `- 综合分析性格：<标签>`，卡与每轮尾巴各注入一遍。
+
+### 5.60.1 病灶（三件事叠在同一个形态上）
+
+1. **数值不是事实。** 0.62 这个读数对模型没有增量：它手里有原话，反而会被「0.62 = 比较热情」这种映射覆盖自己的判断。
+2. **结论替模型下判断。** 「综合分析性格：严谨偏克制」把「她怎么做事」压成形容词，模型随后照着形容词演，而不是照着她真正做过的事。
+3. **两个权威源。** 卡里冻结一份轴值、每轮现算一份，两处天然不一致——与 ADR-0032 A2 在情绪段收口的是同一类问题。
+
+### 5.60.2 改法（逐处）
+
+- 新增 `MemoryCore/src/core/soul/behavior-evidence.ts`：`behaviorQuote`（压行 / 去行尾标点 / 截 100 字）、`behaviorStamp`（只取 `MM-DD HH:mm`，解析失败给空串）、`behaviorBigrams`（中文二字词集合，不引分词依赖）、`selectBehaviorRows`（纯函数选择）。选择规则：未归档、时刻可解析且不晚于 now、近 14 天、`agentStanceFull || agentStance` 非空、`userStance` 非空（只有她独白的行不算「她怎么对人」）、同一句原话去重；排序 = 与本轮话题二字词交集降序 → 时刻降序 → `episodeId` 升序。常量 `BEHAVIOR_MAX_ROWS=6`、`BEHAVIOR_MAX_CHARS=600`、`BEHAVIOR_WINDOW_DAYS=14`。
+- `soul-prompt.ts`：删 `characterSection`、`AXIS_MEANINGS`、本地 `fix2` 与 `SOUL_AXES`/`AXIS_LABELS` 的导入；`renderSoulPromptV1` 的 sections 由九节降到八节（稳定段不再有性格节）；`renderSoulLiveCharacter` 整段换成 `renderSoulLiveBehavior`，输出 `- MM-DD HH:mm（场合）你：<原话>`，标题 `## 【你最近是怎么做的】`，双上限（6 行 / 600 字）满则丢尾行。
+- `card-service.ts`：`assembleSoulTurn` 增可选 `focusText`（本轮原话；给了就把同话题排前，缺省按时间倒序）；性格段改读 `store.listSoulEpisodes(tenant,{limit:60})` 再 `selectBehaviorRows`；读失败按空数组处理，最终渲染空串（不编造、不留空标题）。
+- 自污染防线：`## 【你最近是怎么做的】` 同时登记进 `MemoryCore/src/gateway/injection-guard.ts` 的 `INJECTED_BLOCK_MARKERS` 与 `dsh-plugin/src/injection-markers.ts` 的 `INJECTION_TEXT_MARKERS`（两侧逐字相等，插件侧计数断言 14 → 15）。旧标题 `## 【你的性格】` 保留——历史 L0 已有旧块，回溯还要认得。
+
+### 5.60.3 为什么不选「把轴值换成行为句」
+
+那仍要由 `temperament.ts` 把轴值翻成形容词，等于把「轴值 → 形容词」的映射换个句式保留，模型读到的还是结论。要让模型自己判断「她此刻严不严谨」，唯一带证据的来源是她自己的原话 + 时刻，所以换的是素材源，不是措辞。六轴仍然计算、仍然漂移、仍然可查（`/v3/soul/trait-state`），只是不再直接进注入面。
+
+### 5.60.4 验收（实跑）
+
+- `cd MemoryCore && node scripts/typecheck-gate.mjs` → **121 errors / 23 files**，基线 149/28，**Δ=-28 PASS**（删掉 `characterSection` 后错误数没有增加，说明没有留下悬空引用）。
+- `npx vitest run src/core/soul` → **98 files / 1055 tests passed**（新增 `behavior-evidence.test.ts` 8 例、`behavior-surface.test.ts` 4 例；`card-service.test.ts` 两条旧断言改成新语义后 60 例全绿）。
+- `cd dsh-plugin && npm test` → **52 files / 937 tests passed**（含标记对拍 21 例；标记计数 14 → 15 是唯一需要改的断言，改的是计数不是行为）。
+- **负控（变异验证）**：把 `selectBehaviorRows` 里的 `if (behaviorQuote(ep.userStance) === "") continue;` 删掉 → `behavior-evidence.test.ts` 的「只留：窗口内、她说过话、当时对方也在说」红：`AssertionError: expected [ { …(3) }, { …(3) } ] to have a length of 1 but got 2`；改回即 8/8 绿。
+- **负控第一版是假的（记下来）**：最初那条用例把独白行的原话写成与正常行相同，删掉守卫后仍绿 —— 因为「同一句原话只留一次」先去重了，守卫根本没被考验到。把独白行原话改成独有的一句之后变异才红。教训：变异负控必须确认「被测门是唯一能改变结果的门」，否则一句去重就能把守卫遮住。
+
+### 5.60.5 诚实边界
+
+- **14 天窗口是新口径，没有生产读数**：窗口长度与 6 条上限按阅读预算定的，尚未拿生产 episode 分布验证「14 天内是否总有 6 条可用」。若长期为空，说明事件池覆盖不足（W2 事件发现改 LLM 要解决的正是这个），而不是本节选择规则错。
+- **只看她说过话的行**：`agentStanceFull` 与 `userStance` 同时非空才入选，因此「她做了事但没说话」的轮次不会出现在这一节。这是有意的保守（宁可少给，不给独白），代价是纯执行型轮次的证据进不来。
+- **`focusText` 目前没有接线**：`assembleSoulTurn` 已支持，但 `/v3/soul/turn` 路由还没把本轮原话传进来（W5 生活按话题注入时一并接）。在此之前排序恒为「时刻降序」。
+- **卡面 character 块未同步**：`card-v13.ts` 渲染的卡内 character 块仍走自己的路径（`sources.character = observed`），本次只改注入段。卡面与注入段是否要统一，留给后续单独立项。
 ## 6. 排查清单
 
 ```bash

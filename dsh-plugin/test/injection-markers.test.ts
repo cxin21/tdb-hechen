@@ -70,7 +70,9 @@ describe('task-91 · 与 core 同源（常量 / 标记表 / 归一化）', () =>
     // 2026-11-27（用户 m01230）：第四、五段改成每轮实时进 volatile 块，再补两条
     // `## 【我的性格】` / `## 【我当前的情绪】`，10 → 12（记忆段为空时它们会排到块首）。
     // 2026-11-27（用户 m00802）：节名改第二人称，新旧两版都要认（历史 L0 是旧标题），12 → 14。
-    expect(INJECTION_TEXT_MARKERS).toHaveLength(14);
+    // 2026-12-07（W1 / ADR-0033）：性格节换成带时刻的行为事实节 `## 【你最近是怎么做的】`，
+    // 旧标题继续保留（历史 L0 还要认得），14 → 15。
+    expect(INJECTION_TEXT_MARKERS).toHaveLength(15);
     expect([...INJECTION_TEXT_MARKERS].sort()).toEqual([...CORE_MARKERS].sort());
   });
 

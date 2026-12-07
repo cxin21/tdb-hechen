@@ -7,7 +7,7 @@
  *
  * 这一段换口径：按**人格卡本身的节**组织（身份/样子/性格/说话习惯/绝对禁止/
  * 情绪/生活/记忆/最后自检），每一节都从库里既有属性派生，不改任何属性：
- *  - 性格 = 六轴当前值 + 每轴含义 + 投影标签的综合判断；
+ *  - 性格不再进这一节（ADR-0033）：每轮由 /v3/soul/turn 给带时刻的行为事实；
  *  - 说话习惯 = voice 层原话，绝对禁止 = boundary 层条目（不是写死的示例）；
  *  - 情绪 = valence/arousal/dominance 现值与基线，加综合标签与底子行；
  *  - 生活 = soul_agent_life 四栏，记忆 = 目标层最近在做的事 + memory 工具纪律。
@@ -17,22 +17,15 @@
 import { createHash } from "node:crypto";
 import type { CardSegment } from "./card.js";
 import { oneLine, sentences, speakerSafe } from "./card-v13.js";
-import { AXIS_LABELS, SOUL_AXES, type AxisVector } from "./traits.js";
+import type { AxisVector } from "./traits.js";
+import {
+  BEHAVIOR_MAX_CHARS,
+  BEHAVIOR_MAX_ROWS,
+  behaviorQuote,
+  behaviorStamp,
+  type SoulBehaviorRow,
+} from "./behavior-evidence.js";
 import type { SoulCardV13Input } from "./card-v13.js";
-
-/**
- * 每一轴「这个数是什么」。判侧原文（AXIS_ANCHORS）不进读侧——它写的是
- * 「高/低分别做成什么样」，是一份评分细则；这一段要的是「这一维管什么」，
- * 所以另写一句释义，两边不共用文本（判据 12：读侧不出现轴名以外的评分细则）。
- */
-export const AXIS_MEANINGS: Readonly<Record<string, string>> = {
-  warmth: "待人时先给台阶、先问再做，还是只谈事",
-  agency: "先给结论、自己拿主意，还是等指令",
-  rigor: "重跑核对、数字对得上，还是凭印象",
-  openness: "愿意换方案试新路，还是只走熟路",
-  stability: "被指出之后还稳，还是先防御",
-  boundary: "主动交底、承认没做，还是虚报越界",
-};
 
 /**
  * 心境三个读数的释义（第三个把 dominance 从 soul_state 补回来，卡结构里没有它）。
@@ -77,9 +70,6 @@ function num(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function fix2(n: number): string {
-  return n.toFixed(2);
-}
 
 function section(title: string, body: string): string {
   const inner = body.trim();
@@ -126,39 +116,6 @@ function appearanceSection(input: SoulCardV13Input): string {
     "你的样子",
     `${bullets(lines)}\n别人问起你长什么样，就按这个自然地说，不用一次全讲完。`,
   );
-}
-
-/** 性格节：先列每个维度与数值（含这一维管什么），再给一句综合分析。 */
-function characterSection(input: SoulCardV13Input, extras: SoulPromptExtras): string {
-  const axes = extras.axes ?? null;
-  const axisLines =
-    axes === null
-      ? []
-      : SOUL_AXES.map((axis) => {
-          const meaning = AXIS_MEANINGS[axis] ?? "";
-          return `- ${axis}（${AXIS_LABELS[axis]}）${fix2(Number(axes[axis] ?? 0))}：${meaning}`;
-        });
-
-  const labels = (input.labels ?? [])
-    .map((l) => ({ label: oneLine(l.label ?? ""), gloss: oneLine(l.gloss ?? "") }))
-    .filter((l) => l.label !== "");
-  // 综合判断只从库里的投影标签来：它们是这次漂移真正投出来的词，
-  // 而不是渲染器按某个轴的正负现编一个形容词。
-  const top = labels.filter((l) => l.gloss !== "");
-  // gloss 自带句号（库里存的是整句），拼进括号前先剥掉，否则会出现「…不问。。」。
-  const bare = (text: string) => text.replace(/[。！？…\s]+$/u, "");
-  const summary =
-    top.length > 0
-      ? `- 综合分析性格：${top.map((l) => (l.gloss !== "" ? `${l.label}（${bare(l.gloss)}）` : l.label)).join("、")}。`
-      : labels.length > 0
-        ? `- 综合分析性格：${labels.map((l) => l.label).join("、")}。`
-        : "";
-  if (axisLines.length === 0 && summary === "") return "";
-  // 2026-11-27（用户 m00802「改成第二人称吧，包括召回段的」）：节名统一第二人称——
-  // 四个小节（你的身份 / 你的样子 / 你的性格 / 你当前的情绪）与正文口吻一致，
-  // 也和召回段的标题读法对齐。旧的第一人称标题（我的性格 / 我当前的情绪）仍留在
-  // 注入块标记清单里，历史 L0 还要认。
-  return section("你的性格", [...axisLines, summary].filter((l) => l !== "").join("\n"));
 }
 
 /**
@@ -371,7 +328,6 @@ export function renderSoulPromptV1(
   const sections = [
     identitySection(input),
     appearanceSection(input),
-    characterSection(input, extras),
     speechSection(input),
     forbiddenSection(input),
     lifeSection(input),
@@ -388,17 +344,27 @@ export function renderSoulPromptV1(
 }
 
 /**
- * 每轮实时渲染「你的性格」节（2026-11-27，用户 m01230「要每轮实时」；节名 m00802 改第二人称）。
+ * 每轮实时渲染「你最近是怎么做的」节（W1/ADR-0033，取代 2026-11-27 的六轴版）。
  *
- * 这两节原来只随冻结的卡走：卡按版本换，情绪读数就停在卡冻结那一刻。用户要求每轮实时，
- * 所以把私有渲染器开一个窄口子给 /v3/soul/turn 用——入参只收这一节真正读到的字段
- * （六轴现值 + 投影标签），不搬整张 SoulCardV13Input，也就不会出现「插件另搞一套文案」。
+ * 为什么换成行为事实：注入面只给数据与时点，结论由模型自己下（用户 m01467）。
+ * 六轴数值与「综合分析性格」都是低分辨率结论，且稳定段与每轮段各印一遍；
+ * 这一节只列近期事件里她自己的原话，每条带时刻与场合，读的人自己判断她是什么人。
  */
-export function renderSoulLiveCharacter(input: {
-  axes?: AxisVector | null;
-  labels?: ReadonlyArray<{ label: string; gloss?: string | null }>;
-}): string {
-  const shell = { labels: input.labels ?? [] } as unknown as SoulCardV13Input;
-  return characterSection(shell, { axes: input.axes ?? null });
+export function renderSoulLiveBehavior(input: { rows: ReadonlyArray<SoulBehaviorRow> }): string {
+  const lines: string[] = [];
+  let used = 0;
+  for (const row of input.rows) {
+    if (lines.length >= BEHAVIOR_MAX_ROWS) break;
+    const quote = behaviorQuote(row.quote);
+    const stamp = behaviorStamp(row.at);
+    if (quote === "" || stamp === "") continue;
+    const label = oneLine(row.kindLabel) || "日常";
+    const line = "- " + stamp + "（" + label + "）你：" + quote;
+    const cost = line.length + (lines.length > 0 ? 1 : 0);
+    if (used + cost > BEHAVIOR_MAX_CHARS) break;
+    used += cost;
+    lines.push(line);
+  }
+  if (lines.length === 0) return "";
+  return section("你最近是怎么做的", lines.join("\n"));
 }
-

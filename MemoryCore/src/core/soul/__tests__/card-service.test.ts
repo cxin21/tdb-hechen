@@ -375,25 +375,48 @@ describe("soul card service：v13 的实现路径", () => {
   });
 
   /**
-   * 2026-11-27（用户 m01230「要每轮实时」）：第四、五段从冻结卡挪到尾巴，
-   * 每轮按当前读数重渲染，标题必须是插件侧约定的第一人称。
+   * W1（ADR-0033）：性格不再由卡或尾巴渲染「六轴数值 + 综合结论」，
+   * 改成每轮从事件池给她自己最近的行为原话 + 时刻（用户 m01467：注入面只给数据与时点）。
    */
-  it("通道 B：每轮现渲染的性格段（情绪节已迁出，ADR-0032 E3）", async () => {
-    const { store } = makeStore();
-    const turn = await assembleSoulTurn({
-      store,
-      tenant: TENANT,
-      readAgentProfile: async () => ({ traits: [{ label: "严谨", weight: 0.6 }] }),
+  it("通道 B：每轮现渲染的行为事实节（只给带时刻的原话，没有轴值与综合结论）", async () => {
+    const { store } = makeStore({
+      listSoulEpisodes: async () => [
+        {
+          episodeId: "ep-1",
+          at: "2026-11-06T09:20:00.000Z",
+          day: "2026-11-06",
+          kind: "correction",
+          title: "他把一条没跑过的结论按回去",
+          object: "复现",
+          participants: ["他", "我"],
+          userStance: "他说：先跑一遍真的，别猜",
+          agentStance: "我说：好，我先把复现跑出来",
+          agentStanceFull: "我先跑了一遍复现，把日志抓全再改。",
+          cost: "",
+          outcome: "他点头了",
+          valence: 0.1,
+          arousal: 0.2,
+          intensity: 0.2,
+          evidenceIds: ["r1"],
+          sessionId: "s1",
+          quote: "",
+          affectSource: "rule",
+        },
+      ],
     });
-    expect(turn.sections).toBeDefined();
-    expect(turn.sections?.character).toContain("## 【你的性格】");
-    // ADR-0032 E3：情绪节不再由卡/尾巴渲染，改由 soul-turn-endpoint 按自评读数给 sections.emotion。
-    expect(turn.sections).toEqual({ character: expect.stringContaining("## 【你的性格】") });
-    // 两段与 400 字尾巴分开：尾巴里不该再出现性格节标题。
-    expect(turn.text).not.toContain("## 【你的性格】");
+    const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW });
+    const character = turn.sections?.character ?? "";
+    expect(character).toContain("## 【你最近是怎么做的】");
+    expect(character).toContain("11-06 09:20");
+    expect(character).toContain("你：我先跑了一遍复现");
+    // A1：低分辨率结论不再进注入面（数值、综合判断都算结论）。
+    expect(character).not.toContain("综合分析性格");
+    expect(character).not.toMatch(/\d\.\d{2}/u);
+    // 与 400 字尾巴分开：尾巴里不该再出现行为节标题。
+    expect(turn.text).not.toContain("## 【你最近是怎么做的】");
   });
 
-  it("通道 B：读轨迹失败时 sections 整体缺省，尾巴不受影响（fail-open）", async () => {
+  it("通道 B：事件池为空时行为节是空串，不编造（fail-open）", async () => {
     const { store } = makeStore({
       readSoulTraitState: async () => {
         throw new Error("db down");
@@ -402,12 +425,11 @@ describe("soul card service：v13 的实现路径", () => {
         throw new Error("db down");
       },
     });
-    const turn = await assembleSoulTurn({ store, tenant: TENANT });
+    const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW });
     expect(turn.text).toContain("近期心境");
-    // 读轨迹失败按「没有」处理，仍会走种子兜底渲染，不允许把尾巴打掉。
-    expect(turn.sections?.character ?? "").toContain("你的性格");
+    // 没有事件就什么都不写——空节比编一句「你很严谨」安全。
+    expect(turn.sections?.character ?? "").toBe("");
   });
-
   it("通道 B：没有存活情绪时也有一行底子（判据 10）", async () => {
     const { store } = makeStore({
       readSoulState: async () => ({

@@ -24,12 +24,13 @@ import {
 // P7（2026-11-25）：注入面收成一段九节 MD（soul-prompt.ts）。它是提示词里唯一的人格段，
 // self/anchor/redline 三段保留只为口径兼容与诊断（插件 P7 起只读 prompt）。
 import {
-  renderSoulLiveCharacter,
+  renderSoulLiveBehavior,
   renderSoulPromptV1,
   type SoulPromptAppraisal,
   type SoulPromptCounterpart,
   type SoulPromptExtras,
 } from "./soul-prompt.js";
+import { selectBehaviorRows } from "./behavior-evidence.js";
 import { reactionLinesFromEpisodes } from "./reaction.js";
 import { selfModelCardLines } from "./self-model.js";
 import { renderSoulTurnState } from "./turn-state.js";
@@ -52,7 +53,7 @@ import {
 } from "./traits.js";
 // 阶段 1（本轮 P0）：六轴 → 行为参数。卡面「说话」块与违约检测共用这一份参数，不各写一套阈值。
 import { moodToneFromMood, temperamentFromState } from "./temperament.js";
-import type { PersonaItem, SoulLayer } from "./types.js";
+import type { PersonaItem, SoulEpisode, SoulLayer } from "./types.js";
 import {
   PERSON_PROFILE_FIELDS,
   PERSON_PROFILE_FIELD_ORDER,
@@ -1335,6 +1336,8 @@ export async function assembleSoulTurn(opts: {
    * 种子态与投影标签对齐；不给就只按库里的标签面板与六轴现值出，不编种子。
    */
   readAgentProfile?: (agentId: string) => Promise<AgentProfileLike | null>;
+  /** W1（ADR-0033）：本轮原话（可选）。给了就把同话题的行为事实排前面；缺省空串仍按时间倒序。 */
+  focusText?: string;
 }): Promise<SoulTurnAssembly> {
   const { store, tenant } = opts;
   const row =
@@ -1449,52 +1452,26 @@ export async function assembleSoulTurn(opts: {
     }
   }
 
-  // 2026-11-27（用户 m01230「要每轮实时」）：第四、五段（我的性格 / 我当前的情绪）从冻结的卡里
-  // 挪到尾巴，每轮按当前读数重渲染。素材与卡同源：六轴走 soul_trait_state、标签投影走
-  // traitViewsOf/traitSurfaceOf（与卡同一份），情绪五维走 readCurrentEmotion，心境读数直接用
-  // 上面刚算好的衰减值。任何一步读失败都按「没有」处理——这两节是锦上添花，不能让一次
-  // SQLite 抖动把整条注入打掉（与 turn 其余部分同为 fail-open）。
+  // W1（ADR-0033）：第四段（她的性格）从「六轴数值 + 综合结论」改成「带时刻的行为事实」。
+  // 注入面只给数据与时点，结论由模型自己下（用户 m01467）。素材只取 soul_episodes：
+  // 她自己的原话（agentStanceFull/agentStance）+ 时刻 + 场合，近 14 天、最多 6 条、整节 ≤600 字。
+  // 读失败按「没有」处理——这一节是锦上添花，不能让一次 SQLite 抖动把整条注入打掉（与 tail 其余部分同为 fail-open）。
   let sections: { character: string } | undefined;
   try {
-    let liveProfile: AgentProfileLike | null = null;
-    if (opts.readAgentProfile) {
+    let behaviorEpisodes: SoulEpisode[] = [];
+    if (typeof store.listSoulEpisodes === "function") {
       try {
-        liveProfile = (await opts.readAgentProfile(tenant.agentId)) ?? null;
+        behaviorEpisodes =
+          ((await Promise.resolve(store.listSoulEpisodes(tenant, { limit: 60 }))) ?? []) as SoulEpisode[];
       } catch {
-        liveProfile = null;
+        behaviorEpisodes = [];
       }
     }
-    let liveTraitState: Awaited<ReturnType<NonNullable<typeof store.readSoulTraitState>>> | null = null;
-    if (typeof store.readSoulTraitState === "function") {
-      try {
-        liveTraitState = (await Promise.resolve(store.readSoulTraitState(tenant))) ?? null;
-      } catch {
-        liveTraitState = null;
-      }
-    }
-    let liveLabelRows: ReadonlyArray<TraitLabelRow> = [];
-    if (typeof store.listSoulTraitLabels === "function") {
-      try {
-        liveLabelRows = ((await Promise.resolve(store.listSoulTraitLabels(tenant))) ??
-          []) as ReadonlyArray<TraitLabelRow>;
-      } catch {
-        liveLabelRows = [];
-      }
-    }
-    const liveState = liveTraitState?.state ?? seedStateFromSeeds(liveProfile?.traits ?? []);
-    const { projected: liveLabels } = traitSurfaceOf(liveState, traitViewsOf(liveProfile, liveLabelRows));
-    const character = renderSoulLiveCharacter({
-      axes: liveState,
-      labels: liveLabels.map((label) => ({ label: label.label, gloss: label.gloss ?? null })),
-    });
-
-    // ADR-0032 E3：情绪只从每轮 sections.emotion 走（soul-turn-endpoint 用自评读数渲染）。
-    // 在这里再渲一份旧口径节，等于同一件事说两遍，且素材是读库里上一条情绪行。
-    sections = { character };
+    const rows = selectBehaviorRows(behaviorEpisodes, { now: turnNow, focusText: opts.focusText ?? "" });
+    sections = { character: renderSoulLiveBehavior({ rows }) };
   } catch {
     sections = undefined;
   }
-
   return { ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine }), ...(sections === undefined ? {} : { sections }) };
 }
 
