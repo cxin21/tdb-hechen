@@ -119,6 +119,37 @@ export function decayedIntensity(
 }
 
 
+/** 混合情绪的强度门：第二条读数衰减后仍要 ≥0.3 才配叫「带着」。 */
+export const BLEND_MIN_INTENSITY = 0.3;
+
+/**
+ * W6（ADR-0038）：主情绪之外还压着哪一条。
+ *
+ * 读侧（renderMoodLine 的「A 里带着 B（复合名）」）早就写好，写侧却一直没人填——
+ * 生产从未写出过第二条在场情绪，那段分支等于死路（违 A3）。这里给出唯一判据：
+ * 同一批在场读数里，除去主标签，看衰减后最强的那条；不到门就不写键。
+ *
+ * 只回答「还有哪一条在」，不解释为什么，也不排序它们的因果。
+ */
+export function pickMoodBlend(input: {
+  primaryLabel: string;
+  readings: ReadonlyArray<EmotionEvent>;
+  now: string;
+  minIntensity?: number;
+}): { label: string; intensity: number } | undefined {
+  const primary = (input.primaryLabel ?? "").trim();
+  if (primary === "") return undefined;
+  const min = input.minIntensity ?? BLEND_MIN_INTENSITY;
+  let best: { label: string; intensity: number } | undefined;
+  for (const event of input.readings ?? []) {
+    const label = (event.label ?? "").trim();
+    if (label === "" || label === primary) continue;
+    const intensity = decayedIntensity(event, input.now);
+    if (!(intensity >= min)) continue;
+    if (best === undefined || intensity > best.intensity) best = { label, intensity };
+  }
+  return best;
+}
 /** 强度低于这个值就当听不见了：不再作为「当下原因」注入。 */
 export const EMOTION_EXPIRY_INTENSITY = 0.05;
 /** 年龄超过这么多倍半衰期也当过期——强度再高也不能拿三周前的事解释今天。 */

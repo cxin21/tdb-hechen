@@ -2690,6 +2690,44 @@ cd dsh-plugin && npm test
 - 生活行的写面不变：`agent-life-maintenance` 仍按原四栏维护，退休策略不变；本改只动读与注入。
 - 卡面 `blocks.life`（面板回显）不动——那是审计面。
 
+## 5.63 W6：混合情绪接上真数据（ADR-0038）
+
+### 5.63.1 病灶
+
+`SoulMoodState.blend` 有类型、有读侧（`renderMoodLine` 的「A 里带着 B」）、有六组人工校准的复合名表，
+但**没有写侧**：`assembleSoulTurn` 从不给它赋值，`soul_state` 也只留最后一条标签。全仓只有两条单测
+手搓 `blend` 构造，生产永远走不到那段分支——读侧在对着一个永远为空的字段说话（违 ADR-0032 A3）。
+
+### 5.63.2 逐处改法
+
+- `core/soul/emotion.ts`：新增 `BLEND_MIN_INTENSITY = 0.3` 与 `pickMoodBlend({ primaryLabel, readings, now, minIntensity? })`——
+  排除主标签，按 `decayedIntensity` 取最强的一条；主标签为空直接 undefined（没有主情绪就没有「带着」）。
+- `core/soul/card-service.ts`：`moodHalfLifeHours` 提到函数级（取 `soul_mood_state.half_life_hours`，缺省 36）；
+  有存活情绪且 `listSoulEmotions` 存在时读 `limit 8`，映射成 `EmotionEvent`，算 blend 挂到 `mood.blend`；抛错 fail-open。
+
+### 5.63.3 为什么不选别的
+
+- 删字段与那段渲染：能消死代码，但删掉真表达力，复合名表是人工校准口径。
+- worker 写好 blend 存库：`soul_state` 每租户一行，加列要迁移；而 blend 随时间衰减，存下来就固定了。
+- 按落库强度排序不衰减：两小时前的 0.5 与刚才的 0.5 不是一回事。
+
+### 5.63.4 验收（含负控）
+
+```bash
+cd MemoryCore && npx vitest run src/core/soul/__tests__/soul-emotion.test.ts src/core/soul/__tests__/card-service.test.ts
+cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
+```
+
+变异负控：把 `if (blend !== undefined) mood.blend = blend;` 摘成 `void blend;`，
+「主情绪之外还有一条在场读数时写成复合」必须转红；恢复即 61/61 绿。
+
+### 5.63.5 诚实边界
+
+- 混合最多一条（第二强），三条以上同时在场时只报前二；这是刻意的，一句里塞三个情绪读不动。
+- 复合名只有六组；表外组合写「A 里带着 B」，不硬造名字。
+- 每轮多一次 `listSoulEmotions(limit 8)`，只在有存活主情绪时发生；失败不阻塞注入。
+- 强度仍是 `|valence|` 的近似（ADR-0032 删掉独立强度轴留下的口径），本次不改。
+
 ## 6. 排查清单
 
 ```bash

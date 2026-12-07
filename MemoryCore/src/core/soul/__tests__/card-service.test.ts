@@ -430,6 +430,35 @@ describe("soul card service：v13 的实现路径", () => {
     // 没有事件就什么都不写——空节比编一句「你很严谨」安全（整节缺省，不是空串占位）。
     expect(turn.sections).toBeUndefined();
   });
+/**
+   * W6（ADR-0038）：blend 有读侧没写侧，生产从未写出第二条在场情绪。
+   * 这条钉住「写侧真的接上了」：同批读数里第二强的那条进 mood.blend，renders 成复合名。
+   */
+  it("通道 B：主情绪之外还有一条在场读数时，心境写成复合（blend 有真来源）", async () => {
+    const live = {
+      valence: -0.3,
+      arousal: 0.5,
+      baselineValence: 0,
+      baselineArousal: 0.3,
+      sampleCount: 7,
+      updatedAt: "2026-11-07T11:50:00.000Z",
+      emotionLabel: "愧疚",
+      emotionObject: "假绿",
+      emotionIntensity: 0.8,
+      emotionAt: "2026-11-07T11:50:00.000Z",
+    };
+    const readings = async () => [
+      { episodeId: "e1", at: "2026-11-07T11:50:00.000Z", appraisedAt: "2026-11-07T11:50:00.000Z", object: "假绿", label: "愧疚", valence: -0.8, arousal: 0.6 },
+      { episodeId: "e2", at: "2026-11-07T11:30:00.000Z", appraisedAt: "2026-11-07T11:30:00.000Z", object: "假绿", label: "着急", valence: 0.5, arousal: 0.7 },
+    ];
+    const withBlend = makeStore({ readSoulState: async () => live, listSoulEmotions: readings });
+    const turn = await assembleSoulTurn({ store: withBlend.store, tenant: TENANT, now: NOW });
+    expect(turn.text).toContain("愧疚里带着着急（懊恼）");
+    // 读不到同批读数时只报一条——不靠猜补出「带着」。
+    const noReadings = makeStore({ readSoulState: async () => live });
+    const solo = await assembleSoulTurn({ store: noReadings.store, tenant: TENANT, now: NOW });
+    expect(solo.text).not.toContain("里带着");
+  });
   it("通道 B：没有存活情绪时也有一行底子（判据 10）", async () => {
     const { store } = makeStore({
       readSoulState: async () => ({

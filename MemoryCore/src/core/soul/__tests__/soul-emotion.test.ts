@@ -26,6 +26,7 @@ import {
   moodFocusOf,
   baselineToneOf,
   emotionBehaviorHint,
+  pickMoodBlend,
   EMOTION_EXPIRY_INTENSITY,
   type EmotionEvent,
   type SoulMoodState,
@@ -261,6 +262,29 @@ describe("情绪 → 心境（读面）", () => {
     expect(renderMoodLine(weak, { threshold: 0.15 })).not.toContain("里带着");
   });
 
+it("pickMoodBlend：只取衰减后仍到门的另一条标签，主标签与不到门的都不算", () => {
+    const ev = (label: string, valence: number, minutesAgo: number): EmotionEvent => ({
+      id: label + minutesAgo,
+      at: new Date(Date.parse(NOW) - minutesAgo * 60000).toISOString(),
+      object: "假绿",
+      label,
+      valence,
+      arousal: 0.5,
+      intensity: Math.abs(valence),
+      halfLifeHours: 3,
+    });
+    // 主标签自己不参与；第二强（0.5）胜过第三强（0.35）。
+    const picked = pickMoodBlend({
+      primaryLabel: "愧疚",
+      readings: [ev("愧疚", -0.7, 0), ev("着急", 0.5, 0), ev("烦躁", -0.35, 0)],
+      now: NOW,
+    });
+    expect(picked).toEqual({ label: "着急", intensity: 0.5 });
+    // 没有主标签就没有「带着」——主情绪缺席时不能凭第二条独自成段。
+    expect(pickMoodBlend({ primaryLabel: "", readings: [ev("着急", 0.5, 0)], now: NOW })).toBeUndefined();
+    // 衰减：三条半衰期前的一条再强也掉到门下（0.9 -> 0.1125）。
+    expect(pickMoodBlend({ primaryLabel: "愧疚", readings: [ev("着急", 0.9, 3 * 3 * 60)], now: NOW })).toBeUndefined();
+  });
   it("情绪给一个当场做得到的动作，且只在对象可复用时给（不写无来由的行为指令）", () => {
     const shy = mood({ emotion: { object: "假绿", label: "害羞", intensity: 0.8, at: NOW } });
     expect(renderMoodLine(shy, { threshold: 0.15 })).toContain("先摆证据");

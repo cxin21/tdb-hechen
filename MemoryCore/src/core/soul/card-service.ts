@@ -18,7 +18,9 @@ import {
 } from "./card-v13.js";
 import { DECLARED_LAYERS } from "./drift.js";
 import {
+  pickMoodBlend,
   renderMoodLine,
+  type EmotionEvent,
   type SoulMoodState,
 } from "./emotion.js";
 // P7（2026-11-25）：注入面收成一段多节 MD（soul-prompt.ts；性格节 2026-12-07 移出，见 ADR-0033）。它是提示词里唯一的人格段，
@@ -1351,6 +1353,8 @@ export async function assembleSoulTurn(opts: {
   // 有慢心境行时用它的衰减值（与 turn-state-assembler.ts:194-211 同口径），没有行才回退 soul_state。
   const turnNow = typeof opts.now === "string" && opts.now !== "" ? opts.now : new Date().toISOString();
   let moodRow: { valence: number; arousal: number; half_life_hours: number; updated_at: string } | null = null;
+  // W6（ADR-0038）：混合情绪的衰减半衰期与慢心境同源；没有 mood 行时用同一缺省 36。
+  let moodHalfLifeHours = 36;
   if (typeof store.readSoulMoodState === "function") {
     try {
       moodRow = (await Promise.resolve(store.readSoulMoodState(tenant))) ?? null;
@@ -1367,6 +1371,7 @@ export async function assembleSoulTurn(opts: {
   if (moodRow) {
     const halfLifeRaw = Number(moodRow.half_life_hours);
     const halfLife = Number.isFinite(halfLifeRaw) && halfLifeRaw > 0 ? halfLifeRaw : 36;
+    moodHalfLifeHours = halfLife;
     const updatedMs = Date.parse(String(moodRow.updated_at ?? ""));
     const nowMs = Date.parse(turnNow);
     const dtHours = Number.isFinite(updatedMs) && Number.isFinite(nowMs) ? Math.max(0, (nowMs - updatedMs) / 3600000) : 0;
@@ -1411,6 +1416,36 @@ export async function assembleSoulTurn(opts: {
         }
       : {}),
   };
+  // W6（ADR-0038）：blend 一直有读侧（renderMoodLine 的「A 里带着 B」）却没有写侧，
+  // 那段分支在生产是死路（违 A3）。这里补上唯一数据来源：同一批在场读数里第二强的那条标签。
+  // 只回答「还压着哪一条」，不写因果；读不到或不到门就不放这个键（不编造混合）。
+  if (emotionLive && typeof store.listSoulEmotions === "function") {
+    try {
+      const blendRows = (await Promise.resolve(store.listSoulEmotions(tenant, { limit: 8 }))) ?? [];
+      const readings: EmotionEvent[] = [];
+      for (const r of blendRows) {
+        const label = String((r as { label?: unknown }).label ?? "").trim();
+        const atRaw = String((r as { appraisedAt?: unknown; at?: unknown }).appraisedAt ?? (r as { at?: unknown }).at ?? "");
+        if (label === "" || !Number.isFinite(Date.parse(atRaw))) continue;
+        const valence = Number((r as { valence?: unknown }).valence ?? 0);
+        if (!Number.isFinite(valence)) continue;
+        readings.push({
+          id: String((r as { episodeId?: unknown }).episodeId ?? ""),
+          at: atRaw,
+          object: String((r as { object?: unknown }).object ?? ""),
+          label,
+          valence,
+          arousal: Number((r as { arousal?: unknown }).arousal ?? 0),
+          intensity: Math.abs(valence),
+          halfLifeHours: moodHalfLifeHours,
+        });
+      }
+      const blend = pickMoodBlend({ primaryLabel: String(row?.emotionLabel ?? ""), readings, now: turnNow });
+      if (blend !== undefined) mood.blend = blend;
+    } catch {
+      // 读不到第二条在场情绪就只报一条：宁可少说，不编造「带着」。
+    }
+  }
   const moodLine = renderMoodLine(mood);
 
   const promises =
