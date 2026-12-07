@@ -98,7 +98,12 @@ export function getSoulConsolidateRun(
   return row ? mapSoulConsolidateRunRow(row) : null;
 }
 
-/** 这一章上一次被重述是什么时候（冷却判据：MAX(at)）。 */
+/**
+ * 这一章上一次被尝试巩固是什么时候（冷却判据：MAX(at)，成功与被拒都算）。
+ *
+ * 只算 outcome=created 会让「模型这轮交不出合格重述」变成每 tick 重烧一次调用；
+ * 冷却的语义是「别在同一个窗口反复问」，不是「别重复写章」——后者由唯一键兜。
+ */
 export function latestSoulConsolidateRunAt(
   db: DatabaseSync,
   tenant: CoreTenant | undefined,
@@ -108,7 +113,7 @@ export function latestSoulConsolidateRunAt(
   const row = db
     .prepare(
       "SELECT MAX(at) AS at FROM soul_consolidate_run WHERE team_id = ? AND user_id = ? AND agent_id = ? " +
-        "AND target_chapter_id = ? AND outcome = 'created'",
+        "AND target_chapter_id = ?",
     )
     .get(t.teamId, t.userId, t.agentId, String(targetChapterId ?? "")) as Record<string, unknown> | undefined;
   return nullableText(row?.at);

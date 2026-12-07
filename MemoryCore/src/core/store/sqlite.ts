@@ -105,6 +105,14 @@ import {
   type SoulNarrativeCommitResult,
   type SoulNarrativeListFilter,
 } from "./soul-narrative-store.js";
+// ADR-0039：巩固通道的账本（soul_consolidate_run / soul_self_model_proposal）与证据精确校验。
+import {
+  getSoulConsolidateRun as getSoulConsolidateRunImpl,
+  insertSoulConsolidateRun as insertSoulConsolidateRunImpl,
+  insertSoulSelfModelProposal as insertSoulSelfModelProposalImpl,
+  latestSoulConsolidateRunAt as latestSoulConsolidateRunAtImpl,
+  readSoulEpisodeIdsByIds as readSoulEpisodeIdsByIdsImpl,
+} from "./soul-consolidate-store.js";
 import {
   composeSoulEventDedupeKey,
   deleteSoulEventInTransaction,
@@ -233,6 +241,10 @@ import type {
   SoulValueRow,
   SoulValueSource,
   SoulValueStatus,
+  SoulConsolidateRunInsert,
+  SoulConsolidateRunRow,
+  SoulSelfModelProposalInsert,
+  SoulSelfModelProposalRow,
 } from "./soul-event-types.js";
 import { SOUL_AXES, axisVectorToArray, emptyAxisVector, toAxisVector, type AxisVector } from "../soul/traits.js";
 import type { TraitLabelRow } from "../soul/trait-drift.js";
@@ -5550,6 +5562,48 @@ export class VectorStore implements IMemoryStore {
     }
   }
 
+  /* —— ADR-0039 巩固通道的记账面 ——
+   * 读失败给空/给 null，写失败给 inserted:false：巩固是派生动作，账本坏了不许把 tick 带崩。 */
+  readSoulEpisodeIdsByIds(tenant: CoreTenant | undefined, ids: readonly string[]): Set<string> {
+    try {
+      return readSoulEpisodeIdsByIdsImpl(this.db, tenant, ids);
+    } catch (err) {
+      this.logger?.warn?.(`${TAG} [soul_consolidate] evidence lookup failed: ${err instanceof Error ? err.message : String(err)}`);
+      return new Set<string>();
+    }
+  }
+
+  getSoulConsolidateRun(tenant: CoreTenant | undefined, consolidateKey: string): SoulConsolidateRunRow | null {
+    try {
+      return getSoulConsolidateRunImpl(this.db, tenant, consolidateKey);
+    } catch (err) {
+      this.logger?.warn?.(`${TAG} [soul_consolidate_run] get failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  latestSoulConsolidateRunAt(tenant: CoreTenant | undefined, targetChapterId: string): string | null {
+    try {
+      return latestSoulConsolidateRunAtImpl(this.db, tenant, targetChapterId);
+    } catch (err) {
+      this.logger?.warn?.(`${TAG} [soul_consolidate_run] latest failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  insertSoulConsolidateRun(
+    tenant: CoreTenant | undefined,
+    input: SoulConsolidateRunInsert,
+  ): { inserted: boolean; row: SoulConsolidateRunRow } {
+    return insertSoulConsolidateRunImpl(this.db, tenant, input);
+  }
+
+  insertSoulSelfModelProposal(
+    tenant: CoreTenant | undefined,
+    input: SoulSelfModelProposalInsert,
+  ): { inserted: boolean; row: SoulSelfModelProposalRow } {
+    return insertSoulSelfModelProposalImpl(this.db, tenant, input);
+  }
   touchSoulNarrativeAccess(
     tenant: CoreTenant | undefined,
     chapterIds: string[],

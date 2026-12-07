@@ -74,6 +74,11 @@ import { runRelationEventBackfill, runRelationEventProvision } from "./relation-
 import { runGoalMaintenance, type GoalMaintenanceResult } from "./goals.js";
 import { runSelfModelMaintenance, type SelfModelMaintenanceResult } from "./self-model-maintenance.js";
 import { runNarrativeMaintenance, tenantTagOf, type NarrativeMaintenanceResult } from "./narrative.js";
+import {
+  runConsolidation,
+  type ConsolidateRunReport,
+} from "./consolidate-run.js";
+import type { ConsolidateContext, ConsolidateResult } from "./consolidate-runner.js";
 import { runEpisodeEventProvision } from "./episode-provision.js";
 import { runValueMaintenance, type ValueMaintenanceResult } from "./value-maintenance.js";
 import { runAgentLifeMaintenance, type AgentLifeMaintenanceResult } from "./agent-life-maintenance.js";
@@ -251,6 +256,12 @@ export interface SoulWorkerDeps {
     | "listSoulNarrativeChapters"
     | "listSoulNarrativeEvidence"
     | "commitSoulNarrativeChapter"
+    /* ADR-0039：巩固通道的记账面（账本 + 证据精确校验 + 提案） */
+    | "readSoulEpisodeIdsByIds"
+    | "getSoulConsolidateRun"
+    | "latestSoulConsolidateRunAt"
+    | "insertSoulConsolidateRun"
+    | "insertSoulSelfModelProposal"
     /* P7 §4.9：价值层（soul_values + 写入侧 shadow gate + 两难；写者只在 tick 内跑） */
     | "upsertSoulValue"
     | "listSoulValues"
@@ -332,6 +343,12 @@ export interface SoulWorkerDeps {
   episodeDiscovery?: EpisodeDiscovery;
   /** B4：每 tick 最多判读几轮（缺省 EPISODE_DISCOVERY_MAX_TURNS=24）。 */
   episodeDiscoveryMaxTurns?: number;
+  /**
+   * ADR-0039（2026-12-07）：叙事巩固通道——挑一章回头重写。缺席 = 整条通道缺席，
+   * report.consolidate 保持 undefined；在场但门槛/模型不过，report 里给具体 code。
+   * 同一个 runner、独立一次调用，不吃 llmCallBudget。
+   */
+  consolidate?: (ctx: ConsolidateContext) => Promise<ConsolidateResult | null>;
 }
 
 /** 单条条目的漂移结果（可审计；分数来自与真实行为锚的比对，不是自比）。 */
@@ -571,6 +588,8 @@ export interface SoulWorkerReport {
    * 只有 store 提供叙事读写面时才出现——没接线保持 undefined，与「跑了但 0 章」可区分。
    */
   narrative?: NarrativeMaintenanceResult;
+  /** ADR-0039：本轮巩固账（挑到哪一章、成没成、code、落了几条提案）。没接线保持 undefined。 */
+  consolidate?: ConsolidateRunReport;
   /**
    * P7 §4.9：价值层本轮账（价值候选/写了几条、写入侧 shadow gate 判了几条命中几条、两难几条）。
    * 只有 store 提供价值写面时才出现——没接线保持 undefined，与「跑了但 0 条」可区分。
@@ -2391,6 +2410,27 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         deps.logger?.warn?.(
           `[soul-worker] narrative 写入失败：${err instanceof Error ? err.message : String(err)}`,
         );
+      }
+    }
+    // ADR-0039：巩固通道（回头重写一章 → 重述章 + 自我模型提案）。顺序在叙事之后、价值之前：
+    // 它读的是「已成章的那一周 + 那一周的 episode」，要求章与证据都已落库；价值读的是重述后的
+    // 自我史，晚一步才对得上。周期与幂等都在 runConsolidation 内部（先占键再写章），
+    // 失败只 warn 不阻断本轮。
+    if (deps.consolidate && typeof store.insertSoulConsolidateRun === "function") {
+      try {
+        report.consolidate = await runConsolidation({
+          store,
+          tenant: deps.tenant,
+          tenantTag: tenantTagOf(deps.tenant),
+          now,
+          consolidate: deps.consolidate,
+          ...(deps.logger ? { logger: deps.logger } : {}),
+        });
+      } catch (err) {
+        deps.logger?.warn?.(
+          `[soul-worker] consolidate 失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+        report.consolidate = { outcome: "failed", code: "failed" };
       }
     }
     // P7 §4.9：价值层（soul_values + 写入侧 shadow gate + 两难）。放在最后：价值读的是

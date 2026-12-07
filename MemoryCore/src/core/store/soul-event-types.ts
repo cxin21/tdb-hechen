@@ -643,7 +643,7 @@ export type SoulNarrativeEvidenceInsert = InsertOf<SoulNarrativeEvidenceRow, "ro
 
 /**
  * 一次巩固尝试的结局。created 才落重述章；duplicate 是幂等短路（同一批证据跑过了）；
- * rejected 是被门槛挡下——被哪一道挡的进 gate 码（core/soul/consolidate.ts），这里只记事实。
+ * rejected 是被门槛挡下——被哪一道挡的进 gate 码（core/soul/consolidate-runner.ts），这里只记事实。
  */
 export const SOUL_CONSOLIDATE_OUTCOMES = ["created", "duplicate", "rejected"] as const;
 export type SoulConsolidateOutcome = (typeof SOUL_CONSOLIDATE_OUTCOMES)[number];
@@ -668,7 +668,11 @@ export interface SoulConsolidateRunRow {
   at: string;
 }
 
-export type SoulConsolidateRunInsert = Omit<SoulConsolidateRunRow, "id"> & { id?: string };
+/** 写入形状：租户三列由 store impl 从 tenant 填，调用方只管内容。 */
+export type SoulConsolidateRunInsert = Omit<
+  SoulConsolidateRunRow,
+  "id" | "team_id" | "user_id" | "agent_id"
+> & { id?: string };
 
 /**
  * 提案 kind 只收两种（ADR-0039 裁决③）：偏好与边界。capability 要外部评测才知道真假，
@@ -707,7 +711,7 @@ export interface SoulSelfModelProposalRow {
 
 export type SoulSelfModelProposalInsert = Omit<
   SoulSelfModelProposalRow,
-  "id" | "status" | "confirmations" | "distinct_days" | "updated_at" | "decided_at"
+  "id" | "team_id" | "user_id" | "agent_id" | "status" | "confirmations" | "distinct_days" | "updated_at" | "decided_at"
 > & {
   id?: string;
   status?: SoulSelfModelProposalStatus;

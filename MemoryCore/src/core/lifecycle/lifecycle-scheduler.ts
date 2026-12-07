@@ -18,6 +18,7 @@ import type { ValueMaintenanceResult } from "../soul/value-maintenance.js";
 import type { AgentLifeMaintenanceResult } from "../soul/agent-life-maintenance.js";
 import { createTraitJudge } from "../soul/trait-judge.js";
 import { createEpisodeDiscovery } from "../soul/episode-discovery.js";
+import { createConsolidator } from "../soul/consolidate-runner.js";
 import { createPersonProfiler, type PersonProfileReport } from "../person/profile-distiller.js";
 
 export interface LifecycleConfig {
@@ -376,6 +377,9 @@ export async function runSoulMaintenanceTick(deps: SoulTickDeps): Promise<SoulTi
         episodeDiscovery: deps.llmRunner
           ? createEpisodeDiscovery(deps.llmRunner, { logger: deps.logger })
           : undefined,
+        // ADR-0039：巩固通道（回头重写一章）。同一个 runner、独立一次调用，不吃 llmCallBudget；
+        // runner 缺失时整条通道缺席，worker 的 report.consolidate 保持 undefined。
+        consolidate: deps.llmRunner ? createConsolidator(deps.llmRunner, { logger: deps.logger }) : undefined,
         // 漂移检测要向量器；缺省时 worker 如实标注 driftSkipped，不用词面相似伪造分数。
         embed: deps.embeddingService
           ? async (text: string) => Array.from(await deps.embeddingService!.embed(text))

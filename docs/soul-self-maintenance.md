@@ -2758,6 +2758,39 @@ cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
 - 她能看见「上次说话」，但仍然不会主动开口：插件只在 agent/pre-step 注入，没有外发路径；
 - `formatClock` 仍用服务器本地时区的 `getHours()`，与本行的东八区口径不一致（历史问题，未在本节扩散）；
 - 事件表里只有 user 引文时才有效；老库若 `quote` 为空，本行整条不出现。
+### 5.65 叙事巩固执行器接进 tick（ADR-0039 的 runner）
+
+#### 5.65.1 病灶
+
+- ADR-0039 的地基（重述章列、`soul_consolidate_run`、提案表、周重算避让）已落地，但**没有执行器**：没有任何代码去选章、调模型、写重述章，注入面永远看不到重述行；
+- 冷却口径原来只认 `outcome = created`：模型这轮交不出合格输出时账上什么都不写，下一次 tick 又从头烧一次调用；
+- 库里把「重述」与「重算」区分开了，可区分只在存储层有意义，读侧没东西可读。
+
+#### 5.65.2 逐处改法
+
+- 新增 `core/soul/consolidate-run.ts`：`runConsolidation({ store, tenant, tenantTag, now, consolidate, logger })`。扫章（limit 26，只取 `status=active` 且 `revision_kind=weekly`，按 `period_start` 升序取前 6）→ 逐章读证据并 `readSoulEpisodeIdsByIds` 精确校验 → `gateConsolidation` 五道门 → 算 `evidenceHash`/`key` → 先调模型 → 被拒写 `rejected` 账（一次一键）→ 否则占键（`INSERT OR IGNORE`，`inserted=false` 即 duplicate）→ 写重述章（`revision_kind=retrospective_revision`、`retro_of_chapter_id`、`supersedes_id`、双时点窗、`consolidate_key`）→ 提案逐条落 `soul_self_model_proposal`。
+- `store/soul-consolidate-store.ts`：`latestSoulConsolidateRunAt` 去掉 `outcome = 'created'` 过滤——冷却语义改为「上次尝试巩固」。
+- `store/types.ts` 与 `store/sqlite.ts`：`IMemoryStore` 增 5 个可选方法（`readSoulEpisodeIdsByIds` / `getSoulConsolidateRun` / `latestSoulConsolidateRunAt` / `insertSoulConsolidateRun` / `insertSoulSelfModelProposal`），VectorStore 侧读面 fail-open。
+- `core/soul/worker.ts`：叙事段之后、价值层之前调用，`report.consolidate` 回报 `{outcome, code}`；`lifecycle-scheduler.ts` 用 `deps.llmRunner` 构造 `createConsolidator`。
+
+#### 5.65.3 为什么不选别的
+
+- 把冷却留在「上次成功」：模型反复交不出合格输出时会每 tick 烧一次 32k token 的调用，而库里没有任何痕迹说明「试过了」；
+- 被拒也用成功键记账：那条 `chapter_id` 为空的账会让 30 天后的重试永远判 `duplicate`，等于一次失败永久封路；
+- 先占键再调模型：占键后模型失败会留下指向不存在章节的 `created` 账，审计链断；
+- 把重述写进周重算路径：周重算每 tick 都跑，重述会被下一次重算冲掉（ADR-0039 决定 2 已经在存储层挡住，执行器不能绕回去）。
+
+#### 5.65.4 验收（含负控）
+
+- 集成用例 `__tests__/consolidate-run.test.ts` 六例：成章（重述章字段、旧章 superseded、账与提案、注入侧 `renderNarrativeLine` 与 `narrativeInjectionLines` 带映射才渲染）、`model_rejected`（+2 天判 cooldown、+40 天仍能成章）、键已记过账（判 duplicate 且不叫模型）、并发先占键（判 duplicate 且库里 0 条重述章）、无周章（`no_target`）、C2（`retroLineText` 证据 <2 返回 null）。
+- 变异负控两条：把 `if (!claim.inserted) return duplicate` 改成永不成立 → 并用例转红；把 `rejected` 行的键改回 `key` → `model_rejected` 用例在 +40 天处转红（被判 duplicate）。恢复后 23/23 绿。
+
+#### 5.65.5 诚实边界
+
+- 每 tick 最多重述一章（扫描窗口 6 章、冷却 30 天）；要重述更早的章节需要先让窗口覆盖到它；
+- 模型输出的 `proposals` 不校验语义，只校验 `evidenceEpisodeIds` 能不能在本次证据里找到；提案进 `pending`，注入面看不到；
+- 重述行是否进注入面仍取决于 `evidenceIdsByChapter` 映射（C2），映射缺失时章在库里、提示词里没有；
+- `consolidate` 依赖 `deps.llmRunner`：没有 LLM 的环境（单测、离线部署）构造不出执行器，巩固整段跳过。
 ## 6. 排查清单
 
 ```bash

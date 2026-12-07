@@ -81,6 +81,10 @@ import type {
   SoulValueRow,
   SoulValueSource,
   SoulValueStatus,
+  SoulConsolidateRunInsert,
+  SoulConsolidateRunRow,
+  SoulSelfModelProposalInsert,
+  SoulSelfModelProposalRow,
 } from "./soul-event-types.js";
 import type { SoulNarrativeCommitInput, SoulNarrativeCommitResult, SoulNarrativeListFilter } from "./soul-narrative-store.js";
 import type { SoulGateLogStats } from "./soul-value-store.js";
@@ -1531,6 +1535,26 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
     chapterIds: string[],
     opts?: { now?: string },
   ): MaybePromise<{ updated: number }>;
+  /* —— ADR-0039 巩固通道（2026-12-07，soul_consolidate_run / soul_self_model_proposal）——
+   * 全部可选：缺实现时巩固整条跳过，不伪造自我史。ins 的租户三列由 store 从 tenant 填。 */
+  readSoulEpisodeIdsByIds?(tenant: CoreTenant | undefined, ids: readonly string[]): MaybePromise<Set<string>>;
+  getSoulConsolidateRun?(
+    tenant: CoreTenant | undefined,
+    consolidateKey: string,
+  ): MaybePromise<SoulConsolidateRunRow | null>;
+  latestSoulConsolidateRunAt?(
+    tenant: CoreTenant | undefined,
+    targetChapterId: string,
+  ): MaybePromise<string | null>;
+  /** INSERT OR IGNORE：inserted=false 就是 duplicate（第二道闸，不靠读后写的时间差）。 */
+  insertSoulConsolidateRun?(
+    tenant: CoreTenant | undefined,
+    input: SoulConsolidateRunInsert,
+  ): MaybePromise<{ inserted: boolean; row: SoulConsolidateRunRow }>;
+  insertSoulSelfModelProposal?(
+    tenant: CoreTenant | undefined,
+    input: SoulSelfModelProposalInsert,
+  ): MaybePromise<{ inserted: boolean; row: SoulSelfModelProposalRow }>;
   /* —— 人物身份层（soul_person，2026-11-08 阶段 1）——
    * 「谁」的稳定主键：L1 只存 {key, role} 引用，昵称变了不会分裂成第二个人。
    * 全部可选，兼容既有测试替身；缺失时 resolvePerson 降级为「只算 key、不落库」。 */

@@ -1,6 +1,6 @@
 # ADR-0039：叙事巩固——重述章与会话内的自我修订
 
-- 状态：已接受（存储与派生层已落地；巩固执行器 runner 待接）
+- 状态：已接受（存储、派生层与巩固执行器均已落地，并已接进 worker tick）
 - 日期：2026-12-07
 - 关联：ADR-0028（人格卡 v3）、ADR-0032（注入面只给事实）、0034（情境叙事是注入单位）
 
@@ -20,6 +20,8 @@
 4. **两道闸**：BEGIN IMMEDIATE 内先查 soul_consolidate_run 短路，再由唯一索引兜底。
 5. **冷却 30 天**：同一 target_chapter_id 两次重述至少隔 30 天（查 soul_consolidate_run 的 MAX(at)）。修订不该是每轮都能干的事，否则「我现在的看法」会变成噪声。
 6. **证据必须回指**：>=2 条，且用 readSoulEpisodeIdsByIds 做 IN 精确校验（不用窗口集合，窗口滚动会误杀窗口外的合法证据）。
+8. **冷却从「上次成功」改成「上次尝试」**：`latestSoulConsolidateRunAt` 不过滤 `outcome`，被拒也算——否则模型交不出合格输出时会退化成每 tick 重烧一次调用；「别重复写章」仍由唯一键兜。
+9. **被拒的账一次一键，且先模型后占键**：`rejected` 行的 `consolidate_key` 是 `key + "|r" + sha1(now).slice(0,8)`，绝不与成功键同名——否则那条空壳行会让 30 天后的重试永远判 `duplicate`。顺序也定死：先调模型、拿到结果再占键写章，`created` 的账必须指向真实存在的章。
 7. **自我模型提案单独一张表**：soul_self_model_proposal（pending/promoted/rejected/expired），kind 限 preference / boundary，至少 2 个独立日印证才可晋升。提案不进注入面——注入面只给可核对的事实（ADR-0032）。
 
 ## 为什么不选别的
@@ -40,11 +42,13 @@
 
 - soul_narrative 多 6 列，新增两张表与三个索引（幂等、冷却、提案）。
 - 周重算与重述从此可区分，「这周又算了一遍」不再伪装成「我改了看法」。
-- runner 未接之前，这些表只有测试与存储层在用，注入面看不到任何变化——这是有意的：先让地基可验，再接执行器。
+- runner 已接进 tick：生产会真的读模型并写重述章，注入面据此出现重述行（行渲染还要求 `evidenceIdsByChapter` 映射，见 C2）。
 
 ## 落地清单
 
 - MemoryCore/src/core/store/soul-event-ddl.ts：6 条 ALTER + 部分唯一索引 + soul_consolidate_run + soul_self_model_proposal。
 - MemoryCore/src/core/store/soul-consolidate-store.ts：run 表与提案表的读写（含 INSERT OR IGNORE 幂等）。
 - MemoryCore/src/core/soul/narrative.ts：revision_kind 派生、重述周锁定、skippedRevised 记账。
-- 待接：MemoryCore/src/core/soul/consolidate-runner.ts（证据门 → 章节重述 → run 记账），调度点放在 worker.ts 叙事段之后。
+- MemoryCore/src/core/soul/consolidate-run.ts：巩固执行器（章节扫描 → 证据门 → 先调模型 → 占键 → 写重述章 → 记账与提案）。
+- MemoryCore/src/core/soul/worker.ts：叙事段之后调用，`report.consolidate` 回报 `{outcome, code}`。
+- MemoryCore/src/core/lifecycle/lifecycle-scheduler.ts：`deps.llmRunner` 存在时构造 `createConsolidator`。
