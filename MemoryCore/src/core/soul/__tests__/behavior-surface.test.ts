@@ -3,7 +3,8 @@ import { BEHAVIOR_MAX_CHARS, BEHAVIOR_MAX_ROWS } from "../behavior-evidence.js";
 import { renderSoulLiveBehavior } from "../soul-prompt.js";
 
 function row(minute: number, quote = "我先跑了一遍复现，把日志抓全再改。") {
-  return { at: "2026-11-06T09:" + String(minute).padStart(2, "0") + ":00.000Z", kindLabel: "纠正", quote };
+  // 不带 Z：按本地墙钟解析，断言里的 09:xx 在任何时区都成立。
+  return { at: "2026-11-06T09:" + String(minute).padStart(2, "0") + ":00", kindLabel: "纠正", quote };
 }
 
 describe("soul-prompt：行为事实节的注入形态（W1 / ADR-0033）", () => {

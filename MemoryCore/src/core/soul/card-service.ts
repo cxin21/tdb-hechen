@@ -21,7 +21,7 @@ import {
   renderMoodLine,
   type SoulMoodState,
 } from "./emotion.js";
-// P7（2026-11-25）：注入面收成一段九节 MD（soul-prompt.ts）。它是提示词里唯一的人格段，
+// P7（2026-11-25）：注入面收成一段多节 MD（soul-prompt.ts；性格节 2026-12-07 移出，见 ADR-0033）。它是提示词里唯一的人格段，
 // self/anchor/redline 三段保留只为口径兼容与诊断（插件 P7 起只读 prompt）。
 import {
   renderSoulLiveBehavior,
@@ -105,7 +105,7 @@ export interface SoulCardAssembly {
    */
   self: CardSegment;
   /**
-   * P7（2026-11-25）：注入面的唯一人格段 —— 九节 MD（身份/样子/性格/说话习惯/
+   * P7（2026-11-25）：注入面的唯一人格段 —— 多节 MD（身份/样子/说话习惯/
    * 绝对禁止/情绪是活的/生活/记忆/最后自检）。插件只注册这一段，self/anchor/
    * redline 三段从此只作诊断与口径兼容，不再单独注册。
    */
@@ -1468,7 +1468,9 @@ export async function assembleSoulTurn(opts: {
       }
     }
     const rows = selectBehaviorRows(behaviorEpisodes, { now: turnNow, focusText: opts.focusText ?? "" });
-    sections = { character: renderSoulLiveBehavior({ rows }) };
+    const behaviorText = renderSoulLiveBehavior({ rows });
+    // 空节不占位：没有事实就当这一节不存在，别让插件侧拿到一个空字符串去拼空行。
+    sections = behaviorText === "" ? undefined : { character: behaviorText };
   } catch {
     sections = undefined;
   }

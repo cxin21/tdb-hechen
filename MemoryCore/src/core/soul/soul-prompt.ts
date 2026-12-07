@@ -1,5 +1,5 @@
 /**
- * 单段九节 MD（2026-11-25，P7）。
+ * 单段多节 MD（2026-11-25，P7；2026-12-07 起性格节移出，见 ADR-0033）。
  *
  * 为什么另起一个渲染器：P6 的 self 段是「五块拼贴」（她是谁/她怎么说话/她怎么选/
  * 她和他之间/她正在过的日子），拼出来读着像设定说明书，不像一个人在说话——
@@ -318,7 +318,7 @@ function sha256(text: string): string {
  * 与卡面「空段不塞占位标题」同口径。
  *
  * P7 再修（2026-11-25，用户要求去掉我加的全部字数上限）：不再有 6000 字硬顶，
- * 也不再从尾部截断。九节都按素材原样出，长了就是她的卡长。
+ * 也不再从尾部截断。各节都按素材原样出，长了就是她的卡长。
  */
 export function renderSoulPromptV1(
   input: SoulCardV13Input,
@@ -338,7 +338,7 @@ export function renderSoulPromptV1(
 
   const text = sections.join("\n\n");
   if (text === "") {
-    return { text: "", chars: 0, hash: "", warnings: [...warnings, "soul_prompt_empty:九节都没有素材"] };
+    return { text: "", chars: 0, hash: "", warnings: [...warnings, "soul_prompt_empty:八节都没有素材"] };
   }
   return { text, chars: text.length, hash: sha256(text), warnings };
 }

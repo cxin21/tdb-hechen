@@ -44,8 +44,16 @@ describe("behavior-evidence：注入面的行为事实选择", () => {
     expect(behaviorQuote(undefined)).toBe("");
   });
 
-  it("behaviorStamp：只取 MM-DD HH:mm，非法时刻返回空串", () => {
-    expect(behaviorStamp("2026-11-06T09:20:00.000Z")).toBe("11-06 09:20");
+  it("behaviorStamp：按本地时区给 MM-DD HH:mm，非法时刻返回空串", () => {
+    // 不带时区的串按本地墙钟解析，期望值在任何时区都成立。
+    expect(behaviorStamp("2026-11-06T09:20:00")).toBe("11-06 09:20");
+    // 带 Z 的是 UTC：必须换算成本地，不能直接切前 16 位（否则 +08 偏 8 小时）。
+    const utc = "2026-11-06T09:20:00.000Z";
+    const d = new Date(utc);
+    const p = (n: number): string => String(n).padStart(2, "0");
+    expect(behaviorStamp(utc)).toBe(
+      p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()),
+    );
     expect(behaviorStamp("")).toBe("");
     expect(behaviorStamp("昨天")).toBe("");
     expect(behaviorStamp(undefined)).toBe("");

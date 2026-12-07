@@ -383,7 +383,7 @@ describe("soul card service：v13 的实现路径", () => {
       listSoulEpisodes: async () => [
         {
           episodeId: "ep-1",
-          at: "2026-11-06T09:20:00.000Z",
+          at: "2026-11-06T09:20:00",
           day: "2026-11-06",
           kind: "correction",
           title: "他把一条没跑过的结论按回去",
@@ -427,8 +427,8 @@ describe("soul card service：v13 的实现路径", () => {
     });
     const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW });
     expect(turn.text).toContain("近期心境");
-    // 没有事件就什么都不写——空节比编一句「你很严谨」安全。
-    expect(turn.sections?.character ?? "").toBe("");
+    // 没有事件就什么都不写——空节比编一句「你很严谨」安全（整节缺省，不是空串占位）。
+    expect(turn.sections).toBeUndefined();
   });
   it("通道 B：没有存活情绪时也有一行底子（判据 10）", async () => {
     const { store } = makeStore({

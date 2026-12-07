@@ -36,11 +36,19 @@ export function behaviorQuote(raw: string | null | undefined): string {
   return out.length > BEHAVIOR_QUOTE_MAX_CHARS ? out.slice(0, BEHAVIOR_QUOTE_MAX_CHARS) : out;
 }
 
-/** 时刻只留 MM-DD HH:mm（与人格卡其它节的 MM-DD 口径同源；解析失败返回空串）。 */
+/**
+ * 时刻只留 MM-DD HH:mm，**按本机本地时区**（解析失败返回空串）。
+ *
+ * 为什么不能直接切字符串：`soul_episodes.at` 由 `new Date(t).toISOString()` 写入，是 UTC 时钟。
+ * 直接切前 16 位会把 09:20Z 印成「09:20」，对 +08 的读者整体偏 8 小时（她「今天早上」做的事
+ * 会被读成「昨天半夜」）。这里按本地时区渲染，与日志、面板同一口径。
+ */
 export function behaviorStamp(at: string | null | undefined): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/u.exec(String(at ?? ""));
-  if (m === null) return "";
-  return m[2] + "-" + m[3] + " " + m[4] + ":" + m[5];
+  const ms = Date.parse(String(at ?? ""));
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
 }
 
 /** 中文二字词集合（用于「这轮在聊什么」与行为的确定性比对，不做分词依赖）。 */

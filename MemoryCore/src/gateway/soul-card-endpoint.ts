@@ -401,7 +401,7 @@ export async function handleSoulCardRoute(
           // P6：self 段是第一人称的她自己（只进提示词，不印在卡面上）。插件优先吃这一项，
           // identity/anchor/redline 保留一版兼容旧插件。
           ...(card.self ? { self: card.self } : {}),
-          // P7（2026-11-25）：单段九节 MD —— 注入面的**唯一**人格段。self/anchor/redline
+          // P7（2026-11-25）：单段多节 MD —— 注入面的**唯一**人格段（性格节 2026-12-07 移出，见 ADR-0033）。self/anchor/redline
           // 三条保留只为对账旧日志与诊断；插件只吃这一项。缺省时（旧 Core）插件回退到
           // self，再回退到身份段/整卡，注入不会凭空消失。
           ...(card.prompt ? { prompt: card.prompt } : {}),
