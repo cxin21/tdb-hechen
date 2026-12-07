@@ -303,7 +303,55 @@ describe("GET /v3/soul/card · /v3/soul/turn（S2 注入数据源）", () => {
     expect(offData.text).toBe(onData.text);
     // 2026-11-27（用户 m01230）：sections 是「每轮现渲染的第四、五段」，与运行时状态
     // 无关——runtimeStateEnabled 关掉时它照给（关掉的只是 state），text 仍逐字一致。
-    expect(Object.keys(offData).sort()).toEqual(["chars", "openLoops", "sections", "text"]);
+    //
+    // 2026-12-07（ADR-0033 通道 B）：sections 不再恒在。这一版把性格节改成「带时刻的行为
+    // 事实」，素材是 episode 池；本用例的 store 没有 listSoulEpisodes、也没有情绪事件，
+    // 因此 character/emotion 都是空串 → 响应里没有 sections。旧实现恒印六轴数值，所以恒非空；
+    // 那个「恒在」是被删掉的结论面，不是契约。有证据时的形态由下一个用例守。
+    expect(Object.keys(offData).sort()).toEqual(["chars", "openLoops", "text"]);
+  });
+
+
+  it("§6：有行为证据时 sections.character 才出现（无证据不给结论，ADR-0033）", async () => {
+    // 行为节只认 14 天窗口内的事件；端点路没有注入 now，所以夹具必须相对真实时钟取，
+    // 写死日期会在跑测试的那天变成「窗口外」而静默空节（这正是本节要防的假绿）。
+    const recentAt = new Date(Date.now() - 3_600_000).toISOString();
+    const store = {
+      readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 3, updatedAt: "2026-11-11T00:00:00.000Z" }),
+      readSoulMoodState: async () => null,
+      listSoulPromises: async () => [],
+      listSoulCalibration: async () => [],
+      listSoulGoals: async () => [],
+      getSoulWorkingState: async () => null,
+      listSoulEpisodes: async () => [
+        {
+          episodeId: "ep-1",
+          at: recentAt,
+          day: recentAt.slice(0, 10),
+          kind: "correction",
+          title: "他把一条没跑过的结论按回去",
+          object: "复现",
+          participants: ["他", "我"],
+          userStance: "他说：先跑一遍真的，别猜",
+          agentStance: "我说：好，我先把复现跑出来",
+          agentStanceFull: "我先跑了一遍复现，把日志抓全再改。",
+          cost: "",
+          outcome: "他点头了",
+          valence: 0.1,
+          arousal: 0.2,
+          intensity: 0.2,
+          evidenceIds: ["r1"],
+          sessionId: "s1",
+          quote: "",
+          affectSource: "rule",
+        },
+      ],
+    };
+    const { sendJson } = await call("/v3/soul/turn?team=t&user=u&agent=a", "GET", store);
+    const data = (sendJson.mock.calls[0]![2] as { data: Record<string, unknown> }).data;
+    const sections = data.sections as { character?: string } | undefined;
+    expect(sections?.character ?? "").toContain("## 【你最近是怎么做的】");
+    expect(sections?.character ?? "").toContain("你：我先跑了一遍复现");
   });
 
   // ADR-0030 D3 + ADR-0032：尾巴只交代处境，红线不拼成「红线：…」进文本；
