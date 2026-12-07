@@ -104,7 +104,9 @@ describe("person_state：从关系事实派生四轴", () => {
     ).toBeNull();
   });
 
-  it("同一事件重放不重复累加：evidence 已含 ep-1 时只更新 updated_at", () => {
+  it("同一事件重放不重复累加：evidence 已含 ep-1 时不再加一次，只做时间回淡并更新 updated_at", () => {
+    // previous.updated_at 距 now 28h → 先按半衰期朝 0.5 回淡：0.5 + 0.08×2^(-28/24/120) = 0.5795。
+    // 关键断言仍是「事件不翻倍」：events 为空，trust 只掉回淡那一档，不掉 0.08。
     const out = derivePersonState({
       personKey: HE,
       previous: previous({ trust: 0.58, respect: 0.53, evidence_event_ids_json: JSON.stringify(["ep-1"]), confidence: 0.55 }),
@@ -113,7 +115,7 @@ describe("person_state：从关系事实派生四轴", () => {
     });
     expect(out).not.toBeNull();
     expect(out!.events).toEqual([]);
-    expect(out!.state.trust).toBeCloseTo(0.58, 4);
+    expect(out!.state.trust).toBeCloseTo(0.5795, 4);
     expect(out!.state.confidence).toBeCloseTo(0.55, 4);
     expect(out!.state.updated_at).toBe("2026-11-10T04:00:00.000Z");
   });
@@ -133,7 +135,8 @@ describe("person_state：从关系事实派生四轴", () => {
       now: "2026-11-10T03:00:00.000Z",
     });
     expect(out!.state.trust).toBe(0);
-    expect(out!.state.affinity).toBeCloseTo(0.48, 4);
+    // 0.51 先回淡（27h）到 0.5099，再 -0.03 → 0.4799。
+    expect(out!.state.affinity).toBeCloseTo(0.4799, 4);
     const trust = out!.events.find((e) => e.field === "trust")!;
     expect(trust.new_value).toBe(0);
   });
@@ -150,9 +153,10 @@ describe("person_state：从关系事实派生四轴", () => {
       ],
       now: "2026-11-10T03:00:00.000Z",
     });
-    expect(out!.state.trust).toBeCloseTo(0.46, 4);
-    expect(out!.state.affinity).toBeCloseTo(0.45, 4);
-    expect(out!.state.respect).toBeCloseTo(0.47, 4);
+    // 三轴先按 27h 回淡（w=0.99352）再叠加修复：0.4006+0.06 / 0.4006+0.05 / 0.4503+0.02。
+    expect(out!.state.trust).toBeCloseTo(0.4606, 4);
+    expect(out!.state.affinity).toBeCloseTo(0.4506, 4);
+    expect(out!.state.respect).toBeCloseTo(0.4703, 4);
     const fields = out!.events.map((e) => e.field).sort();
     expect(fields).toEqual(["affinity", "respect", "trust"]);
     expect(out!.events[0]!.reason).toContain("对我的要求");

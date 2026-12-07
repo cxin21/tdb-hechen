@@ -9,6 +9,13 @@
  *    0 个或 ≥2 个人一律不猜——把两个人的态度记到一个人头上，比不记更糟。
  *  - 同一事件重放不重复累加：已进 evidence_event_ids_json 的 episode 直接跳过。
  *    维护 tick 会重算派生视图，没有这层幂等，信任分会随 tick 次数单调漂移。
+ *  - 态度会回淡：一次好感不是永久的。每条证据按 2^(-ageDays/PERSON_STATE_HALF_LIFE_DAYS)
+ *    加权；已落库的旧值在叠加新证据之前，先按同一半衰期朝 0.5 基线回淡。于是库里的四轴
+ *    恒等于「到此刻已含衰减的真实值」，读侧不再乘因子（与 trait 稳态同一哲学）。
+ *    回淡的目标是 0.5（关系的中性起点）而不是 0：压到 0 等于宣布「完全没有信任」，
+ *    那是失真不是回淡。
+ *  - 衰减只在时间跨度上起作用：age=0（同一时刻、或时刻不可解析）权重恰为 1，
+ *    与「不衰减」逐位一致。
  *
  * 常量直接写在代码里（用户拍板：不新增配置项/开关/环境变量）。
  */
@@ -34,6 +41,78 @@ export const PERSON_STATE_MAX_CONFIDENCE = 0.9;
 export const PERSON_STATE_BASE_CONFIDENCE = 0.5;
 /** 每多一条新证据 +0.05；到 8 条封顶。 */
 export const PERSON_STATE_CONFIDENCE_STEP = 0.05;
+
+/**
+ * 态度回淡的半衰期（天）。关系比情绪慢（心境 48h）、比性格快（性格是稳态、不回淡）：
+ * 120 天 ≈ 四个月不联系，好感/信任的「偏离量」掉回一半；两年出头剩不到 2%。
+ * 为什么是常量：与四轴默认值、delta 表同一口径（不新增配置项/开关/环境变量）。
+ */
+export const PERSON_STATE_HALF_LIFE_DAYS = 120;
+
+/** 一天的毫秒数：时刻差先折成「天」，再进半衰期公式。 */
+const DAY_MS = 86_400_000;
+
+/**
+ * 两条时刻之间的天数（now - at），负数与非有限一律归 0。
+ * 时刻不可解析时返回 0 = 当作「刚发生」：宁可把证据算热，也不静默丢掉一条证据。
+ */
+export function personStateAgeDays(at: string, now: string): number {
+  const t = Date.parse(at);
+  const n = Date.parse(now);
+  if (!Number.isFinite(t) || !Number.isFinite(n)) return 0;
+  const days = (n - t) / DAY_MS;
+  return Number.isFinite(days) && days > 0 ? days : 0;
+}
+
+/**
+ * 时间权重 w = 2^(-ageDays / halfLifeDays)。
+ *  - ageDays <= 0（同刻 / 不可解析）→ 1：刚发生的事不打折；
+ *  - halfLifeDays 非有限或 <= 0 → 1：等于关掉衰减（单测用它做「原实现」对照）。
+ */
+export function personStateDecayWeight(
+  ageDays: number,
+  halfLifeDays: number = PERSON_STATE_HALF_LIFE_DAYS,
+): number {
+  if (!Number.isFinite(halfLifeDays) || halfLifeDays <= 0) return 1;
+  if (!Number.isFinite(ageDays) || ageDays <= 0) return 1;
+  const w = Math.pow(2, -ageDays / halfLifeDays);
+  return Number.isFinite(w) && w >= 0 ? w : 0;
+}
+
+/**
+ * 已落库状态的时间回淡：只缩「偏离基线」的那部分，基线本身不动。
+ * 目标因此是 0.5（中性起点），不是 0——回淡不等于把人打成零分。
+ *
+ * 精度为什么不是 clamp01 的 4 位小数：回淡是**增量落库**路径，每 tick 从上一个
+ * 落库值再回淡一次。4 位小数（1e-4）会把「每 tick 的变化量」直接吃掉——
+ * 维护 tick 是 10 分钟/1 小时量级时，0.08 的偏差每次只掉 1.9e-5（< 5e-5 的舍入阈值），
+ * 永远被舍回原值，0.58 会一直停在 0.58，回淡静默失效（实测 tick=10min/1h 时
+ * 120 天后仍是 0.58，而真值 0.54）。这里改用 1e-10：比任何真实 tick 的变化量
+ * 小 6 个数量级以上，只用来清掉浮点噪声（十年后的 0.5000000003 收敛成干净的 0.5），
+ * 不会把回淡量化掉。
+ */
+export function decayPersonStateAxes(
+  axes: Readonly<Record<PersonStateAxis, number>>,
+  ageDays: number,
+  halfLifeDays: number = PERSON_STATE_HALF_LIFE_DAYS,
+): Record<PersonStateAxis, number> {
+  const w = personStateDecayWeight(ageDays, halfLifeDays);
+  // w === 1（同刻 / 关掉衰减）：原样返回，绝不重算——保证「同日输出与不衰减逐位一致」。
+  if (w === 1) {
+    return {
+      trust: axes.trust,
+      affinity: axes.affinity,
+      respect: axes.respect,
+      obligation: axes.obligation,
+    };
+  }
+  const out = {} as Record<PersonStateAxis, number>;
+  for (const axis of Object.keys(PERSON_STATE_AXIS_DEFAULTS) as PersonStateAxis[]) {
+    const base = PERSON_STATE_AXIS_DEFAULTS[axis];
+    out[axis] = clampUnit(base + (axes[axis] - base) * w);
+  }
+  return out;
+}
 
 /** 单条事实对四轴的影响。数值是产品手感（可调要改代码，不开口子）：
  *  - 把判断权交给我：信任 +0.08、尊重 +0.03；
@@ -62,6 +141,15 @@ export function personStateDeltaForFact(fact: HistoryFact): Partial<Record<Perso
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.max(0, Math.min(1, Number(v.toFixed(4))));
+}
+
+/**
+ * 回淡专用：只夹到 [0,1] 并保留 10 位小数（理由见 decayPersonStateAxes 注释）。
+ * 与 clamp01 的区别只在精度，用于「按时间缩偏离量」这一步，不用于叠加证据。
+ */
+function clampUnit(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(1, Number(v.toFixed(10))));
 }
 
 function parseIds(json: string | undefined): string[] {
@@ -94,8 +182,11 @@ export function derivePersonState(args: {
   previous: SoulPersonStateRow | null;
   episodes: SoulEpisode[];
   now: string;
+  /** 只给单测用：Infinity（或 <=0）等于关掉衰减，用来证明「同日输出逐位一致」。 */
+  halfLifeDays?: number;
 }): DerivedPersonState | null {
   const { personKey, previous, episodes, now } = args;
+  const halfLife = args.halfLifeDays ?? PERSON_STATE_HALF_LIFE_DAYS;
   const mine = episodes.filter((ep) => Array.isArray(ep.persons) && ep.persons.length === 1 && ep.persons[0] === personKey);
   if (mine.length === 0) return null;
 
@@ -107,17 +198,27 @@ export function derivePersonState(args: {
   const seen = new Set(parseIds(previous?.evidence_event_ids_json));
   const newFacts = facts.filter((f) => f.episodeIds.every((id) => !seen.has(id)));
 
-  const axes: Record<PersonStateAxis, number> = {
+  // 增量路径（读上次值再叠加）而不是折叠重算：旧值必须先按「距上次写入过了多久」
+  // 朝基线回淡，再叠新证据。指数回淡可组合（2^-(a+b)/H = 2^-a/H · 2^-b/H），所以
+  // 高频 tick 与一次性大跨度回淡结果等价，且不会二次衰减。
+  const storedAxes: Record<PersonStateAxis, number> = {
     trust: clamp01(previous?.trust ?? PERSON_STATE_AXIS_DEFAULTS.trust),
     affinity: clamp01(previous?.affinity ?? PERSON_STATE_AXIS_DEFAULTS.affinity),
     respect: clamp01(previous?.respect ?? PERSON_STATE_AXIS_DEFAULTS.respect),
     obligation: clamp01(previous?.obligation ?? PERSON_STATE_AXIS_DEFAULTS.obligation),
   };
+  const axes = decayPersonStateAxes(
+    storedAxes,
+    previous ? personStateAgeDays(previous.updated_at, now) : 0,
+    halfLife,
+  );
   const events: SoulPersonStateEventInsert[] = [];
   for (const fact of newFacts) {
     const delta = personStateDeltaForFact(fact);
+    // 证据本身也按年龄打折：补录一条半年前的事实，不该按「今天刚发生」的分量算。
+    const weight = personStateDecayWeight(personStateAgeDays(fact.at, now), halfLife);
     for (const field of Object.keys(delta) as PersonStateAxis[]) {
-      const step = delta[field] ?? 0;
+      const step = (delta[field] ?? 0) * weight;
       if (step === 0) continue;
       const oldValue = axes[field];
       const newValue = clamp01(oldValue + step);
