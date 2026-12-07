@@ -65,7 +65,7 @@ describe("承诺链：修复措辞不在首句时仍判为 kept（全文列）",
       if (store.isDegraded()) throw new Error("临时库初始化降级");
 
       for (const r of KEPT_ROWS) store.upsertL0(r, undefined);
-      const rep = await runSoulMaintenance({
+      await runSoulMaintenance({
         store,
         tenant: T,
         now: "2026-11-07T09:00:00.000Z",

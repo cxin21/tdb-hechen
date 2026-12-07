@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   STATE_HALF_LIFE_HOURS,
-  STATE_IMPULSES,
   applyObservation,
   decayState,
   evaluateStateEvent,

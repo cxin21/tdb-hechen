@@ -25,7 +25,7 @@ import {
   renderStateLine,
   type SoulState,
 } from "../soul-state.js";
-import type { IMemoryStore, CoreTenant } from "../../../core/store/types.js";
+import type { IMemoryStore } from "../../../core/store/types.js";
 import type { Logger } from "../../../core/types.js";
 
 // 2026-11-07 task-12：两槽预算键已从 SoulRenderOptions 删除（assembler 只读 moodTier/state/
