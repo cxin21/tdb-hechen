@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CARD_ANCHOR_TAIL,
   CARD_V13_ANCHOR_CARD_MAX_CHARS,
-  CARD_V13_ANCHOR_MAX_CHARS,
   CARD_V13_BLOCK_ORDER,
   CARD_V13_BLOCK_TITLES,
   CARD_V13_REDLINE_MAX_CHARS,
@@ -103,10 +101,6 @@ function baseInput(over: Partial<SoulCardV13Input> = {}): SoulCardV13Input {
     version: 1,
     ...over,
   };
-}
-
-function blockById(card: ReturnType<typeof renderPersonaCardV13>, id: string) {
-  return card.blocks.find((block) => block.id === id);
 }
 
 // ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@ import {
   type PersonaItem,
   type SoulLedgerEntry,
 } from "../types.js";
-import { churnGate, classifyLine, evaluateCandidate, allPass, failedCodes, hasVerbatimSupport, textHash } from "../gates.js";
+import { churnGate, classifyLine, evaluateCandidate, allPass, failedCodes, hasVerbatimSupport } from "../gates.js";
 import {
   freezeItem,
   planAdmit,
@@ -26,7 +26,6 @@ import {
   orderForRender,
 } from "../persona.js";
 import {
-  activeEmotions,
   decayedIntensity,
   emptyMood,
   integrateMood,

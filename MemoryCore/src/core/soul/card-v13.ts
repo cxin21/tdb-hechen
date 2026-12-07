@@ -1913,11 +1913,6 @@ export function buildV13Blocks(input: SoulCardV13Input): BuiltV13 {
   return { blocks, warnings };
 }
 
-/** 一块的正文（第一眼不带小标题：卡是从名字开始读的，其余块以小标题起一行）。 */
-function renderV13Block(block: BuiltV13Block): string {
-  if (block.id === "firstLook") return block.lines.join("\n");
-  return `${CARD_V13_BLOCK_TITLES[block.id]}\n${block.lines.join("\n")}`;
-}
 
 /**
  * v3 锚卡（ADR-0030 D2，2026-11-24）：卡从「九块说明书」降级为锚。

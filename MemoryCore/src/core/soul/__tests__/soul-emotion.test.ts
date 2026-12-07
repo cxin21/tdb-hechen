@@ -25,7 +25,6 @@ import {
   pickCurrentEmotion,
   moodFocusOf,
   baselineToneOf,
-  emotionBehaviorHint,
   pickMoodBlend,
   EMOTION_EXPIRY_INTENSITY,
   type EmotionEvent,
