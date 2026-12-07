@@ -6,6 +6,7 @@ import {
   PERSONA_IDENTITY_ORDER,
   PERSONA_PROMPT_SECTION_NAME,
   PERSONA_SECTION_MAX_CHARS,
+  PERSONA_STABLE_SECTION_MAX_CHARS,
   PERSONA_TURN_MAX_CHARS,
   createPersonaCard,
   type PersonaCardFailure,
@@ -929,5 +930,56 @@ describe('人格卡 · 绑定结果（重试的判据来源）', () => {
     expect(miss.overlapPct).toBe(0);
     // 没有卡的会话：不编造写照。
     expect(h.handle.usageProbe('unknown', '我宁可慢一点，也不交付没验证过的东西。')).toEqual({ matchedLines: 0, totalLines: 0, overlapPct: 0 });
+  });
+});
+
+/**
+ * W6：稳定段的插件侧兜底上限（`PERSONA_STABLE_SECTION_MAX_CHARS`）。
+ *
+ * 为什么要这一条：稳定段的裁剪职责在 Core（SOUL_PROMPT_MAX_CHARS=2400，按优先级整行裁），
+ * 插件只是第二道闸——它只在「Core 没做预算 / 将来把预算调大」时才起作用。正常路径永不触发，
+ * 所以没有这条用例，这个分支就是一行没人跑过的代码（dead-but-not-dead）。
+ *
+ * 两个口径：
+ * 1. 上限必须 **>= Core 总预算**：要么在这里再切一刀（1000 那种），Core 算出来的优先级
+ *    裁剪会被本地二次截断覆盖——红线可能整条消失。断言常量 >= 2400 就是钉这件事。
+ * 2. 兜底也只整行裁：输出必须逐行等于原文前缀，最后一行是完整那一行（不切半句）。
+ */
+describe('人格卡 · 稳定段兜底上限（W6）', () => {
+  it('① 常量不小于 Core 总预算：插件侧不许在 2400 之内做二次截断', () => {
+    // Core 的 SOUL_PROMPT_MAX_CHARS = 2400（MemoryCore/src/core/soul/soul-prompt.ts）。
+    // 这里只钉「不低于」，允许将来一起调大，但不许调小到把 Core 的裁剪盖掉。
+    expect(PERSONA_STABLE_SECTION_MAX_CHARS).toBeGreaterThanOrEqual(2400);
+    // 每轮 volatile 段的 1000 是另一件事，别混用：它比稳定段预算小，拿它切稳定段就是坑。
+    expect(PERSONA_SECTION_MAX_CHARS).toBeLessThan(PERSONA_STABLE_SECTION_MAX_CHARS);
+  });
+
+  it('② 旧 Core 送来 3000+ 字稳定段：整行兜底到上限内，且只 warn 一次', async () => {
+    const warn = vi.fn();
+    const rows = Array.from({ length: 120 }, (_, i) => `- 第 ${String(i + 1)} 条：他把第 ${String(i + 1)} 件事记在本子上，睡前再看一眼。`);
+    const prompt = ['## 【关于对面】', ...rows, '## 【最后自检】', '像一个真人随手打的。'].join('\n');
+    expect(prompt.length).toBeGreaterThan(PERSONA_STABLE_SECTION_MAX_CHARS);
+
+    const h = harness(async () => snapshot(prompt), { log: { debug: () => {}, info: () => {}, warn } });
+    await h.handle.bind('a1', 'team/user/agentA');
+    const injected = h.self(SESSION('a1'));
+
+    expect(injected.length).toBeLessThanOrEqual(PERSONA_STABLE_SECTION_MAX_CHARS);
+    // 整行边界：保留部分逐行等于原文前缀（不是 slice 出来的半句）。
+    const kept = injected.split('\n');
+    expect(prompt.split('\n').slice(0, kept.length)).toEqual(kept);
+    expect(kept[kept.length - 1].endsWith('。')).toBe(true);
+    // 只 warn 一次：getter 每次注入都会走一遍，不设闸就会刷屏。
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('PERSONA_STABLE_SECTION_MAX_CHARS');
+  });
+
+  it('③ 未超上限时逐字原样注入、不 warn（正常路径不受影响）', async () => {
+    const warn = vi.fn();
+    const prompt = '## 【你的身份】\n你是「小鲸」。';
+    const h = harness(async () => snapshot(prompt), { log: { debug: () => {}, info: () => {}, warn } });
+    await h.handle.bind('a1', 'team/user/agentA');
+    expect(h.self(SESSION('a1'))).toBe(prompt);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

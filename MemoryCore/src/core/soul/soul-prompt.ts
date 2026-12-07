@@ -218,32 +218,195 @@ function sha256(text: string): string {
 }
 
 /**
+ * 稳定段（系统提示词里的 <persona-card>）的**总字数上限**（2026-12-07，W6）。
+ *
+ * 为什么要有：这一节只进提示词、不进卡面，2026-11-25 那轮「去掉我加的全部字数上限」
+ * 之后它成了唯一没有任何总预算的注入面——七节 join 完就返回。其中 counterpart（关于对面）、
+ * memory 的 recentWork、speech 的观察行是随时间**单调增长**的三节，长期运行后稳定段会
+ * 缓慢膨胀：它每一轮都在前缀里，膨胀的代价是上下文与 KV cache 一起涨，而且没有任何
+ * 可观测信号（看不到「现在是哪一节在挤谁」）。
+ *
+ * 2400 的来路：生产实测七节合计约 1100–1600 字（2026-11-25 记录 1101 字），
+ * 2400 给正常卡留 ~800 字余量；同时明显低于插件侧每轮 volatile 段的总预算
+ * （记忆 1500 + 性格/情绪各 1000 + 状态 400），保证稳定段永远挤不掉每轮段。
+ *
+ * 调用方可用第三个参数覆盖（renderSoulPromptV1(input, extras, maxChars)）：
+ * 测试与将来调参不必改常量。纯函数，无 IO、无时钟。
+ */
+export const SOUL_PROMPT_MAX_CHARS = 2400;
+
+/** 稳定段七节的键：warnings 里的节名，与渲染顺序无关，只用于记账与排优先级。 */
+export type SoulPromptSectionKey =
+  | "identity"
+  | "appearance"
+  | "speech"
+  | "forbidden"
+  | "memory"
+  | "counterpart"
+  | "selfcheck";
+
+/**
+ * 裁剪优先级：**不可牺牲 → 可牺牲**（2026-12-07，W6）。
+ *
+ *   forbidden（绝对禁止/红线）> identity（她是谁）> speech（说话习惯）
+ *   > counterpart（关于他）> appearance（样子）> memory > selfcheck（最后自检）
+ *
+ * 理由：红线与身份是人格的骨架——少一条红线她会**做错事**，少一条事实只是少知道一件事；
+ * 「最后自检」是固定文本、长度可预算，被裁掉影响最小，所以排最后。
+ *
+ * **这个顺序只决定「先裁谁」，不决定「印的先后」**：输出顺序仍是 renderSoulPromptV1
+ * 里的原顺序（身份/样子/说话习惯/绝对禁止/记忆/关于对面/最后自检）。否则素材没超预算时
+ * 也要重排，历史快照与逐字断言会全红——预算只该在**超限**时动内容，不该重排版面。
+ */
+const SOUL_SECTION_PRIORITY: ReadonlyArray<SoulPromptSectionKey> = [
+  "forbidden",
+  "identity",
+  "speech",
+  "counterpart",
+  "appearance",
+  "memory",
+  "selfcheck",
+];
+
+interface RenderedSoulSection {
+  key: SoulPromptSectionKey;
+  text: string;
+}
+
+interface SoulBudgetOutcome {
+  /** 按**渲染顺序**拼好的正文（不是优先级顺序）。 */
+  text: string;
+  /** 按渲染顺序排好的「哪一节被裁了几行」（整节丢弃时等于该节总行数）。 */
+  truncated: ReadonlyArray<{ key: SoulPromptSectionKey; lines: number }>;
+  /** 硬回退是否触发：有整节因为「连一行正文都放不下」被整体丢弃。 */
+  overBudget: boolean;
+}
+
+/**
+ * 按优先级把七节塞进 maxChars（确定性，纯函数）。
+ *
+ * 粒度只有两种：**整行**（小标题行 / 正文行，一行算一个单位）与**整节**
+ * （小标题 + 正文一起丢）。绝不 slice 半句——切半句会造出「…比「好不好听」敏感，做」
+ * 这种断词，插件侧 clampSectionByLines 用的是同一个理由。
+ *
+ * 每节先试整节放：放得下就整节留；放不下就逐行放（小标题 → 正文前若干行），其余整行丢。
+ * **只留下小标题、正文一行都没放进的节视为没放进来**：空标题比少一节更坏
+ * （card.ts 同口径：空段不塞占位标题），而且「一个单位都放不下」正是硬回退的信号。
+ *
+ * 记账与拼装分开：裁剪按优先级，拼装按渲染顺序，两者共用同一份 kept 表；
+ * used 含节间空行，所以返回的 text.length 恒等于 used，也恒 <= maxChars。
+ */
+function fitSoulPrompt(
+  rendered: ReadonlyArray<RenderedSoulSection>,
+  maxChars: number,
+): SoulBudgetOutcome {
+  const byKey = new Map<SoulPromptSectionKey, string>();
+  for (const item of rendered) byKey.set(item.key, item.text);
+
+  const keptText = new Map<SoulPromptSectionKey, string>();
+  const droppedLines = new Map<SoulPromptSectionKey, number>();
+  let used = 0;
+  let keptCount = 0;
+  let overBudget = false;
+
+  for (const key of SOUL_SECTION_PRIORITY) {
+    const text = byKey.get(key);
+    if (text === undefined) continue;
+    const sep = keptCount === 0 ? 0 : 2;
+    if (used + sep + text.length <= maxChars) {
+      keptText.set(key, text);
+      used += sep + text.length;
+      keptCount += 1;
+      continue;
+    }
+    // 整节放不下：逐行放，放不下的整行丢（绝不切半句）。
+    const lines = text.split("\n");
+    const keep: string[] = [];
+    let local = 0;
+    for (const line of lines) {
+      const cost = (keep.length === 0 ? 0 : 1) + line.length;
+      if (used + sep + local + cost > maxChars) break;
+      keep.push(line);
+      local += cost;
+    }
+    // keep[0] 一定是小标题（七节都由 section() 生成）：只留小标题不算这一节进来了。
+    if (keep.length <= 1) {
+      droppedLines.set(key, lines.length);
+      overBudget = true;
+      continue;
+    }
+    keptText.set(key, keep.join("\n"));
+    used += sep + local;
+    keptCount += 1;
+    droppedLines.set(key, lines.length - keep.length);
+  }
+
+  const parts: string[] = [];
+  const truncated: Array<{ key: SoulPromptSectionKey; lines: number }> = [];
+  for (const item of rendered) {
+    const kept = keptText.get(item.key);
+    if (kept !== undefined) parts.push(kept);
+    const dropped = droppedLines.get(item.key);
+    if (dropped !== undefined && dropped > 0) truncated.push({ key: item.key, lines: dropped });
+  }
+  return { text: parts.join("\n\n"), truncated, overBudget };
+}
+
+/**
  * 渲染整段。所有节都按同一顺序拼，缺素材的节整节不出现（不留空标题），
  * 与卡面「空段不塞占位标题」同口径。
  *
- * P7 再修（2026-11-25，用户要求去掉我加的全部字数上限）：不再有 6000 字硬顶，
- * 也不再从尾部截断。各节都按素材原样出，长了就是她的卡长。
+ * 2026-12-07（W6）加总预算：素材合计不超过 SOUL_PROMPT_MAX_CHARS 时**逐字与改造前一致**
+ * （不裁剪就不写任何 warning，hash 也不变）；超过时按 SOUL_SECTION_PRIORITY 从最可牺牲的
+ * 一节开始整行裁，并把 soul_prompt_truncated:<节名>:<裁掉行数> 与
+ * soul_prompt_chars:<实际字数>/<上限> 记进 warnings——生产日志要能看见「稳定段正在被裁」。
+ * 硬回退（有整节连一行正文都放不下）时再补一条 soul_prompt_over_budget_after_prune：
+ * 宁可只剩三行红线，也不超预算。
  */
 export function renderSoulPromptV1(
   input: SoulCardV13Input,
   extras: SoulPromptExtras = {},
+  maxChars: number = SOUL_PROMPT_MAX_CHARS,
 ): CardSegment {
-  const warnings: string[] = [];
-  const sections = [
-    identitySection(input),
-    appearanceSection(input),
-    speechSection(input),
-    forbiddenSection(input),
-    memorySection(extras),
-    counterpartSection(extras),
-    section("最后自检", SELF_CHECK),
-  ].filter((s) => s !== "");
+  // 先落到有类型的常量再 filter：直接对字面量 .filter() 会把 key 拓宽成 string，
+  // 与 SoulPromptSectionKey 的联合类型不兼容（typecheck-gate 会红）。
+  const allSections: RenderedSoulSection[] = [
+    { key: "identity", text: identitySection(input) },
+    { key: "appearance", text: appearanceSection(input) },
+    { key: "speech", text: speechSection(input) },
+    { key: "forbidden", text: forbiddenSection(input) },
+    { key: "memory", text: memorySection(extras) },
+    { key: "counterpart", text: counterpartSection(extras) },
+    { key: "selfcheck", text: section("最后自检", SELF_CHECK) },
+  ];
+  const rendered = allSections.filter((item) => item.text !== "");
 
-  const text = sections.join("\n\n");
-  if (text === "") {
-    return { text: "", chars: 0, hash: "", warnings: [...warnings, "soul_prompt_empty:七节都没有素材"] };
+  if (rendered.length === 0) {
+    return { text: "", chars: 0, hash: "", warnings: ["soul_prompt_empty:七节都没有素材"] };
   }
-  return { text, chars: text.length, hash: sha256(text), warnings };
+
+  const budget = Number.isFinite(maxChars)
+    ? Math.max(0, Math.floor(maxChars))
+    : SOUL_PROMPT_MAX_CHARS;
+  const fit = fitSoulPrompt(rendered, budget);
+  // 没超预算：走原路径，一字不改、一条 warning 不加（历史快照必须逐字可比）。
+  if (fit.truncated.length === 0) {
+    const text = rendered.map((item) => item.text).join("\n\n");
+    return { text, chars: text.length, hash: sha256(text), warnings: [] };
+  }
+
+  const warnings: string[] = [];
+  for (const row of fit.truncated) {
+    warnings.push("soul_prompt_truncated:" + row.key + ":" + String(row.lines));
+  }
+  if (fit.overBudget) warnings.push("soul_prompt_over_budget_after_prune");
+  warnings.push("soul_prompt_chars:" + String(fit.text.length) + "/" + String(budget));
+  return {
+    text: fit.text,
+    chars: fit.text.length,
+    hash: fit.text === "" ? "" : sha256(fit.text),
+    warnings,
+  };
 }
 
 /**

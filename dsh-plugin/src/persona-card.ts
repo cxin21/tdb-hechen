@@ -194,6 +194,21 @@ export const PERSONA_STATE_MAX_CHARS = 400;
 export const PERSONA_SECTION_MAX_CHARS = 1000;
 
 /**
+ * 稳定段（Core 渲染的人格七节，走 `tdb-agemem:persona-prompt`，order 1）的单节上限。
+ *
+ * 与上面 `PERSONA_SECTION_MAX_CHARS`(=1000) 的关系（2026-12-07，W6）：
+ *  - 1000 只用于**每轮**实时渲染的性格/生活/情绪三段（`turnBlock` 里的
+ *    `clampSectionByLines`）——那三段是读数表格，按行收口；
+ *  - 稳定段由 Core 自己按总预算 `SOUL_PROMPT_MAX_CHARS`(=2400) 裁剪，
+ *    插件侧**不得**再用 1000 去切：Core 裁到 2400 的段在插件里被二次截断成 1000，
+ *    等于两条预算互相打架，而且 1000 < 2400 会让「优先级裁剪」白算——红线可能整条消失；
+ *  - 所以这里的兜底上限取 2400（= Core 总预算），只在「旧 Core 没做预算」
+ *    或「将来 Core 把预算调大」时起作用，正常路径永远不触发。
+ *  两处数值必须同步：`MemoryCore/src/core/soul/soul-prompt.ts` 的 SOUL_PROMPT_MAX_CHARS。
+ */
+export const PERSONA_STABLE_SECTION_MAX_CHARS = 2400;
+
+/**
  * 冻结卡里【你的性格】/【你当前的情绪】两节的标题（2026-11-27 用户 m00802 由第一人称改来）。
  *
  * 2026-11-27（用户 m01598）：「系统提示词和每轮都要加」——所以卡（稳定前缀）**保留**这两节，
@@ -550,6 +565,8 @@ export function createPersonaCard(deps: PersonaCardDeps): PersonaCardHandle {
   const inflight = new Map<string, Promise<PersonaCardBindOutcome>>();
   /** 一旦发现宿主没给会话键只 warn 一次（不刷屏，也不静默）。 */
   let warnedNoSession = false;
+  /** 稳定段超过 PERSONA_STABLE_SECTION_MAX_CHARS（只可能来自没做预算的旧 Core）只 warn 一次。 */
+  let warnedStableOverflow = false;
 
   const snapshotOf = (card: PersonaCardSnapshot | undefined): PersonaCardSnapshot | undefined => {
     if (card === undefined) return undefined;
@@ -1172,10 +1189,28 @@ export function createPersonaCard(deps: PersonaCardDeps): PersonaCardHandle {
     // −1000、部署人格前缀 DEPLOYMENT_PERSONA_PREFIX 在 0，故取 1 —— 紧跟部署人格、
     // 早于 WORKING_DIRECTORY=100 / SANDBOX_POLICY=110 / APPROVAL_POLICY=115 /
     // SUBAGENT_DELEGATION=120 / TEAM_IDENTITY=125，远早于 PLAN_POLICY=500。
+    /**
+     * 稳定段的兜底上限（W6）。Core 自己已按 SOUL_PROMPT_MAX_CHARS 裁过，这里只是
+     * 第二道闸：旧 Core 不做预算时，靠它把这段挡住，否则一段 3 万字的旧卡会照进前缀。
+     * 上限取 >= Core 总预算（2400），所以正常路径**永不触发**——触发就是「该升级 Core」。
+     */
+    const stablePromptText = (card: FrozenCard): string => {
+      const raw = card.promptText;
+      if (raw.length <= PERSONA_STABLE_SECTION_MAX_CHARS) return raw;
+
+      if (!warnedStableOverflow) {
+        warnedStableOverflow = true;
+        deps.log?.warn?.(
+          'agemem: persona prompt section exceeds PERSONA_STABLE_SECTION_MAX_CHARS; clamping by lines',
+          { chars: raw.length, max: PERSONA_STABLE_SECTION_MAX_CHARS },
+        );
+      }
+      return clampSectionByLines(raw, PERSONA_STABLE_SECTION_MAX_CHARS);
+    };
     install(
       PERSONA_PROMPT_SECTION_NAME,
       PERSONA_IDENTITY_ORDER,
-      sectionTextOf('prompt', (card) => card.promptText),
+      sectionTextOf('prompt', stablePromptText),
     );
     // 固定契约段（ADR-0030 D7）：**静态文本，不走卡 getter**。三件事都由这一条保证：
     // ① 不随卡变化 —— 前缀 KV cache 不会被卡的版本抖动牵连；
