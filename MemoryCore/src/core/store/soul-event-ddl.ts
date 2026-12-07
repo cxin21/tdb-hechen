@@ -633,6 +633,68 @@ export const SOUL_EVENT_DDL: readonly string[] = [
  *    所以 event_id / goal_id 都按软引用处理（写入层校验，孤儿由清理任务按租户扫）。
  *  - 带 CHECK 的加列不会回头校验存量行（存量行读到的是默认值，必然满足 CHECK）。
  */
+/* ── §4.8 叙事巩固（2026-12-07，ADR-0039）：过一段时间重新看那段时间 ──
+ * 不新增 status 退休态：表 CHECK 只有 active/superseded（读侧会把第三态归一成 active，见
+ * mapSoulNarrativeRow）。重述章自己 active、被重述的那一周置 superseded，再用 revision_kind=
+ * 'retrospective_revision' 标出「这是一次回头看」，派生的周重算据此让开（narrative.ts:locked）。
+ * consolidate_key 是幂等键（不含 now）：同一批证据只允许一条重述章落库，周章这一列是 NULL，
+ * 不参与唯一性，所以用部分唯一索引。
+ */
+export const SOUL_NARRATIVE_CONSOLIDATE_UNIQUE_INDEX_DDL =
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_soul_narrative_consolidate_key " +
+  "ON soul_narrative(team_id, user_id, agent_id, consolidate_key) WHERE consolidate_key IS NOT NULL";
+
+/** 巩固运行账：一次尝试一行（含 duplicate / rejected），30 天冷却与「这批证据跑过没有」都读它。 */
+export const SOUL_CONSOLIDATE_RUN_TABLE_DDL = `CREATE TABLE IF NOT EXISTS soul_consolidate_run (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL DEFAULT 'default',
+  agent_id TEXT NOT NULL DEFAULT 'default',
+  consolidate_key TEXT NOT NULL,
+  target_chapter_id TEXT NOT NULL,
+  window_start TEXT NOT NULL,
+  window_end TEXT NOT NULL,
+  evidence_hash TEXT NOT NULL,
+  evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+  outcome TEXT NOT NULL CHECK (outcome IN ('created','duplicate','rejected')),
+  chapter_id TEXT,
+  at TEXT NOT NULL
+)`;
+export const SOUL_CONSOLIDATE_RUN_KEY_UNIQUE_INDEX_DDL =
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_soul_consolidate_run_key " +
+  "ON soul_consolidate_run(team_id, user_id, agent_id, consolidate_key)";
+export const SOUL_CONSOLIDATE_RUN_TARGET_INDEX_DDL =
+  "CREATE INDEX IF NOT EXISTS idx_soul_consolidate_run_target ON soul_consolidate_run(target_chapter_id, at)";
+
+/**
+ * 自我模型提案：从一个周期里读出来的「我在这类事上偏好/边界是三…」先落 pending。
+ * 只收 preference / boundary 两种 kind（ADR-0039 裁决③）：其它 kind 的自我描述要么是能力自评
+ * （需要外部评测才知道真假），要么是错误模式（需要反例，不是一个窗口能定的）。
+ * 晋升要 confirmations >= 2 且证据跨 >= 2 个独立日；30 天没晋升的置 expired，不删行。
+ */
+export const SOUL_SELF_MODEL_PROPOSAL_TABLE_DDL = `CREATE TABLE IF NOT EXISTS soul_self_model_proposal (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL DEFAULT 'default',
+  agent_id TEXT NOT NULL DEFAULT 'default',
+  kind TEXT NOT NULL CHECK (kind IN ('preference','boundary')),
+  statement TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending','promoted','rejected','expired')),
+  confirmations INTEGER NOT NULL DEFAULT 0,
+  distinct_days INTEGER NOT NULL DEFAULT 0,
+  evidence_event_ids_json TEXT NOT NULL DEFAULT '[]',
+  evidence_days_json TEXT NOT NULL DEFAULT '[]',
+  source_chapter_id TEXT,
+  consolidate_key TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  decided_at TEXT
+)`;
+export const SOUL_SELF_MODEL_PROPOSAL_STATUS_INDEX_DDL =
+  "CREATE INDEX IF NOT EXISTS idx_soul_self_model_proposal_status " +
+  "ON soul_self_model_proposal(team_id, user_id, agent_id, status, created_at)";
+
 export const SOUL_EVENT_MIGRATION_DDL: readonly string[] = [
   // §4.4 关系事实：谁—谓词—谁，带有效期和证据。event_id 指向产生这条边的那个事件。
   "ALTER TABLE soul_person_relation ADD COLUMN event_id TEXT",
@@ -670,4 +732,18 @@ export const SOUL_EVENT_MIGRATION_DDL: readonly string[] = [
   // 读侧据此回落首句字段（见 sqlite.ts mapSoulEpisodeRow），不当成「全文是空的」。
   "ALTER TABLE soul_event_chat ADD COLUMN agent_stance_full TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE soul_event_chat ADD COLUMN outcome_full TEXT NOT NULL DEFAULT ''",
+  // §4.8 叙事巩固（2026-12-07，ADR-0039）。顺序不能倒：先加列，再建依赖这一列的部分唯一索引。
+  // revision_kind 给存量行进 'weekly'：周重算写的章与重述章因此能被同一把尺子区分开。
+  "ALTER TABLE soul_narrative ADD COLUMN revision_kind TEXT NOT NULL DEFAULT 'weekly' CHECK (revision_kind IN ('weekly','retrospective_revision'))",
+  "ALTER TABLE soul_narrative ADD COLUMN valid_to TEXT",
+  "ALTER TABLE soul_narrative ADD COLUMN retro_of_chapter_id TEXT",
+  "ALTER TABLE soul_narrative ADD COLUMN evidence_window_start TEXT",
+  "ALTER TABLE soul_narrative ADD COLUMN evidence_window_end TEXT",
+  "ALTER TABLE soul_narrative ADD COLUMN consolidate_key TEXT",
+  SOUL_NARRATIVE_CONSOLIDATE_UNIQUE_INDEX_DDL,
+  SOUL_CONSOLIDATE_RUN_TABLE_DDL,
+  SOUL_CONSOLIDATE_RUN_KEY_UNIQUE_INDEX_DDL,
+  SOUL_CONSOLIDATE_RUN_TARGET_INDEX_DDL,
+  SOUL_SELF_MODEL_PROPOSAL_TABLE_DDL,
+  SOUL_SELF_MODEL_PROPOSAL_STATUS_INDEX_DDL,
 ];

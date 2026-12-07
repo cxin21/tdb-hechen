@@ -557,6 +557,15 @@ export interface SoulEmotionEventColumns {
 export const SOUL_NARRATIVE_STATUSES = ["active", "superseded"] as const;
 export type SoulNarrativeStatus = (typeof SOUL_NARRATIVE_STATUSES)[number];
 
+/**
+ * 这一章是「按周派生」还是「回头看那一周重写一遍」（ADR-0039）。
+ *
+ * 不新增 status 退休态（表 CHECK 只有 active/superseded，读侧还会把第三态归一成 active）：
+ * 重述章自己 active、被它取代的周章置 superseded，再靠这一列让周重算让开。
+ */
+export const SOUL_NARRATIVE_REVISION_KINDS = ["weekly", "retrospective_revision"] as const;
+export type SoulNarrativeRevisionKind = (typeof SOUL_NARRATIVE_REVISION_KINDS)[number];
+
 /** 表 soul_narrative：自传章节。 */
 export interface SoulNarrativeRow {
   chapter_id: string;
@@ -581,6 +590,22 @@ export interface SoulNarrativeRow {
   access_count: number;
   last_accessed_at: string | null;
   updated_at: string | null;
+  /**
+   * weekly（周重算写的）/ retrospective_revision（巩固通道回头重写的）。
+   *
+   * 可选：存量行、测试夹具与外部构造的行可能没有这一列，读侧一律归一成 weekly（见
+   * mapSoulNarrativeRow）——缺省值不是「未知」，是「按老规矩派生的那一版」。
+   */
+  revision_kind?: SoulNarrativeRevisionKind;
+  /** 这条修订到什么时候被下一条取代（只在重述章被后一次重述取代时落，用来查「当时有效的说法」）。 */
+  valid_to?: string | null;
+  /** 重述章指回它重写的那一周章（supersedes_id 只指直接前驱，可能又是另一条重述）。 */
+  retro_of_chapter_id?: string | null;
+  /** 证据窗口：这章是拿哪一段时间的对话重述的。注入行要同时给出两个时点，缺一不注入。 */
+  evidence_window_start?: string | null;
+  evidence_window_end?: string | null;
+  /** 幂等键（不含 now）：同一批证据只允许一条重述章。周章为 null。 */
+  consolidate_key?: string | null;
 }
 
 export type SoulNarrativeInsert = InsertOf<
@@ -597,6 +622,12 @@ export type SoulNarrativeInsert = InsertOf<
   | "access_count"
   | "last_accessed_at"
   | "updated_at"
+  | "revision_kind"
+  | "valid_to"
+  | "retro_of_chapter_id"
+  | "evidence_window_start"
+  | "evidence_window_end"
+  | "consolidate_key"
 >;
 
 /** 表 soul_narrative_evidence：章节的证据关系。 */
@@ -607,6 +638,85 @@ export interface SoulNarrativeEvidenceRow {
 }
 
 export type SoulNarrativeEvidenceInsert = InsertOf<SoulNarrativeEvidenceRow, "role">;
+
+// ─────────────────── §4.8b 叙事巩固（2026-12-07，ADR-0039） ───────────────────
+
+/**
+ * 一次巩固尝试的结局。created 才落重述章；duplicate 是幂等短路（同一批证据跑过了）；
+ * rejected 是被门槛挡下——被哪一道挡的进 gate 码（core/soul/consolidate.ts），这里只记事实。
+ */
+export const SOUL_CONSOLIDATE_OUTCOMES = ["created", "duplicate", "rejected"] as const;
+export type SoulConsolidateOutcome = (typeof SOUL_CONSOLIDATE_OUTCOMES)[number];
+
+/** 表 soul_consolidate_run：巩固运行账（含 duplicate / rejected，不写成败都记）。 */
+export interface SoulConsolidateRunRow {
+  id: string;
+  team_id: string;
+  user_id: string;
+  agent_id: string;
+  /** 幂等键（不含 now）：同一批证据 + 同一时间窗 = 同一次巩固。 */
+  consolidate_key: string;
+  /** 被重述的那一章：冷却与「这周是不是已经有重述」都按它查。 */
+  target_chapter_id: string;
+  window_start: string;
+  window_end: string;
+  evidence_hash: string;
+  evidence_ids_json: string;
+  outcome: SoulConsolidateOutcome;
+  /** outcome=created 时落的那条重述章 id。 */
+  chapter_id: string | null;
+  at: string;
+}
+
+export type SoulConsolidateRunInsert = Omit<SoulConsolidateRunRow, "id"> & { id?: string };
+
+/**
+ * 提案 kind 只收两种（ADR-0039 裁决③）：偏好与边界。capability 要外部评测才知道真假，
+ * error_pattern 要反例集合——都不是一个时间窗能定的。
+ */
+export const SOUL_SELF_MODEL_PROPOSAL_KINDS = ["preference", "boundary"] as const;
+export type SoulSelfModelProposalKind = (typeof SOUL_SELF_MODEL_PROPOSAL_KINDS)[number];
+
+/** pending 是默认态；promoted 进 soul_self_model；rejected 是人否掉；expired 是 30 天没攒够确认。 */
+export const SOUL_SELF_MODEL_PROPOSAL_STATUSES = ["pending", "promoted", "rejected", "expired"] as const;
+export type SoulSelfModelProposalStatus = (typeof SOUL_SELF_MODEL_PROPOSAL_STATUSES)[number];
+
+/** 表 soul_self_model_proposal：从一个窗口里读出来的自我描述候选，先落 pending 再谈晋升。 */
+export interface SoulSelfModelProposalRow {
+  id: string;
+  team_id: string;
+  user_id: string;
+  agent_id: string;
+  kind: SoulSelfModelProposalKind;
+  /** 与 soul_self_model.statement 同形：可证伪的结构句，不是自我表扬。 */
+  statement: string;
+  status: SoulSelfModelProposalStatus;
+  /** 独立确认次数（同一件事被几次不同的对话确认）。 */
+  confirmations: number;
+  /** 确认证据落在几个独立自然日：同一天说三遍只算一天。 */
+  distinct_days: number;
+  evidence_event_ids_json: string;
+  /** 证据日期（YYYY-MM-DD，去重排序），审计「跨了几个日」用。 */
+  evidence_days_json: string;
+  source_chapter_id: string | null;
+  consolidate_key: string | null;
+  created_at: string;
+  updated_at: string;
+  decided_at: string | null;
+}
+
+export type SoulSelfModelProposalInsert = Omit<
+  SoulSelfModelProposalRow,
+  "id" | "status" | "confirmations" | "distinct_days" | "updated_at" | "decided_at"
+> & {
+  id?: string;
+  status?: SoulSelfModelProposalStatus;
+  confirmations?: number;
+  distinct_days?: number;
+  updated_at?: string;
+  decided_at?: string | null;
+};
+
 
 // ─────────────────────────────── §4.9 价值与 gate ───────────────────────────────
 

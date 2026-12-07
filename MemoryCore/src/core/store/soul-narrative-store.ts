@@ -16,6 +16,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type {
   SoulNarrativeEvidenceInsert,
   SoulNarrativeEvidenceRow,
+  SoulNarrativeRevisionKind,
   SoulNarrativeInsert,
   SoulNarrativeRow,
   SoulNarrativeStatus,
@@ -29,6 +30,19 @@ export const SOUL_NARRATIVE_LIST_DEFAULT_LIMIT = 200;
 function clamp01(n: number): number {
   if (!Number.isFinite(n)) return 0;
   return n < 0 ? 0 : n > 1 ? 1 : n;
+}
+
+function nullableText(v: unknown): string | null {
+  return v === null || v === undefined ? null : String(v);
+}
+
+/**
+ * 修订种类只有两个合法值。存量行、手改行、外部构造的行可能没有这一列、或写了别的值：
+ * 一律当 weekly。与 status 的归一同一理由——读面不接受第三种状态；而这里宁可当 weekly 的理由是
+ * 「未知不等于重述」：错判成重述会让那一周的周重算整周停机（narrative.ts 的 locked 分支）。
+ */
+export function normalizeRevisionKind(v: unknown): SoulNarrativeRevisionKind {
+  return v === "retrospective_revision" ? "retrospective_revision" : "weekly";
 }
 
 export function mapSoulNarrativeRow(row: Record<string, unknown>): SoulNarrativeRow {
@@ -56,6 +70,13 @@ export function mapSoulNarrativeRow(row: Record<string, unknown>): SoulNarrative
     last_accessed_at:
       row.last_accessed_at === null || row.last_accessed_at === undefined ? null : String(row.last_accessed_at),
     updated_at: row.updated_at === null || row.updated_at === undefined ? null : String(row.updated_at),
+    // 2026-12-07（ADR-0039）：巩固通道的六列。status 仍然只有两个值，重述靠 revision_kind 区分。
+    revision_kind: normalizeRevisionKind(row.revision_kind),
+    valid_to: nullableText(row.valid_to),
+    retro_of_chapter_id: nullableText(row.retro_of_chapter_id),
+    evidence_window_start: nullableText(row.evidence_window_start),
+    evidence_window_end: nullableText(row.evidence_window_end),
+    consolidate_key: nullableText(row.consolidate_key),
   };
 }
 
@@ -163,25 +184,37 @@ export function commitSoulNarrativeChapter(
   if (chapterId === "") throw new Error("commitSoulNarrativeChapter: chapter_id 不能为空");
   const now = String(row.created_at ?? new Date().toISOString());
   const supersedeIds = Array.from(new Set((input.supersedeIds ?? []).filter((id) => id !== "" && id !== chapterId)));
+  const revisionKind = normalizeRevisionKind(row.revision_kind);
   let inserted = false;
   let superseded = 0;
   db.exec("BEGIN IMMEDIATE");
   try {
     for (const oldId of supersedeIds) {
-      const info = db
-        .prepare(
-          "UPDATE soul_narrative SET status = 'superseded', updated_at = ? " +
-            "WHERE chapter_id = ? AND team_id = ? AND user_id = ? AND agent_id = ? AND status = 'active'",
-        )
-        .run(now, oldId, t.teamId, t.userId, t.agentId);
+      // 重述取代时顺手给旧章封口（valid_to = 这一刻）：这是「那条说法到什么时候为止有效」的可核对事实。
+      // 周重算取代周章不写 valid_to——按周重算不是修订，给它编一个有效期等于伪造审计痕迹。
+      const info =
+        revisionKind === "retrospective_revision"
+          ? db
+              .prepare(
+                "UPDATE soul_narrative SET status = 'superseded', valid_to = ?, updated_at = ? " +
+                  "WHERE chapter_id = ? AND team_id = ? AND user_id = ? AND agent_id = ? AND status = 'active'",
+              )
+              .run(now, now, oldId, t.teamId, t.userId, t.agentId)
+          : db
+              .prepare(
+                "UPDATE soul_narrative SET status = 'superseded', updated_at = ? " +
+                  "WHERE chapter_id = ? AND team_id = ? AND user_id = ? AND agent_id = ? AND status = 'active'",
+              )
+              .run(now, oldId, t.teamId, t.userId, t.agentId);
       superseded += Number(info.changes ?? 0) > 0 ? 1 : 0;
     }
     const info = db
       .prepare(
         "INSERT OR IGNORE INTO soul_narrative (chapter_id, team_id, user_id, agent_id, period_start, period_end, " +
           "title, summary, turning_points_json, lessons_json, version, hash, supersedes_id, status, created_at, " +
-          "salience, access_count, last_accessed_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "salience, access_count, last_accessed_at, updated_at, revision_kind, valid_to, retro_of_chapter_id, " +
+          "evidence_window_start, evidence_window_end, consolidate_key) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         chapterId,
@@ -203,6 +236,12 @@ export function commitSoulNarrativeChapter(
         Math.max(0, Math.trunc(Number(row.access_count ?? 0))),
         row.last_accessed_at ?? null,
         row.updated_at ?? null,
+        revisionKind,
+        nullableText(row.valid_to),
+        nullableText(row.retro_of_chapter_id),
+        nullableText(row.evidence_window_start),
+        nullableText(row.evidence_window_end),
+        nullableText(row.consolidate_key),
       );
     inserted = Number(info.changes ?? 0) > 0;
     if (inserted) {

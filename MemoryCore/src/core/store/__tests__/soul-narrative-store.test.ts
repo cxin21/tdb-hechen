@@ -31,6 +31,18 @@ const NOW = "2026-11-10T09:00:00.000Z";
 function makeDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   for (const ddl of SOUL_EVENT_DDL) db.exec(ddl);
+  // 与生产 VectorStore.init() 同序：CREATE 之后逐条补 ALTER，只吞「列已存在」。
+  // 少了这一段，内存库里的 soul_narrative 会缺 revision_kind 等新列，写侧 INSERT 直接报
+  // 「table soul_narrative has no column named revision_kind」——这不是实现坏了，是夹具与生产不同步。
+  // 只跑本表相关的 ALTER：内存夹具没有 soul_person_relation 等姊妹表，全量跑会先撞 no such table。
+  for (const ddl of SOUL_EVENT_MIGRATION_DDL.filter((d) => d.includes("ALTER TABLE soul_narrative"))) {
+    try {
+      db.exec(ddl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/duplicate column name/i.test(msg)) throw err;
+    }
+  }
   db.exec(SOUL_NARRATIVE_ACTIVE_PERIOD_UNIQUE_INDEX_DDL);
   return db;
 }

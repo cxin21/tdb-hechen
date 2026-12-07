@@ -533,18 +533,19 @@ export async function runSoulMaintenanceTick(deps: SoulTickDeps): Promise<SoulTi
       }
       // P6 §4.8：叙事账出 tick——「自传有没有长出来、为什么没长」必须能读出来。
       if (res.narrative) {
-        if (!summary.narrative) {
-          summary.narrative = {
-            periods: 0,
-            created: 0,
-            superseded: 0,
-            reasserted: 0,
-            skippedNoEvidence: 0,
-            skippedUnclosed: 0,
-            evidence: 0,
-          };
-        }
-        const narrative = summary.narrative;
+        // 零值只写一处：先取（没有就建），再累加。旧写法在 if 里赋值、if 外读回，
+        // 收窄拿不到（TS 不跨「赋给同一对象属性」收窄），于是把零值建在表达式里。
+        const narrative = summary.narrative ?? {
+          periods: 0,
+          created: 0,
+          superseded: 0,
+          reasserted: 0,
+          skippedRevised: 0,
+          skippedNoEvidence: 0,
+          skippedUnclosed: 0,
+          evidence: 0,
+        };
+        summary.narrative = narrative;
         narrative.periods += res.narrative.periods;
         narrative.created += res.narrative.created;
         narrative.superseded += res.narrative.superseded;
