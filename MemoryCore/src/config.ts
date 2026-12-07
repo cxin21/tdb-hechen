@@ -1115,6 +1115,14 @@ export interface MemoryLifecycleConfig {
      * 未评分（NULL）恒中性 factor=1。
      */
     importanceRetention?: number;
+    /**
+     * 2026-12-07：取用强度（ACT-R 激活）总开关（缺省 true）。false = 激活因子恒 1 = 逐位回到改动前打分。
+     */
+    activationEnabled?: boolean;
+    /** 激活增益上界（缺省 3；clamp [0,10]）：factor = 1 + gain × reuse/(1+reuse) ∈ [1, 1+gain]。 */
+    activationGain?: number;
+    /** 激活半衰期（天，缺省 90；clamp [1,3650]）：一次取用的权重每过半衰期减半。 */
+    activationHalfLifeDays?: number;
     /** D-4（2026-09-22 拍板）：周期性事实遗忘保护（缺省 false = 逐位现状）。 */
     recurrenceProtection: boolean;
   };
@@ -1771,6 +1779,11 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
       // 2026-11-04（ADR-0025 决定 13）：importance retention 乘子。非法值回退缺省，clamp [0,0.5]
       // （k>0.5 会让低重要度记录被过度惩罚）；k=0 = 回滚到旧打分。
       importanceRetention: Math.min(0.5, Math.max(0, num(lifecycleForgettingGroup, "importanceRetention") ?? 0.2)),
+      // 2026-12-07：取用强度（ACT-R 激活）——recall_count / last_recalled_at 终于进遗忘打分。
+      // 非法值回退缺省；gain clamp [0,10]（再大等于把分数顶满、掩盖 λ 的作用），半衰期 clamp [1,3650] 天。
+      activationEnabled: bool(lifecycleForgettingGroup, "activationEnabled") ?? true,
+      activationGain: Math.min(10, Math.max(0, num(lifecycleForgettingGroup, "activationGain") ?? 3)),
+      activationHalfLifeDays: Math.min(3650, Math.max(1, num(lifecycleForgettingGroup, "activationHalfLifeDays") ?? 90)),
       recurrenceProtection: bool(lifecycleForgettingGroup, "recurrenceProtection") ?? false,
     },
     // P3-F13：反思触发（Generative Agents 对标；enabled 缺省 false=逐位现状）
