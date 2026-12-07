@@ -74,11 +74,13 @@ L0 原始对话 ──mineEpisodes──> soul_episodes ──factsFromEpisode�
 
 **生产路径已切换（一次切换，没有双跑）**：`worker.ts` 与 `auto-recall.ts` 里对 `emotionFromSignal` / `emotionEventFromEpisode` / `emotionReappraisalFromEpisode` / `decayedIntensity` / `decayedStoredIntensity` / `isStoredEmotionExpired` 的引用已删净——心境只吃 `soul_emotions` 里 `phase='after'` 且未打 `mood_integrated_at` 的读数（`listSoulEmotionsForMood`），读完打标，失败不打标下轮重试。读数按原值落库、按原值参与聚合，代码不再按半衰期把它判死。
 
-**仍在仓库、但零生产调用**：24 模板枚举、`pickTemplate*` 优先序栈、`appraiseEmotion`（生产调用 0）、`scoreAffect` 词表打分、`episodeAppraisalRaw` 的语域向量、`emotionEventFromEpisode` 本体。它们此刻由 `soul-episode` / `soul-emotion` 那批用例保活，断言的是旧引擎的形状（24 标签语料、A9 害羞短句）。定性要清楚：**有测试的死代码，不是会被走到的分支**；随新引擎用例补齐后一并退役（ADR-0032 迁移表第 2 项）。
+**规则链已退场（2026-12-07，ADR-0032 §退场清单）**：24 模板枚举、`pickTemplate*` 优先序栈、`appraiseEmotion`、`applyAppraisalConsistency`、`appraisalFromEpisode`、`emotionFromSignal`、`scoreAffect` 词表打分、`episodeAppraisalRaw`/`episodeAppraisal`、`emotionEventFromEpisode`、`emotionReappraisalFromEpisode`、`reappraisalDiffers`、`decayedStoredIntensity`、`isStoredEmotionExpired`、`templateHalfLifeHours`、`rankLabelsByPad`/`padTriple`、`EMOTION_LABELS`/`EMOTION_PAD_NEAR_MAX`、`emotion-behavior.ts`（`moodWordFor`/`behaviorFromMood`）、`turn-state` 的 `flags` 八字段——全部从仓库删除，只断言旧引擎形状的用例一并改写成新口径。
+
+判据不是「有没有测试」，是**生产入口能不能走到它**：测试不是消费者。一个符号若只被测试引用，它就是死代码或未完成的半成品；两条出路只有「接进一条真的会被读到的下游」或「删掉」，不留第三种。（`emotion-rules-chain-retired.test.ts` 把这条判据钉成回归。）
 
 **该留的**：`soul_emotions` 表、`episodeRepaired`（承诺链语义，不是情绪）、`renderMoodLine` 与 `baselineToneOf`（召回行与手记，不进注入面）、`integrateMood` 里的 `decayedIntensity`（聚合权重，不是给单条读数判死）、`/v3/soul/emotions` 读侧的展示衰减。
 
-**心境**：基线慢速 EMA（`BASELINE_EMA_ALPHA=0.02`）**+ 向中立收缩**（`MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS=504`，21 天半衰期，现值与基线同乘、只作用于效价轴；R39 V27-11，见 §5.56）；心境不再写进注入面（ADR-0032 E3：`turn-state-assembler.ts` 的 `behavior.mood` 行已删），只进 `state.flags` 与召回行；「底子」四档（阈值 0.10 / 0.25 / 0.45，见 `emotion.ts` 的 `baselineToneOf`；Round28 R28-13 由三档改成四档）随 `renderMoodLine` 一起只服务召回。**四档只表达「与基线比」；|valence| ≥ `MOOD_TONE_LEVEL_MIN`（0.3）时 calm 档不再自称「平静」**，改写「底子稳在偏低/偏高的位置」（R34-8，r6a2 实测 v=bv=−0.55 旧实现输出「底子平静」）。`pickCurrentEmotion` 全过期则四列写 null，不挂陈年原因。
+**心境**：基线慢速 EMA（`BASELINE_EMA_ALPHA=0.02`）**+ 向中立收缩**（`MOOD_NEUTRAL_HEAL_HALF_LIFE_HOURS=504`，21 天半衰期，现值与基线同乘、只作用于效价轴；R39 V27-11，见 §5.56）；心境不再写进注入面（ADR-0032 E3：`turn-state-assembler.ts` 的 `behavior.mood` 行已删，`flags` 八字段一并退场），数值只留在 `state.mood` 这一诊断字段与召回行；「底子」四档（阈值 0.10 / 0.25 / 0.45，见 `emotion.ts` 的 `baselineToneOf`；Round28 R28-13 由三档改成四档）随 `renderMoodLine` 一起只服务召回。**四档只表达「与基线比」；|valence| ≥ `MOOD_TONE_LEVEL_MIN`（0.3）时 calm 档不再自称「平静」**，改写「底子稳在偏低/偏高的位置」（R34-8，r6a2 实测 v=bv=−0.55 旧实现输出「底子平静」）。`pickCurrentEmotion` 全过期则四列写 null，不挂陈年原因。
 
 **承诺**：`factsFromEpisode` 的 promise 事实（对象锚必填、`这件事` 除外）→ `settlePromises`（kept 需 repair 且不早于 fail；broken 需「没守住」+ 我承认）→ `upsertSoulPromise` / `transitionSoulPromise(source=evidence)`；核对只覆盖事件史（LLM 改写句无对象锚，是写下来的边界）。
 
@@ -2512,7 +2514,7 @@ S10 的重复率口径同期修正为 `layer + (meta.person.key ?? meta.object ?
 | 性格（identity / values / 反应规则） | 事件驱动，天级 | 稳定段 identity；无硬锚时末尾锚回填 1–2 行 | 同上 | 反应规则由 `reactionLinesFromEpisodes` 从 episode 聚合，族成立要跨会话 ≥2 次，本来就不会逐轮变 |
 | 说话（语体 / 逐字原话 / 六轴行为句） | 慢；但被预算挤掉时要兜底 | 稳定段 identity；被挤掉时末尾锚补第一行 | 同上 | 读法第二行断言「说话方式必须遵守」，锚里必须真的有一条，否则是空头承诺 |
 | 我们（称呼 / 相处 / 约定 / 关系四轴） | 关系变了就变 | **当前（`CARD_V13_BUDGET_ENFORCED = false`）进稳定段 identity**；闸门打开时退回「只在 `card.text`」 | 会话绑定 agent 时取一次 | 2026-11-23 实测更正：`identityKeys`（`card-v13.ts:1805-1809`）在总闸关闭时取 `CARD_V13_BLOCK_ORDER` 全量再滤掉 `now`，所以 us 与「记得」「最近的变化」都已在身份段里；活卡 `coverage.omittedKeys` 只剩 `["now"]`、warnings 无 `us_not_injected`（该警告 :1815-1819 只在 us 有正文且不在 identityKeys 时才喊）。把闸门改回 true 则退回五块、us 重新变回不可见并逐次自陈 |
-| 现在（心境 / 情绪对象） | 每轮 | **只走每轮尾巴 `GET /v3/soul/turn`** | 每轮现取，不冻结 | A5：同一份心境曾被注入三次（稳定段 + 末尾锚 + 尾巴），前两份冻结 6h，长会话里与尾巴当场矛盾 |
+| 现在（心境 / 情绪对象） | 每轮 | **只走每轮 `sections.emotion`（`POST /v3/soul/turn`）** | 每轮现取，不冻结 | A5：同一份心境曾被注入三次（稳定段 + 末尾锚 + 尾巴），前两份冻结 6h，长会话里与尾巴当场矛盾 |
 | 记得（自我承诺） | 声明，几个月 | 稳定段 identity | 同第一眼 | 2026-11-23 去报表化（G1）：校准统计整体迁到尾巴，卡里只留承诺 |
 | 边界（boundary 原句 + 红线） | 声明，几个月 | 稳定段 identity + 末尾锚（红线前 2 条） | 同上 | 红线 `protectedTail` 永不被裁 |
 | 最近的变化（叙事） | 月级 | 稳定段 identity | 同上 | 与生活块同一通路 |
@@ -2536,7 +2538,7 @@ S10 的重复率口径同期修正为 `layer + (meta.person.key ?? meta.object ?
 
 - 稳定段两 section：`tdb-agemem:persona-identity`（读法常量 + 八个不常变的块）与 `tdb-agemem:persona-anchor`（名字 + 红线 + 六轴行为句，调用方尾部 order）。会话绑定 agent 时取一次并冻结，同一会话不重取——目的是保住 provider 前缀 KV cache。
 - 每轮尾巴 `<soul-feeling>`：心境一行 + 未完的事 ≤3 + 校准句，上限 400 字（`PERSONA_TURN_MAX_CHARS`）。append-only，两级去重（同 turn 一次 + 近 3 轮同文本）。
-- 独立动态段：关系、目标、边界、优先级与离散 flags（`tone` / `initiative` / `repairFirst` / `evidenceStrict` / `disclosure` / `uncertainty` / `goalReminder`）。
+- 独立动态段：关系与目标压成一句处境（≤120 字，`assembleTurnState` 的 `dynamicText`）；情绪另走 `sections.emotion`（≤240 字，自评读数逐字渲染）。离散 flags（`tone` / `initiative` / …）已随 ADR-0032 退场：算完即弃的量不配占注入面。
 
 **换卡判据是版本，不是卡龄。** `refreshIfStale`（`dsh-plugin/src/persona-card.ts:808-826`）先问 `GET /v3/soul/card/meta`：版本相同直接返回、不换卡；版本不同才重新绑定；探不到版本时才回落到 `PERSONA_REFRESH_MS = 6h` 的卡龄兜底。调用点在 `dsh-plugin/src/index.ts:1839`（每轮 `fetchBlock` 开头，失败保留冻结文本、不阻断本轮）。
 

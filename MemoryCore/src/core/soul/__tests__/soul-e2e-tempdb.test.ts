@@ -10,8 +10,7 @@ import path from "node:path";
 import { VectorStore } from "../../store/sqlite.js";
 import type { L0Record } from "../../store/types.js";
 import { runSoulMaintenance } from "../worker.js";
-import { emotionEventFromEpisode, emotionObjectForEpisode } from "../episode.js";
-import { resolveSoulConfig } from "../types.js";
+import { emotionObjectForEpisode } from "../episode.js";
 
 const T = { teamId: "t-e2e", userId: "u-e2e", agentId: "a-e2e" };
 const NOW = "2026-11-05T12:00:00.000Z";
@@ -73,14 +72,11 @@ describe("端到端：临时库跑一轮维护，长出被错怪的委屈与关�
       });
       expect(report.episodes?.mined ?? 0).toBeGreaterThanOrEqual(2);
 
-      const cfg = resolveSoulConfig({});
       const eps = await store.listSoulEpisodes(T, { since: "2026-10-01T00:00:00.000Z", limit: 50 });
-      const labels = eps.map((e) => emotionEventFromEpisode(e, cfg).label);
-      expect(labels).toContain("委屈");
-      const wronged = eps.find((e) => emotionEventFromEpisode(e, cfg).label === "委屈");
-      // 洗清发生在「我对这条追责的回复」上（outcome），不是上一轮那句；上一轮的表态不能拿来
-      // 判定这一轮是不是被错怪（2026-11-06 修：此前 u2 因 a1 的举证被误判成委屈）。
-      expect(wronged?.outcome ?? "").toContain("不是我造成的");
+      // 「委屈」这个结论现在由 LLM 自评给出（ADR-0031）；事件层要保证的是洗清事实落在 outcome 上。
+      // 洗清发生在「我对这条追责的回复」上，不是上一轮那句表态（2026-11-06 修）。
+      const wronged = eps.find((e) => (e.outcome ?? "").includes("不是我造成的"));
+      expect(wronged).toBeTruthy();
 
       const items = await store.listSoulPersona(T);
       const rel = items.filter((i) => i.layer === "relationship").map((i) => i.text);

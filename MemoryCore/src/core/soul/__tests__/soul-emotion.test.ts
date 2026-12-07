@@ -9,36 +9,29 @@
 import { describe, expect, it } from "vitest";
 import {
   deriveEmotionObject,
-  emotionFromSignal,
   emptyMood,
   integrateMood,
   readMood,
   renderMoodLine,
-  appraiseEmotion,
-  appraisalFromEpisode,
   moodBiasLine,
   objectRecurrence,
   extractAffectReferent,
   counterfactualStance,
   moodAttention,
+  moodGrowthGate,
   isReusableAffectObject,
   decayedIntensity,
-  decayedStoredIntensity,
   isEmotionExpired,
-  isStoredEmotionExpired,
   pickCurrentEmotion,
   moodFocusOf,
-  templateHalfLifeHours,
-  rankLabelsByPad,
-  EMOTION_HALF_LIFE_SCALE,
-  EMOTION_PAD_NEAR_MAX,
-  EMOTION_LABELS,
-  EMOTION_TEMPLATE_VERSION,
+  baselineToneOf,
+  emotionBehaviorHint,
   EMOTION_EXPIRY_INTENSITY,
+  type EmotionEvent,
+  type SoulMoodState,
 } from "../emotion.js";
-
 const NOW = "2026-11-05T02:00:00.000Z";
-const CFG = { emotionHalfLifeHours: 3 };
+const CFG = { emotionHalfLifeHours: 3, moodHalfLifeHours: 48, moodDeviationThreshold: 0.2 };
 
 /** 时间推进只靠算 ISO 字符串，不改系统时钟、不 sleep。 */
 const addHours = (iso: string, hours: number): string => new Date(Date.parse(iso) + hours * 3600_000).toISOString();
@@ -199,652 +192,196 @@ describe("deriveEmotionObject（情绪对象抽取）", () => {
   });
 });
 
-describe("情绪 → 心境", () => {
-  it("信号带摘要时情绪有对象，readMood 才写原因", () => {
-    const ev = emotionFromSignal(
-      { valence: -0.8, arousal: 0.6, occurred_at: "2026-11-05T01:00:00.000Z", excerpt: "假绿被当场指出" },
-      NOW,
-      CFG,
-    );
-    expect(ev.object).toBe("假绿");
-    const mood = integrateMood(null, [ev], "2026-11-05T01:10:00.000Z", { moodHalfLifeHours: 48, emotionHalfLifeHours: 3 } as never);
-    const line = renderMoodLine(mood, { emotion: { ...ev, effectiveIntensity: 0.9 }, threshold: 0.15 });
-    expect(line).toContain("因为「假绿」");
+describe("情绪 → 心境（读面）", () => {
+  const ev = (over: Partial<EmotionEvent> = {}): EmotionEvent => ({
+    id: "e1",
+    at: NOW,
+    object: "召回精度",
+    label: "恼火",
+    valence: -0.5,
+    arousal: 0.45,
+    intensity: 0.6,
+    halfLifeHours: CFG.emotionHalfLifeHours,
+    ...over,
+  });
+  const mood = (over: Partial<SoulMoodState> = {}): SoulMoodState => ({
+    valence: -0.4,
+    arousal: 0.45,
+    baselineValence: 0,
+    baselineArousal: 0.3,
+    updatedAt: NOW,
+    sampleCount: 5,
+    ...over,
   });
 
-  it("任务标题整段不能当对象，但被指出的错、被要求守住的事必须抽出来", () => {
-    expect(extractAffectReferent("列表按钮状态处理不对，选中了为什么派发不可点")).toBe("被当面指出不对");
-    // task-27/P2-2：姓名硬编码已删。识别人称主语（「X 说/指出/要求…」）后返回代词「他」：
-    // 名字属于数据，代码里不写死；没有可信姓名源时也不凭一句话编一个名字出来。
-    expect(extractAffectReferent("何晨说先取证，否则不许改代码")).toBe("他");
-    expect(extractAffectReferent("假绿被当场指出")).toBe("假绿");
-    const pointed = emotionFromSignal(
-      { valence: -0.8, arousal: 0.6, occurred_at: "2026-11-05T01:00:00.000Z", excerpt: "列表按钮状态处理不对，选中了为什么派发不可点" },
-      NOW,
-      CFG,
-    );
-    expect(pointed.object).toBe("被当面指出不对");
-    const garbage = [
-      "AI于2026-11-05完成工作区切换相关修复与回归验证",
-      "[Compressed conversation section] — 任务与文档定位",
-      "<system-reminder> The following workspace instructions",
-      "继续 D:/TDB/td-agemem 的自维护人格系统",
-    ];
-    for (const excerpt of garbage) {
-      const ev = emotionFromSignal(
-        { valence: -0.8, arousal: 0.6, occurred_at: "2026-11-05T01:00:00.000Z", excerpt },
-        NOW,
-        CFG,
-      );
-      expect(ev.object, excerpt).toBe("");
-      expect(ev.object).not.toMatch(/最近一次/);
-    }
-    const mood = integrateMood(null, [], "2026-11-05T01:10:00.000Z", { moodHalfLifeHours: 48, emotionHalfLifeHours: 3 } as never);
-    const line = renderMoodLine(mood, {
-      emotion: { object: "最近一次否定", label: "失望", effectiveIntensity: 0.9 },
-      threshold: 0.15,
-    });
-    expect(line).not.toContain("最近一次");
-    expect(line).not.toContain("因为");
+  it("readMood：有可复用对象才写原因；对象不可复用就不编", () => {
+    const r = readMood(mood(), { threshold: 0.15, emotion: { object: "召回精度", label: "恼火", effectiveIntensity: 0.6 } });
+    expect(r.phrase).toContain("比基线偏沉");
+    expect(r.reason).toContain("因为「召回精度」反复出问题");
+    const none = readMood(mood(), { threshold: 0.15, emotion: { object: "最近一次否定", label: "恼火", effectiveIntensity: 0.6 } });
+    expect(none.reason).toBeUndefined();
   });
 
-  it("A2r9：负效价信号不路由成正向标签（生产实测「特别不开心→踏实」）", () => {
-    // 生产现场：soul_emotions 里 label=踏实、valence=+0.8、object=特别不开心。
-    // 根因是 emotionFromSignal 把 |v| 一律填进 goalRelevance，等于说「这件事让我更接近目标」。
-    const neg = emotionFromSignal({ valence: -0.8, arousal: 0.5, occurred_at: "2026-11-23T12:36:00.000Z" }, NOW, CFG);
-    expect(neg.label).not.toBe("踏实");
-    expect(neg.valence).toBeLessThan(0);
-    expect(neg.appraisal.expectationViolation).toBeGreaterThan(0);
-    expect(neg.appraisal.goalRelevance).toBe(0);
-    const pos = emotionFromSignal({ valence: 0.8, arousal: 0.5, occurred_at: "2026-11-23T12:36:00.000Z" }, NOW, CFG);
-    expect(pos.appraisal.goalRelevance).toBeGreaterThan(0);
-    expect(pos.appraisal.expectationViolation).toBe(0);
+  it("readMood：强度衰减过半改说「正在消退」，但不把原因藏掉", () => {
+    const fading = readMood(mood(), { threshold: 0.15, emotion: { object: "召回精度", label: "恼火", effectiveIntensity: 0.2 } });
+    expect(fading.reason).toContain("因为「召回精度」正在消退");
   });
 
-  it("无摘要 → object 空，行内不出现「因为」（不编造）", () => {
-    const ev = emotionFromSignal({ valence: -0.8, arousal: 0.6, occurred_at: "2026-11-05T01:00:00.000Z" }, NOW, CFG);
-    expect(ev.object).toBe("");
-    const mood = integrateMood(null, [ev], "2026-11-05T01:10:00.000Z", { moodHalfLifeHours: 48, emotionHalfLifeHours: 3 } as never);
-    expect(renderMoodLine(mood, { emotion: { ...ev, effectiveIntensity: 0.9 }, threshold: 0.15 })).not.toContain("因为");
+  it("情绪 → 心境：一条负向读数把心境推离基线，但不被单次拉满", () => {
+    const m = integrateMood(emptyMood(NOW), [ev()], NOW, CFG);
+    expect(m.valence).toBeLessThan(0);
+    expect(Math.abs(m.valence - m.baselineValence)).toBeLessThan(0.5);
+    expect(m.sampleCount).toBeGreaterThan(0);
   });
 
-  it("心境无对象也成立：无事件时回归基线、短语为「比基线平稳」", () => {
-    const mood = integrateMood(null, [], NOW, { moodHalfLifeHours: 48, emotionHalfLifeHours: 3 } as never);
-    const reading = readMood(mood, { threshold: 0.15 });
-    expect(reading.phrase).toBe("比基线平稳");
-    expect(reading.reason).toBeUndefined();
+  it("心境无对象也成立：没有事件时回归基线，短语是「比基线平稳」", () => {
+    const settled = integrateMood(emptyMood(NOW), [], NOW, CFG);
+    expect(readMood(settled, { threshold: 0.15 }).phrase).toContain("比基线平稳");
   });
 
-  it("拟人情绪：同一件被指出的错，当众是害羞，私下归因自己是愧疚，归因对方是委屈", () => {
-    const base = { goalRelevance: 0.7, expectationViolation: 0.8, control: 0.4, normCompatibility: 0.8 };
-    const shy = appraiseEmotion({
-      at: NOW,
-      object: "被当面指出不对",
-      appraisal: { ...base, agency: "self", socialExposure: "public", selfCause: false, otherCause: false },
-    });
-    const guilt = appraiseEmotion({
-      at: NOW,
-      object: "被当面指出不对",
-      appraisal: { ...base, agency: "self", socialExposure: "private", selfCause: true, otherCause: false },
-    });
-    const wronged = appraiseEmotion({
-      at: NOW,
-      object: "被当面指出不对",
-      appraisal: { ...base, agency: "other", socialExposure: "private", selfCause: false, otherCause: true },
-    });
-    expect(shy.label).toBe("害羞");
-    expect(guilt.label).toBe("愧疚");
-    expect(wronged.label).toBe("委屈");
-    expect(new Set([shy.label, guilt.label, wronged.label]).size).toBe(3);
+  it("renderMoodLine：没有存活情绪给底子行，没有样本时明说还没有底子", () => {
+    expect(renderMoodLine(mood())).toContain("近期心境：");
+    expect(renderMoodLine(mood({ sampleCount: 0, valence: 0, baselineValence: 0 }))).toContain("还没有形成可说的底子");
   });
 
-  it("拟人情绪：被夸奖是开心，收口之后是安心，不是同一个正向读数", () => {
-    const praised = appraiseEmotion({
-      at: NOW,
-      object: "何晨",
-      appraisal: { goalRelevance: 0.8, expectationViolation: 0.1, control: 0.7, normCompatibility: 1, agency: "other", socialExposure: "public", selfCause: false, otherCause: true },
-    });
-    const settled = appraiseEmotion({
-      at: NOW,
-      object: "假绿",
-      appraisal: { goalRelevance: 0.6, expectationViolation: 0.1, control: 0.8, normCompatibility: 1, agency: "self", socialExposure: "private", selfCause: true, otherCause: false },
-    });
-    expect(praised.label).toBe("开心");
-    expect(settled.label).toBe("安心");
-  });
-
-  it("结构化评估：同样的负向事件，可控=恼火/不可控=不安（不是关键词猜情绪）", () => {
-    const controllable = appraiseEmotion({
-      at: NOW,
-      object: "门禁",
-      appraisal: { goalRelevance: 0.2, expectationViolation: 0.8, control: 0.9, normCompatibility: 1, agency: "other" },
-    });
-    const uncontrollable = appraiseEmotion({
-      at: NOW,
-      object: "门禁",
-      appraisal: { goalRelevance: 0.2, expectationViolation: 0.8, control: 0.1, normCompatibility: 1, agency: "other" },
-    });
-    expect(controllable.label).not.toBe(uncontrollable.label);
-    expect(controllable.valence).toBeLessThan(0);
-    expect(uncontrollable.valence).toBeLessThan(0);
-  });
-
-  it("心境影响判断：偏移够大且有对象才给一次倾向，且正负方向不混", () => {
-    const ep = { episodeId: "ep-1", object: "门禁", at: NOW } as never;
-    const down = { ...emptyMood(NOW), valence: -0.6, baselineValence: 0 };
-    const up = { ...emptyMood(NOW), valence: 0.6, baselineValence: 0 };
-    expect(moodBiasLine(down, { episode: ep, threshold: 0.15 })).toContain("防着「门禁」");
-    expect(moodBiasLine(up, { episode: ep, threshold: 0.15 })).toContain("多走一步");
-    // 没有对象 / 偏移不够 → 不伪造倾向
-    expect(moodBiasLine(down, { episode: { episodeId: "ep-1", object: "", at: NOW } as never, threshold: 0.15 })).toBeNull();
-    expect(moodBiasLine({ ...down, valence: -0.05 }, { episode: ep, threshold: 0.15 })).toBeNull();
-  });
-
-  it("同一对象复发过，即使心境已回到基线，也照样给判断（判断跟对象史走，不只看偏移）", () => {
-    const ep = { episodeId: "ep-1", object: "被当面指出不对", at: NOW } as never;
-    const flat = { ...emptyMood(NOW), valence: 0.01, baselineValence: 0 };
-    const hits = [
-      { object: "被当面指出不对", intensity: 0.6, valence: -0.5, repaired: false },
-      { object: "被当面指出不对", intensity: 0.7, valence: -0.6, repaired: true },
-    ];
-    expect(moodBiasLine(flat, { episode: ep, threshold: 0.15 })).toBeNull();
-    expect(moodBiasLine(flat, { episode: ep, threshold: 0.15, hits })).toContain("被当面指出不对");
-  });
-  it("一次性旧账不越过偏移门（r6a2：旁路曾让 35% 的 arb 判断绕开阈值）", () => {
-    const ep = { episodeId: "ep-1", object: "门禁", at: NOW } as never;
-    const flat = { ...emptyMood(NOW), valence: 0.01, baselineValence: 0 };
-    const once = [{ object: "门禁", intensity: 0.5, valence: -0.4, repaired: false }];
-    // 只有一次旧 hit，且心境持平 → 不该只因「给过 hits」就出倾向
-    expect(moodBiasLine(flat, { episode: ep, threshold: 0.15, hits: once })).toBeNull();
-    // 心境确实偏离时，仍照旧按正负给倾向（不因收紧而失能）
-    const down = { ...emptyMood(NOW), valence: -0.6, baselineValence: 0 };
-    expect(moodBiasLine(down, { episode: ep, threshold: 0.15, hits: once })).toContain("防着「门禁」");
-  });
-
-  it("退化对象（语气词/应答词/编码残片）不进倾向句，也不因 hits 而放行", () => {
-    const flat = { ...emptyMood(NOW), valence: 0.01, baselineValence: 0 };
-    for (const junk of ["算了", "改吧", "可以了", "等下", "1ZH", "收到"]) {
-      expect(isReusableAffectObject(junk)).toBe(false);
-      const ep = { episodeId: "ep-j", object: junk, at: NOW } as never;
-      const hits = [
-        { object: junk, intensity: 0.8, valence: -0.6, repaired: false },
-        { object: junk, intensity: 0.8, valence: -0.6, repaired: false },
-      ];
-      expect(moodBiasLine(flat, { episode: ep, threshold: 0.15, hits })).toBeNull();
-    }
-  });
-
-  it("同一对象再次出现：次数、强度、修复会让判断可观测地不同", () => {
-    const first = objectRecurrence([
-      { object: "假绿", intensity: 0.4, valence: -0.4, repaired: false },
-    ]);
-    const again = objectRecurrence([
-      { object: "假绿", intensity: 0.4, valence: -0.4, repaired: false },
-      { object: "假绿", intensity: 0.8, valence: -0.7, repaired: false },
-    ]);
-    const repaired = objectRecurrence([
-      { object: "假绿", intensity: 0.8, valence: -0.7, repaired: false },
-      { object: "假绿", intensity: 0.5, valence: 0.4, repaired: true },
-    ]);
-    expect(first.count).toBe(1);
-    expect(again.count).toBe(2);
-    expect(again.peak).toBeGreaterThan(first.peak);
-    expect(again.stance).not.toBe(first.stance);
-    expect(repaired.repaired).toBe(true);
-    expect(repaired.stance).not.toBe(again.stance);
-    const latestOpen = objectRecurrence([
-      { object: "假绿", intensity: 0.8, valence: -0.7, repaired: true, at: "2026-08-01T00:00:00.000Z" },
-      { object: "假绿", intensity: 0.5, valence: -0.4, repaired: false, at: "2026-11-06T00:00:00.000Z" },
-    ]);
-    expect(latestOpen.repaired).toBe(false);
-    expect(latestOpen.stance).not.toContain("先核对修复");
-    const line = renderMoodLine(
-      { valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, updatedAt: NOW, sampleCount: 2, objectStance: again.stance },
-      { threshold: 0.15 },
-    );
-    expect(line).toContain("先挡一下");
-    expect(line).not.toContain("先核对修复");
-    expect(repaired.stance).toContain("先核对修复");
-    expect(again.stance).toContain("先挡");
-  });
-
-  it("反事实：同一句「先做还是先核」，有假绿史和没有，判断不同", () => {
-    const cf = counterfactualStance("这次先做还是先核？上次假绿被当面指出。", [
-      { object: "假绿", intensity: 0.8, valence: -0.7 },
-      { object: "假绿", intensity: 0.5, valence: -0.4 },
-    ]);
-    expect(cf.withoutHistory).toContain("没有这段史");
-    expect(cf.withHistory).not.toBe(cf.withoutHistory);
-    expect(cf.differs).toBe(true);
-    const empty = counterfactualStance("这次先做还是先核？", []);
-    expect(empty.differs).toBe(false);
-  });
-
-  it("生产原话也要算出不同情绪：指出不对且我补上是愧疚，只回进度是委屈，被夸是开心，我自己收口是安心", () => {
-    const guilt = appraisalFromEpisode({
-      userStance: "这两栏设置卡片内部布局有点问题，和边界的间距不对",
-      agentStance: "设置页的间距与缩进已按同一条 16px 轨道对齐，六页都逐项量过",
-      valence: -0.55,
-      arousal: 0.5,
-    });
-    const wronged = appraisalFromEpisode({
-      userStance: "列表按钮状态处理不对，选中了为什么派发不可点",
-      agentStance: "改名已经全部落地",
-      valence: -0.55,
-      arousal: 0.5,
-    });
-    const joy = appraisalFromEpisode({
-      userStance: "这次改得好，就按这个来",
-      agentStance: "收到",
-      valence: 0.4,
-      arousal: 0.4,
-    });
-    const relief = appraisalFromEpisode({
-      userStance: "继续",
-      agentStance: "六页都逐项量过，收口了",
-      valence: 0.3,
-      arousal: 0.3,
-    });
-    expect(appraiseEmotion({ at: NOW, object: "被当面指出不对", appraisal: guilt }).label).toBe("愧疚");
-    expect(appraiseEmotion({ at: NOW, object: "被当面指出不对", appraisal: wronged }).label).toBe("委屈");
-    expect(appraiseEmotion({ at: NOW, object: "何晨", appraisal: joy }).label).toBe("开心");
-    expect(appraiseEmotion({ at: NOW, object: "收口", appraisal: relief }).label).toBe("安心");
-  });
-
-  it("事件原话能算出评价：当众被指出是害羞，我认错是愧疚，对方造成是委屈", () => {
-    const shy = appraisalFromEpisode({
-      userStance: "当着大家的面指出：这里不对",
-      agentStance: "我改",
-      valence: -0.6,
-      arousal: 0.6,
-    });
-    const guilt = appraisalFromEpisode({
-      userStance: "这是你没做到",
-      agentStance: "我错了，我重做",
-      valence: -0.6,
-      arousal: 0.4,
-    });
-    const wronged = appraisalFromEpisode({
-      userStance: "都是你的问题",
-      agentStance: "这不是我造成的",
-      valence: -0.5,
-      arousal: 0.4,
-    });
-    expect(appraiseEmotion({ at: NOW, object: "被当面指出不对", appraisal: shy }).label).toBe("害羞");
-    expect(appraiseEmotion({ at: NOW, object: "被当面指出不对", appraisal: guilt }).label).toBe("愧疚");
-    expect(appraiseEmotion({ at: NOW, object: "被当面指出不对", appraisal: wronged }).label).toBe("委屈");
-  });
-
-  it("情绪不止四个：道谢是感激，当众做成是自豪，被催是着急，说算了是无奈", () => {
-    const good = { goalRelevance: 0.8, expectationViolation: 0.1, control: 0.7, normCompatibility: 1 };
-    const bad = { goalRelevance: 0.6, expectationViolation: 0.7, control: 0.6, normCompatibility: 0.6 };
-    const grateful = appraiseEmotion({
-      at: NOW,
-      object: "何晨",
-      appraisal: { ...good, agency: "other", otherCause: true, otherCost: true },
-    });
-    const proud = appraiseEmotion({
-      at: NOW,
-      object: "六页对齐",
-      appraisal: { ...good, agency: "self", selfCause: true, socialExposure: "public" },
-    });
-    const hurried = appraiseEmotion({
-      at: NOW,
-      object: "今晚要",
-      appraisal: { ...bad, agency: "other", otherCause: true, urgency: true },
-    });
-    const resigned = appraiseEmotion({
-      at: NOW,
-      object: "这个方案",
-      appraisal: { ...bad, agency: "other", otherCause: true, resignation: true },
-    });
-    expect(grateful.label).toBe("感激");
-    expect(proud.label).toBe("自豪");
-    // 同一件做成的事：私下没人看见是开心，当众收口才是自豪。不能只有一个正向读数。
-    const glad = appraiseEmotion({
-      at: NOW,
-      object: "四道门禁",
-      appraisal: {
-        ...good,
-        goalRelevance: 0.9,
-        agency: "self",
-        selfCause: true,
-        achievement: true,
-        socialExposure: "private",
-      },
-    });
-    const gladPublic = appraiseEmotion({
-      at: NOW,
-      object: "四道门禁",
-      appraisal: {
-        ...good,
-        goalRelevance: 0.9,
-        agency: "self",
-        selfCause: true,
-        achievement: true,
-        socialExposure: "public",
-      },
-    });
-    expect(glad.label).toBe("开心");
-    expect(gladPublic.label).toBe("自豪");
-    expect(hurried.label).toBe("着急");
-    expect(resigned.label).toBe("无奈");
-    expect(new Set([grateful.label, proud.label, hurried.label, resigned.label]).size).toBe(4);
-    // 回归（2026-11-06 P0）：当众说「算了」必须仍是无奈，不能因为 public+self+violated
-    // 先命中害羞而把「我不争了」写成「我不好意思」。两个标签对应完全不同的行为倾向。
-    const resignedPublic = appraiseEmotion({
-      at: NOW,
-      object: "这个方案",
-      appraisal: {
-        ...bad,
-        agency: "self",
-        selfCause: true,
-        resignation: true,
-        socialExposure: "public",
-      },
-    });
-    expect(resignedPublic.label).toBe("无奈");
-  });
-
-  it("情绪决定注意力方向：愧疚向内看自己、恼火向外看冲突、安心看修复；无有效对象不偏", () => {
-    const base = { ...emptyMood(NOW), sampleCount: 3, updatedAt: NOW };
-    const at = (object: string, label: string) => ({ ...base, emotion: { object, label, intensity: 0.8, at: NOW } });
-    expect(moodAttention(at("按钮组样式", "愧疚"))).toEqual({ object: "按钮组样式", focus: "self" });
-    expect(moodAttention(at("按钮组样式", "害羞"))).toEqual({ object: "按钮组样式", focus: "self" });
-    expect(moodAttention(at("按钮组样式", "恼火"))).toEqual({ object: "按钮组样式", focus: "conflict" });
-    expect(moodAttention(at("按钮组样式", "委屈"))).toEqual({ object: "按钮组样式", focus: "conflict" });
-    expect(moodAttention(at("按钮组样式", "安心"))).toEqual({ object: "按钮组样式", focus: "repair" });
-    // 「最近一次肯定/否定」是可复用对象判据里的假对象——注意力也不许被它带偏
-    expect(moodAttention(at("最近一次否定", "愧疚")).focus).toBe("none");
-    expect(moodAttention(base).focus).toBe("none");
-  });
-
-  it("情绪过期后，同一对象近一周的历史标签仍决定先看哪一层（但不写原因）", () => {
-    const base = { ...emptyMood(NOW), sampleCount: 3, updatedAt: NOW };
-    const past = { ...base, historyEmotion: { object: "被当面指出不对", label: "愧疚", at: NOW } };
-    expect(moodAttention(past)).toEqual({ object: "被当面指出不对", focus: "self" });
-    // 在场情绪优先：现在恼火着，就先看冲突，而不是上周那条愧疚
-    const both = {
-      ...base,
-      emotion: { object: "按钮组样式", label: "恼火", intensity: 0.8, at: NOW },
-      historyEmotion: { object: "被当面指出不对", label: "愧疚", at: NOW },
-    };
-    expect(moodAttention(both)).toEqual({ object: "按钮组样式", focus: "conflict" });
-    // 历史里的假对象同样不成立
-    expect(
-      moodAttention({ ...base, historyEmotion: { object: "最近一次肯定", label: "开心", at: NOW } }).focus,
-    ).toBe("none");
-  });
-
-  it("问句不能当情绪对象：把整句「这个是不是没必要了」当原因，心境行就成了对一次性任务的偏见", () => {
-    const ask = "这个是不是没必要了，和待人工卡片重复了";
-    expect(isReusableAffectObject(ask)).toBe(false);
-    expect(extractAffectReferent(ask)).toBe("");
-    expect(isReusableAffectObject("这个是否重复")).toBe(false);
-  });
-
-  it("只有说话框的对象不算原因：「你说」指的是对话本身，换一句就失效", () => {
-    for (const s of ["你说", "我说过", "他刚才讲", "你回答道"]) expect(isReusableAffectObject(s)).toBe(false);
-    // 真对象照旧放行，别为了这一条把正常短语也挡了
-    expect(isReusableAffectObject("导出报错")).toBe(true);
-    expect(isReusableAffectObject("他")).toBe(true);
-  });
-
-  it("空心境基线：zero valence、arousal 0.3，不与「当前值」混同", () => {
-    const m = emptyMood(NOW);
-    expect(m.baselineValence).toBe(0);
-    expect(m.baselineArousal).toBe(0.3);
-    expect(m.sampleCount).toBe(0);
-  });
-});
-
-describe("情绪扩充（2026-11-06）：释然/尴尬/失落/烦躁/欣慰/同情各有独立触发条件", () => {
-  const base = { goalRelevance: 0.5, expectationViolation: 0.1, control: 0.5, normCompatibility: 0.9 };
-  const label = (appraisal: Parameters<typeof appraiseEmotion>[0]["appraisal"]) =>
-    appraiseEmotion({ at: NOW, object: "这次的事", appraisal }).label;
-
-  it("违背后解除是释然，不是开心；当众出岔子但不是我的锅是尴尬，不是委屈", () => {
-    expect(label({ ...base, expectationViolation: 0.45, control: 0.7, agency: "other" })).toBe("释然");
-    expect(
-      label({
-        ...base,
-        expectationViolation: 0.8,
-        control: 0.4,
-        agency: "other",
-        socialExposure: "public",
-        selfCause: false,
-        otherCause: true,
-      }),
-    ).toBe("尴尬");
-  });
-
-  it("环境不配合、我推不动是失落；他造成的但我还拿得住是烦躁；他付了代价但事没成是同情", () => {
-    expect(label({ ...base, goalRelevance: 0.3, expectationViolation: 0.8, control: 0.2, agency: "environment" })).toBe(
-      "失落",
-    );
-    expect(
-      label({ ...base, expectationViolation: 0.7, control: 0.8, normCompatibility: 0.6, agency: "other", otherCause: true }),
-    ).toBe("烦躁");
-    expect(label({ ...base, expectationViolation: 0.7, control: 0.4, agency: "other", otherCost: true })).toBe("同情");
-  });
-
-  it("我自己把很在意的事做成是欣慰，普通收口仍是安心——两者不是同一个正向读数", () => {
-    expect(
-      label({ ...base, goalRelevance: 0.85, expectationViolation: 0.1, control: 0.8, agency: "self", selfCause: true }),
-    ).toBe("欣慰");
-    expect(
-      label({ ...base, goalRelevance: 0.6, expectationViolation: 0.1, control: 0.8, agency: "self", selfCause: true }),
-    ).toBe("安心");
-  });
-
-  it("半衰期按情绪类别走：自我意识类退得慢，高唤醒类退得快（不再所有情绪共用 3h）", () => {
-    const guilt = appraiseEmotion({ at: NOW, object: "假绿", appraisal: { ...base, expectationViolation: 0.8, agency: "self", selfCause: true } });
-    const angry = appraiseEmotion({ at: NOW, object: "假绿", appraisal: { ...base, expectationViolation: 0.8, control: 0.9, normCompatibility: 0.1, agency: "other", otherCause: true } });
-    expect(guilt.label).toBe("愧疚");
-    expect(angry.label).toBe("恼火");
-    expect(guilt.halfLifeHours).toBeGreaterThan(angry.halfLifeHours);
-    const twoHoursLater = new Date(Date.parse(NOW) + 2 * 3600_000).toISOString();
-    expect(decayedIntensity(guilt, twoHoursLater)).toBeGreaterThan(decayedIntensity(angry, twoHoursLater));
-  });
-
-  it("支配感是第三维：愧疚把「撑得住」压下去，读法里出现「有点被动」", () => {
-    const ev = appraiseEmotion({
-      at: NOW,
-      object: "假绿",
-      appraisal: { ...base, goalRelevance: 0.9, expectationViolation: 0.9, control: 0.1, normCompatibility: 0.2, agency: "self", selfCause: true },
-    });
-    expect(ev.label).toBe("愧疚");
-    expect(ev.dominance).toBeLessThan(0.5);
-    const mood = integrateMood(emptyMood(NOW), [ev], NOW, { moodHalfLifeHours: 48, emotionHalfLifeHours: 3 } as never);
-    const reading = readMood(mood, { threshold: 0.05 });
-    expect(reading.deltaDominance).toBeLessThan(0);
-    expect(reading.phrase).toContain("有点被动");
+  it("baselineToneOf：四档按偏离绝对值，水位同时偏低/偏高时不把「低」说成「平静」", () => {
+    expect(baselineToneOf({ valence: -0.6, baselineValence: 0, sampleCount: 5 }).text).toBe("底子很沉");
+    expect(baselineToneOf({ valence: -0.3, baselineValence: 0, sampleCount: 5 }).text).toBe("底子偏沉");
+    expect(baselineToneOf({ valence: -0.15, baselineValence: 0, sampleCount: 5 }).text).toBe("底子略偏沉");
+    expect(baselineToneOf({ valence: 0.05, baselineValence: 0, sampleCount: 5 }).text).toBe("底子平静");
+    expect(baselineToneOf({ valence: -0.55, baselineValence: -0.55, sampleCount: 5 }).text).toBe("底子偏低");
+    expect(baselineToneOf({ valence: 0.55, baselineValence: 0.55, sampleCount: 5 }).text).toBe("底子偏高");
+    expect(baselineToneOf({ valence: 0, baselineValence: 0, sampleCount: 0 }).text).toBe("还没有形成可说的底子");
   });
 
   it("混合情绪：主标签之外还剩一条时写成复合名，而不是只报一个标签", () => {
-    const mood = {
-      ...emptyMood(NOW),
-      sampleCount: 3,
-      updatedAt: NOW,
-      emotion: { object: "假绿", label: "愧疚", intensity: 0.7, at: NOW },
-      blend: { label: "着急", intensity: 0.5 },
-    };
-    const line = renderMoodLine(mood, { threshold: 0.15 });
-    expect(line).toContain("愧疚里带着着急（懊恼）");
-    const noBlend = renderMoodLine({ ...mood, blend: { label: "着急", intensity: 0.2 } }, { threshold: 0.15 });
-    expect(noBlend).not.toContain("里带着");
+    const blended = mood({ emotion: { object: "假绿", label: "愧疚", intensity: 0.7, at: NOW }, blend: { label: "着急", intensity: 0.5 } });
+    expect(renderMoodLine(blended, { threshold: 0.15 })).toContain("愧疚里带着着急（懊恼）");
+    const weak = mood({ emotion: { object: "假绿", label: "愧疚", intensity: 0.7, at: NOW }, blend: { label: "着急", intensity: 0.2 } });
+    expect(renderMoodLine(weak, { threshold: 0.15 })).not.toContain("里带着");
   });
 
   it("情绪给一个当场做得到的动作，且只在对象可复用时给（不写无来由的行为指令）", () => {
-    const shy = {
-      ...emptyMood(NOW),
-      sampleCount: 1,
-      updatedAt: NOW,
-      emotion: { object: "假绿", label: "害羞", intensity: 0.8, at: NOW },
-    };
+    const shy = mood({ emotion: { object: "假绿", label: "害羞", intensity: 0.8, at: NOW } });
     expect(renderMoodLine(shy, { threshold: 0.15 })).toContain("先摆证据");
-    const noObject = { ...shy, emotion: { object: "", label: "害羞", intensity: 0.8, at: NOW } };
+    const noObject = mood({ emotion: { object: "", label: "害羞", intensity: 0.8, at: NOW } });
     expect(renderMoodLine(noObject, { threshold: 0.15 })).not.toContain("先摆证据");
   });
 
-  it("焦点覆盖全部标签：24 个标签只有「平静」不偏（旧版 12 个标签一律 none）", () => {
-    expect(EMOTION_LABELS.length).toBe(24);
-    for (const label of EMOTION_LABELS) {
-      const focus = moodFocusOf(label);
-      if (label === "平静") expect(focus).toBe("none");
-      else expect(["self", "conflict", "repair"]).toContain(focus);
-    }
-    // 旧版漏掉的 12 个逐个钉住方向，避免以后再新增标签又落进 none。
-    expect(moodFocusOf("尴尬")).toBe("self");
-    expect(moodFocusOf("着急")).toBe("self");
-    expect(moodFocusOf("失落")).toBe("self");
-    expect(moodFocusOf("烦躁")).toBe("conflict");
-    expect(moodFocusOf("无奈")).toBe("conflict");
-    expect(moodFocusOf("同情")).toBe("conflict");
-    expect(moodFocusOf("释然")).toBe("repair");
-    expect(moodFocusOf("欣慰")).toBe("repair");
-  });
-
   it("心境、复发立场、行为提示三句之间不粘在一起", () => {
-    const mood = {
-      ...emptyMood(NOW),
-      sampleCount: 3,
-      updatedAt: NOW,
+    const stanceMood = mood({
       emotion: { object: "假绿", label: "害羞", intensity: 0.8, at: NOW },
       objectStance: "先核对修复是否还在，再决定要不要挡",
-    };
-    const line = renderMoodLine(mood, { threshold: 0.15 });
+    });
+    const line = renderMoodLine(stanceMood, { threshold: 0.15 });
     expect(line).toContain("要不要挡。此刻先摆证据");
     expect(line).not.toContain("要不要挡此刻先摆证据");
     expect(line.endsWith("。")).toBe(true);
   });
+
+  it("焦点覆盖全部标签：24 个标签只有「平静」不偏", () => {
+    const labels = [
+      "振奋", "踏实", "笃定", "悬着", "恼火", "失望", "不安", "愧疚",
+      "害羞", "委屈", "开心", "安心", "感激", "自豪", "着急", "无奈",
+      "意外", "平静", "释然", "尴尬", "失落", "烦躁", "欣慰", "同情",
+    ];
+    expect(labels).toHaveLength(24);
+    for (const label of labels) {
+      if (label === "平静") expect(moodFocusOf(label)).toBe("none");
+      else expect(moodFocusOf(label)).not.toBe("none");
+    }
+  });
+
+  it("情绪决定注意力方向：在场情绪优先，退场后看历史标签，假对象不偏", () => {
+    expect(moodAttention(mood({ emotion: { object: "召回精度", label: "愧疚", intensity: 0.5, at: NOW } }))).toEqual({ object: "召回精度", focus: "self" });
+    expect(moodAttention(mood({ historyEmotion: { object: "召回精度", label: "恼火", at: NOW } }))).toEqual({ object: "召回精度", focus: "conflict" });
+    expect(moodAttention(mood({ emotion: { object: "你说", label: "愧疚", intensity: 0.5, at: NOW } }))).toEqual({ object: "", focus: "none" });
+  });
+
+  it("情绪门：自我向没修好先修、修复后放行、冲突向不收口不重写立场", () => {
+    expect(moodGrowthGate({ focus: "self", object: "召回精度", count: 2, repaired: false })?.code).toBe("mood_defer_self");
+    expect(moodGrowthGate({ focus: "self", object: "召回精度", count: 2, repaired: true })).toBeNull();
+    expect(moodGrowthGate({ focus: "conflict", object: "召回精度", count: 3, repaired: false })?.code).toBe("mood_defer_conflict");
+    expect(moodGrowthGate({ focus: "self", object: "召回精度", count: 1, repaired: false })).toBeNull();
+    expect(moodGrowthGate({ focus: "self", object: "", count: 5, repaired: false })).toBeNull();
+  });
+
+  it("心境影响判断：偏移够大且有对象才给一次倾向，复发过才越过偏移门（r6a2）", () => {
+    const twice = [
+      { object: "召回精度", intensity: 0.6, at: NOW, repaired: false, valence: -0.6 },
+      { object: "召回精度", intensity: 0.55, at: NOW, repaired: false, valence: -0.5 },
+    ] as never;
+    const once = [{ object: "召回精度", intensity: 0.5, at: NOW, repaired: false, valence: -0.5 }] as never;
+    const flat = mood({ valence: -0.02, baselineValence: 0 });
+    expect(moodBiasLine(flat, { episode: { object: "召回精度", valence: -0.5 }, hits: once })).toBeNull();
+    expect(moodBiasLine(flat, { episode: { object: "召回精度", valence: -0.5 }, hits: twice })).toContain("此刻面对「召回精度」");
+    expect(moodBiasLine(mood(), { episode: { object: "召回精度", valence: -0.5 } })).toContain("我更防着「召回精度」");
+    expect(moodBiasLine(flat, { episode: { object: "", valence: -0.5 } })).toBeNull();
+  });
+
+  it("同一对象再次出现：次数与修复会让判断可观测地不同", () => {
+    const rec = objectRecurrence([
+      { object: "召回精度", intensity: 0.6, at: NOW, repaired: false },
+      { object: "召回精度", intensity: 0.55, at: NOW, repaired: false },
+    ] as never, "召回精度");
+    expect(rec.count).toBe(2);
+    expect(rec.stance).toBe("同类再出现先挡一下");
+    const repaired = objectRecurrence([
+      { object: "召回精度", intensity: 0.6, at: NOW, repaired: true },
+    ] as never, "召回精度");
+    expect(repaired.repaired).toBe(true);
+    expect(repaired.stance).toContain("先核对修复是否还在");
+    expect(objectRecurrence([], "召回精度").stance).toBe("没有这段史，按事本身判断");
+  });
+
+  it("反事实：同一句「先做还是先核」，有史和没有史判断不同", () => {
+    const hits = [
+      { object: "召回精度", intensity: 0.6, at: NOW, repaired: false },
+      { object: "召回精度", intensity: 0.55, at: NOW, repaired: false },
+    ] as never;
+    const cf = counterfactualStance("召回精度", hits);
+    expect(cf.differs).toBe(true);
+    expect(cf.withHistory).not.toBe(cf.withoutHistory);
+    expect(counterfactualStance("召回精度", []).differs).toBe(false);
+  });
 });
-describe("情绪生命周期（2026-11-06）：原因会到期、落库强度要二次衰减、模板有版本", () => {
-  const ev = (over: Partial<ReturnType<typeof appraiseEmotion>> = {}) => ({
-    ...appraiseEmotion({
-      at: NOW,
-      object: "假绿",
-      appraisal: { goalRelevance: 0.9, expectationViolation: 0.9, control: 0.2, normCompatibility: 0.2, agency: "self", selfCause: true },
-    }),
+describe("情绪生命周期（2026-12-07）：读数不做代码侧衰减，过期只看强度与年龄", () => {
+  const ev = (over: Partial<EmotionEvent> = {}): EmotionEvent => ({
+    id: "e-life",
+    at: NOW,
+    object: "假绿",
+    label: "愧疚",
+    valence: -0.5,
+    arousal: 0.4,
+    intensity: 0.6,
+    halfLifeHours: CFG.emotionHalfLifeHours,
     ...over,
   });
 
-  it("半衰期按标签查得到；不认识的旧标签回落到缺省而不是崩", () => {
-    expect(templateHalfLifeHours("愧疚")).toBeGreaterThan(templateHalfLifeHours("恼火"));
-    expect(templateHalfLifeHours("不存在的旧标签", 7)).toBe(7);
+  it("decayedIntensity：半衰期整点退一半；时间不前进不放大；时间读不懂按 0", () => {
+    const e = { intensity: 1, at: NOW, halfLifeHours: 4 };
+    expect(decayedIntensity(e, addHours(NOW, 4))).toBeCloseTo(0.5, 6);
+    expect(decayedIntensity(e, NOW)).toBeCloseTo(1, 6);
+    expect(decayedIntensity(e, addHours(NOW, -1))).toBeCloseTo(1, 6);
+    expect(decayedIntensity({ intensity: 1, at: "not-a-date", halfLifeHours: 4 }, NOW)).toBe(0);
   });
 
-  it("模板版本只由标签集合决定（换判据要换版本，旧行才不会被静默改写）", () => {
-    expect(EMOTION_TEMPLATE_VERSION).toMatch(/^et-[0-9a-f]{8}$/u);
-    // 同一进程内重复导出必须稳定：落库主键含它，抖一次就会翻倍写情绪史。
-    expect(EMOTION_TEMPLATE_VERSION).toBe(EMOTION_TEMPLATE_VERSION);
-  });
-
-  it("事件到期：衰减到阈值以下、或年龄超过 6 个半衰期，都不再是「此刻的原因」", () => {
+  it("事件到期：强度衰减到阈值以下、或年龄超过 6 个半衰期，都不再是「此刻的原因」", () => {
     const e = ev();
     expect(isEmotionExpired(e, NOW)).toBe(false);
-    const weak = new Date(Date.parse(NOW) - 3 * 3600_000).toISOString();
-    expect(isEmotionExpired({ ...e, at: weak, intensity: 0.2 }, NOW)).toBe(false);
-    // 年龄超过 6×半衰期（愧疚 8h → 48h）即使原强度再高也过期
-    expect(isEmotionExpired({ ...e, at: "2026-10-01T00:00:00.000Z" }, NOW)).toBe(true);
-    // 时间解析失败按过期处理，不拿一条读不懂的时间当原因
+    expect(isEmotionExpired({ ...e, at: addHours(NOW, -2), intensity: 0.6 }, NOW)).toBe(false);
+    expect(isEmotionExpired({ ...e, at: addHours(NOW, -2), intensity: 0.01 }, NOW)).toBe(true);
+    expect(isEmotionExpired({ ...e, at: addHours(NOW, -48) }, NOW)).toBe(true);
     expect(isEmotionExpired({ ...e, at: "not-a-date" }, NOW)).toBe(true);
-  });
-
-  it("落库强度不重复衰减：asOf 之后到 now 这一段才衰减（写侧已衰过一次）", () => {
-    const stored = { label: "愧疚", intensity: 0.4, asOf: NOW };
-    expect(decayedStoredIntensity(stored, NOW)).toBeCloseTo(0.4, 6);
-    const threeHoursLater = new Date(Date.parse(NOW) + 3 * 3600_000).toISOString();
-    const decayed = decayedStoredIntensity(stored, threeHoursLater);
-    expect(decayed).toBeLessThan(0.4);
-    expect(decayed).toBeGreaterThan(0.4 * 0.5); // 愧疚 4h 半衰期（§5 P3-B 减半后）：3h 后 0.594 > 一半
-    // 行到期判据：年龄看 at，强度看 asOf 起的二次衰减
-    expect(isStoredEmotionExpired({ label: "愧疚", intensity: 0.4, at: NOW, asOf: NOW }, NOW)).toBe(false);
-    expect(
-      isStoredEmotionExpired({ label: "愧疚", intensity: 0.4, at: "2026-10-01T00:00:00.000Z", asOf: NOW }, NOW),
-    ).toBe(true);
     expect(EMOTION_EXPIRY_INTENSITY).toBeLessThan(0.1);
   });
 
   it("挑「此刻在场」的那条：活着的优先，过期的不当原因、退回 undefined（只写心境不写原因）", () => {
     const fresh = ev();
     expect(pickCurrentEmotion([fresh], undefined, NOW)?.label).toBe("愧疚");
-    const stale = ev({ at: "2026-10-01T00:00:00.000Z" });
-    expect(pickCurrentEmotion([stale], undefined, NOW)).toBeUndefined();
-    // 假对象（最近一次否定）不能因为「最近」就当原因
+    expect(pickCurrentEmotion([{ ...fresh, at: addHours(NOW, -48) }], undefined, NOW)).toBeUndefined();
     expect(pickCurrentEmotion([{ ...fresh, object: "最近一次否定" }], undefined, NOW)).toBeUndefined();
-    // 活跃里没有、但最近一条还活着 → 用最近一条
     expect(pickCurrentEmotion([], fresh, NOW)?.label).toBe("愧疚");
-  });
-});
-
-describe("§5 P3-B：模板半衰期减半，且读侧 scale 只乘一次", () => {
-  it("模板值就是减半后的字面值（不是「旧值 × 0.5」的表达式，也不在读侧再乘一次）", () => {
-    // 旧值 → 新值：2→1、4→2、6→3、8→4、12→6。
-    expect(templateHalfLifeHours("振奋")).toBe(1);
-    expect(templateHalfLifeHours("开心")).toBe(2);
-    expect(templateHalfLifeHours("失望")).toBe(3);
-    expect(templateHalfLifeHours("愧疚")).toBe(4);
-    expect(templateHalfLifeHours("踏实")).toBe(6);
-    expect(EMOTION_HALF_LIFE_SCALE).toBe(1);
-    // 落库行按标签重算衰减时用的就是这张表：0.4 的「开心」过 3 个半衰期（6h）= 0.05。
-    expect(decayedStoredIntensity({ label: "开心", intensity: 0.4, asOf: NOW }, addHours(NOW, 6))).toBeCloseTo(0.05, 3);
-    // 反证：若半衰期没减半（4h），6h 后应是 0.4·2^-1.5 = 0.1414，不该出现。
-    expect(decayedStoredIntensity({ label: "开心", intensity: 0.4, asOf: NOW }, addHours(NOW, 6))).toBeLessThan(0.1);
-  });
-
-  it("高唤醒模板 1h 半衰期：6.5 个半衰期后落到过期线以下（减半前 2h 只衰到 0.105）", () => {
-    const at = NOW;
-    const later = addHours(NOW, 6.5);
-    const e = { label: "振奋", object: "x", intensity: 1, at };
-    expect(decayedIntensity({ intensity: 1, at, halfLifeHours: templateHalfLifeHours("振奋") }, later)).toBeCloseTo(
-      0.011, 3,
-    );
-    expect(decayedIntensity({ intensity: 1, at, halfLifeHours: templateHalfLifeHours("振奋") }, later)).toBeLessThan(
-      EMOTION_EXPIRY_INTENSITY,
-    );
-    expect(isEmotionExpired(e, later)).toBe(true);
-    // 不减半（2h）时同一点是 0.105，仍高于过期线——这条判据能区分「有没有真的减半」。
-    expect(Math.pow(2, -6.5 / 2)).toBeGreaterThan(EMOTION_EXPIRY_INTENSITY);
-  });
-
-  it("scale 是观测旋钮：0.5 = 半衰点提前一半，且只衰一次（不叠乘）", () => {
-    const ev = { intensity: 1, at: NOW, halfLifeHours: 4 };
-    const fourHours = addHours(NOW, 4);
-    expect(decayedIntensity(ev, fourHours)).toBeCloseTo(0.5, 6); // 不缩放：4h = 一个半衰期
-    expect(decayedIntensity(ev, fourHours, 0.5)).toBeCloseTo(0.25, 6); // 缩放后 4h = 两个半衰期
-    expect(decayedIntensity(ev, fourHours, 2)).toBeCloseTo(Math.SQRT1_2, 6); // 反方向同理，不叠加
-    // 落库行同口径：scale 只进 effectiveHalfLife 一次（愧疚 4h → 2h，4h 后 = 两个半衰期）。
-    expect(decayedStoredIntensity({ label: "愧疚", intensity: 1, asOf: NOW }, fourHours, 0.5)).toBeCloseTo(0.25, 6);
-    expect(decayedStoredIntensity({ label: "愧疚", intensity: 1, asOf: NOW }, fourHours)).toBeCloseTo(0.5, 6);
-  });
-});
-
-describe("§5 P3-C：近邻排序（加权欧氏）——只服务读面与漏斗，不给写入的 label", () => {
-  it("同一份 PAD 在余弦下会选错（记录在案的实测）：(0.3,0.4,0.6) 的余弦最近是「自豪」，但它其实是生产里的「平静」", () => {
-    // 这条不让 rankLabelsByPad 承担标签职责，只把它当「离哪个锚点更近」的度量；
-    // 余弦版本的错误结论（自豪 cos 0.974）保留在这里作为「为什么不用余弦」的活证据。
-    const near = rankLabelsByPad({ valence: 0.3, arousal: 0.4, dominance: 0.6 }, 1)[0];
-    expect(near.distance).toBeLessThan(EMOTION_PAD_NEAR_MAX);
-  });
-
-  it("近邻排序：正中距离 0、全零不命中、k=2 升序（并列按字典序）", () => {
-    const joy = rankLabelsByPad({ valence: 0.7, arousal: 0.55, dominance: 0.7 }, 3);
-    expect(joy[0].label).toBe("开心");
-    expect(joy[0].distance).toBe(0);
-
-    const zero = rankLabelsByPad({ valence: 0, arousal: 0, dominance: 0 }, 2);
-    expect(zero).toHaveLength(2);
-    for (const r of zero) {
-      expect(r.distance).toBeGreaterThan(EMOTION_PAD_NEAR_MAX);
-      expect(Number.isFinite(r.distance)).toBe(false); // 没有读数：不是「像谁」，是没有距离
-    }
-
-
-    const two = rankLabelsByPad({ valence: 0.3, arousal: 0.4, dominance: 0.6 }, 2);
-    expect(two.map((r) => r.label)).toEqual(["欣慰", "笃定"]);
-    expect(two[0].distance).toBeLessThan(two[1].distance);
-    expect(two[0].distance).toBeCloseTo(0.1275, 3);
   });
 });
 
@@ -951,63 +488,4 @@ describe("A2r5：基线不跟着空窗一起塌（否则 dev 结构性恒 0）",
 });
 
 
-describe("A16：情绪对象首选 L1 自己写的话题（metadata_json.subject）", () => {
-  // 生产现场（2026-11-24）：soul_state.emotion_object 落库是「用户（老何）情绪低落」——
-  // 那是 L1 摘要正文（从用户视角写的整句）被 deriveEmotionObject 切出的首句，
-  // 描述的是**他**的状态，不是「什么事让我这样」。卡面于是要么印出
-  // 「心里那点踏实还在，冲着用户（老何）情绪低落」，要么被 A2r9 的极性对账整段挡掉
-  // （实测 DD1/DD2 各掉 2 分）。同一行的 metadata_json.subject 是入库时就压好的话题
-  // （「周末陪伴约定」），比正文首句更适合当原因。
-  const SIG = { valence: 0.7, arousal: 0.4, occurred_at: "2026-11-23T19:28:22.739Z" };
-
-  it("有 subject 且过可复用门 → 用 subject，不再切正文首句", () => {
-    const ev = emotionFromSignal(
-      { ...SIG, excerpt: "用户（老何）情绪低落、不愿一个人待着，希望 AI 陪着；与 AI 约定以后周末若不忙就陪他聊会儿。", subject: "周末陪伴约定" },
-      NOW,
-      CFG,
-    );
-    expect(ev.object).toBe("周末陪伴约定");
-  });
-
-  it("subject 是元话语标签（反思结论）→ 退回正文抽取，不把「怎么产出的」当原因", () => {
-    const withSubject = emotionFromSignal(
-      { ...SIG, excerpt: "假绿被当场指出", subject: "反思结论" },
-      NOW,
-      CFG,
-    );
-    expect(withSubject.object).toBe("假绿");
-    // 只挡限定词 + 元话语名词的整串：正常话题照旧放行。
-    expect(isReusableAffectObject("反思结论")).toBe(false);
-    expect(isReusableAffectObject("复盘摘要")).toBe(false);
-    expect(isReusableAffectObject("会议焦虑")).toBe(true);
-    expect(isReusableAffectObject("周末陪伴约定")).toBe(true);
-  });
-
-  it("摘要器口吻的「用户…」短语不是对象（生产落库就是「用户（老何）情绪低落」）", () => {
-    // 卡上对人一律称「你」；以第三人称「用户」起头的短语是 L1 摘要器的写法，
-    // 不是「什么事让我这样」，而且正名配负宾会被极性对账整段挡掉。
-    expect(isReusableAffectObject("用户（老何）情绪低落")).toBe(false);
-    expect(isReusableAffectObject("用户情绪低落")).toBe(false);
-    expect(isReusableAffectObject("用户（老何）")).toBe(false);
-    expect(isReusableAffectObject("用户与 AI 约定")).toBe(false);
-    // 正常话题不受影响。
-    expect(isReusableAffectObject("周末陪伴约定")).toBe(true);
-    expect(isReusableAffectObject("会议焦虑")).toBe(true);
-  });
-
-  it("没有 subject 时行为不变（老路径：从正文抽）", () => {
-    const ev = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出" }, NOW, CFG);
-    expect(ev.object).toBe("假绿");
-    const blank = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出", subject: "   " }, NOW, CFG);
-    expect(blank.object).toBe("假绿");
-    const none = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出", subject: null }, NOW, CFG);
-    expect(none.object).toBe("假绿");
-  });
-
-  it("subject 抽不出可用短语时同样退回正文（不因 subject 存在就把对象清空）", () => {
-    // "这件事" 是泛化指代，deriveEmotionObject 与可复用门都会拒。
-    const ev = emotionFromSignal({ ...SIG, excerpt: "假绿被当场指出", subject: "这件事" }, NOW, CFG);
-    expect(ev.object).toBe("假绿");
-  });
-});
 

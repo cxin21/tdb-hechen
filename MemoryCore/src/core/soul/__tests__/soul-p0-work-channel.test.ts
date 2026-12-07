@@ -11,7 +11,7 @@
  *   4) 有情绪标记的句子仍然走原分类，不会被 work 抢走。
  */
 import { describe, expect, it } from "vitest";
-import { emotionEventFromEpisode, emotionObjectForEpisode, mineEpisodes, type EpisodeSourceRow } from "../episode.js";
+import { emotionObjectForEpisode, mineEpisodes, type EpisodeSourceRow } from "../episode.js";
 import { moodGrowthGate } from "../emotion.js";
 import { resolveSoulConfig } from "../types.js";
 
@@ -66,11 +66,10 @@ describe("P0-B 最小任务通道（work）", () => {
   it("work 不参与情绪对象与心境：object 恒空，心境门因此拿不到对象", () => {
     const { episodes } = mine(["跑下全量测试，然后把失败清单贴回来。"]);
     const ep = episodes[0]!;
-    expect(emotionObjectForEpisode(ep)).toBe("");
-    const event = emotionEventFromEpisode(ep, CFG);
-    expect(event.object).toBe("");
+    const object = emotionObjectForEpisode(ep);
+    expect(object).toBe("");
     // 门的输入就是 emotionObjectForEpisode 的产物：空对象 ⇒ 门不开（count 再高也不开）。
-    expect(moodGrowthGate({ focus: "self", object: event.object, count: 3, repaired: false })).toBeNull();
+    expect(moodGrowthGate({ focus: "self", object, count: 3, repaired: false })).toBeNull();
   });
 
   it("有情绪标记的句子仍走原分类，不被 work 抢走", () => {

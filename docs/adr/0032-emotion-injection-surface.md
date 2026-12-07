@@ -341,6 +341,29 @@ agent/pre-step
 
 顺序有意义：先有自评写路径（步 1–2），注入面才有东西可读；先删衰减（步 3），渲染才不必再猜。反过来做会有一段“新注入读旧衰减值”的中间态——那正是 E12 禁止的东西。
 
+## 退场清单（2026-12-07 落地）
+
+删干净的标准只有一条：**生产入口能不能走到它**。测试不是消费者——一个符号若只被测试引用，它就是死代码或未完成的半成品，而不是“会被走到的分支”。三条公理：
+
+1. **A1 注入面只补偿模型看不见的事实**（时刻 + 原话），不放结论与指令（用户 m01467）。
+2. **A2 一个事实只能有一个权威源**；第二来源是矛盾源（r7a2 生产同秒实测：卡印「意外」、尾印「平静」）。
+3. **A3 中间量必须驱动一个可观测下游**（文本 / 预算 / 召回 / 路由），否则是装饰。由 A3 推出的唯一合法“接入”形态是**驱动系统参数**，不是把值写进提示词。
+
+| 处置 | 符号 / 文件 | 理由 |
+|---|---|---|
+| 删 | `appraiseEmotion`、`applyAppraisalConsistency`、`pickTemplate`、`pickTemplateRaw`、`appraisalFromEpisode`、`episodeAppraisal`、`episodeAppraisalRaw`、`emotionEventFromEpisode`、`emotionReappraisalFromEpisode`、`reappraisalDiffers`、`emotionFromSignal` | 第二标签源：同一件事与 LLM 自评各判一次，必然打架（A2） |
+| 删 | `scoreAffect` | 词表打分只服务旧评价链；极性判断归模型 |
+| 删 | `EMOTION_TEMPLATES`、`TEMPLATE_BY_LABEL`、`EMOTION_LABELS`、`EMOTION_TEMPLATE_VERSION`、`templateHalfLifeHours`、`EMOTION_HALF_LIFE_SCALE`、`APPRAISAL_RULE_REV`、`rankLabelsByPad`、`padTriple`、`padUnit`、`padIsReading`、`EMOTION_PAD_NEAR_MAX` | 24 模板降级为 prompt 里的粒度示例（ADR-0031 D6），不再是枚举或查表 |
+| 删 | `decayedStoredIntensity`、`isStoredEmotionExpired` | 代码侧判死 = 拿衰减值凑一行（E6）；年龄由读数自带的 `at` 承担 |
+| 删 | `emotion-behavior.ts` 整文件（`moodWordFor` / `behaviorFromMood` / `shape` / `tone` / `initiative`） | 七档词与三张映射表算完即弃，唯一被消费的只有 `kind==="withdraw"`（A3） |
+| 删 | `turn-state` 的 `flags` 八字段（`tone`/`initiative`/`repairFirst`/`evidenceStrict`/`disclosure`/`uncertainty`/`goalReminder`/`reconnect` 及 `MOOD_LABEL_*`/`reconcileMoodLabel`） | 组装完只进审计，插件从不读；派生档位名是第二标签源 |
+| 留 | `renderMoodLine` / `baselineToneOf` / `emotionBehaviorHint` | 只服务召回行与 `promptMoodBias`（内部判断提示），**不进注入面** |
+| 留 | `integrateMood` 里的 `decayedIntensity` | 聚合权重（多条读数合成一个心境），不是给单条读数判死 |
+| 留 | `isEmotionExpired` / `pickCurrentEmotion` / `moodFocusOf` / `moodGrowthGate` / `moodBiasLine` / `objectRecurrence` | 各有活的生产消费者（判断轨、注意力、召回） |
+| 留 | `episodeRepaired` / `REPAIRED_STANCE` | 承诺链语义（“他后来补上了”），不是情绪判定 |
+
+回归钉子：`MemoryCore/src/core/soul/__tests__/emotion-rules-chain-retired.test.ts` —— 上面“删”列的符号若再出现在 `episode.ts` / `emotion.ts` / `turn-state-assembler.ts`，或 `emotion-behavior.ts` 被重新加回，用例直接红。
+
 ## 风险
 
 | 风险 | 缓解 |

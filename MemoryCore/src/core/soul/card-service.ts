@@ -18,8 +18,6 @@ import {
 } from "./card-v13.js";
 import { DECLARED_LAYERS } from "./drift.js";
 import {
-  decayedStoredIntensity,
-  isStoredEmotionExpired,
   renderMoodLine,
   type SoulMoodState,
 } from "./emotion.js";
@@ -37,9 +35,8 @@ import { selfModelCardLines } from "./self-model.js";
 import { renderSoulTurnState } from "./turn-state.js";
 import { moodTrendCardLine, moodTrendFromEvents } from "./mood-trend.js";
 // A2（r7a2 P1-4）：卡侧原先照抄 soul_mood_state.label（= 上一轮 appraisal 的 top 情绪名，如「意外」），
-// 而尾巴侧走 reconcileMoodLabel 按 (valence - baseline) 复核同向。于是同一秒里卡说「心里那点意外还在」、
-// 尾巴说「平静」。reconcileMoodLabel 是纯函数（turn-state-assembler.ts 无任何 import，不会成环）。
-import { reconcileMoodLabel } from "./turn-state-assembler.js";
+// 而尾巴侧按 (valence - baseline) 复核同向。于是同一秒里卡说「心里那点意外还在」、
+// 尾巴说「平静」。修法是两边同源：2026-12-07（ADR-0032）起都读落库标签，派生档位名整体退场。
 import { NARRATIVE_INJECT_MAX_LINES, NARRATIVE_LINE_MAX_CHARS, NARRATIVE_MAX_EVIDENCE, narrativeInjectionLines } from "./narrative.js";
 import type { TraitLabelRow } from "./trait-drift.js";
 import {
@@ -941,13 +938,8 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
           at: String(stateRow.emotionAt ?? ""),
         }
       : null;
-  const cardEmotionLive =
-    cardEmotion !== null &&
-    !isStoredEmotionExpired(
-      // 落库强度=写入时已衰减值：起算点用 soul_state.updated_at，拿事件时刻会二次衰减（A2）。
-      { label: cardEmotion.label, intensity: cardEmotion.intensity, at: String(stateRow?.updatedAt ?? cardEmotion.at), asOf: String(stateRow?.updatedAt ?? cardEmotion.at) },
-      now,
-    );
+  // ADR-0032：不再按年龄/半衰期判死。强度门之外，年龄由卡面自带的时刻承担（读到几点就是几点）。
+  const cardEmotionLive = cardEmotion !== null && cardEmotion.intensity > 0.01;
   const mood: CardV13Mood | null =
     stateRow && sampleCount > 0
       ? {
@@ -1015,9 +1007,8 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
   // 卡说「比基线还算稳」、尾巴说「还没有形成可说的底子」——两条通道互相打脸。
   const moodState = moodRow && sampleCount > 0
     ? {
-        // A2（r7a2 P1-4）：与尾巴同源——名必须与「衰减后的偏离」同向，否则用派生档位。
-        // 旧实现直接照抄 appraisal 当轮的 top 情绪名，衰减到中性后它会和新数值打架。
-        label: reconcileMoodLabel(String(moodRow.label ?? ""), curValence - baselineValence),
+        // ADR-0032：label 是模型自评的读数（自由文本），原样带出，不再按偏离改写成档位词。
+        label: String(moodRow.label ?? "").trim(),
         // 与尾巴同源：这里给的是「衰减到现在」的现值，不是落库那一刻的读数
         //（旧实现直接把 moodRow.valence 塞进 structured.mood，卡上的「现在」段
         // 就永不衰减，与尾巴的 48h 半衰期对不上）。
@@ -1395,13 +1386,8 @@ export async function assembleSoulTurn(opts: {
   // （A2 Round7 复核 CP5 残留）。
   const at = String(row?.emotionAt ?? row?.updatedAt ?? "");
   const asOf = String(row?.updatedAt ?? row?.emotionAt ?? "");
-  const emotionLive =
-    row?.emotionLabel &&
-    Number(row?.emotionIntensity ?? 0) > 0.01 &&
-    !isStoredEmotionExpired(
-      { label: String(row.emotionLabel), intensity: Number(row.emotionIntensity ?? 0), at, asOf },
-      turnNow,
-    );
+  // ADR-0032：只留强度门，不做年龄判死（旧实现按标签查半衰期，标签已是自由文本）。
+  const emotionLive = Boolean(row?.emotionLabel) && Number(row?.emotionIntensity ?? 0) > 0.01;
   const mood: SoulMoodState = {
     valence: curValence,
     arousal: curArousal,
@@ -1891,7 +1877,7 @@ export async function readCurrentEmotion(
     if (label === "") continue;
     const at = String(row.appraisedAt ?? row.at ?? "");
     if (at === "") continue;
-    const intensity = decayedStoredIntensity({ label, intensity: Number(row.intensity ?? 0), asOf: at }, now);
+    const intensity = Number(row.intensity ?? 0);
     if (!(intensity > 0)) continue;
     const raw = (row.dimensions ?? row.appraisal ?? null) as unknown;
     const appraisal = appraisalOf(raw);

@@ -46,7 +46,6 @@ import {
 } from "./types.js";
 import {
   episodeDigest,
-  reappraisalDiffers,
   emotionObjectForEpisode,
   episodeRepaired,
   EPISODE_PER_SESSION_PER_TICK,

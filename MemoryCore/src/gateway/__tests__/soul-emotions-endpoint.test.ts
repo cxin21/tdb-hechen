@@ -107,8 +107,9 @@ describe("GET /v3/soul/emotions（§5 P3-E）", () => {
       confidence: 0.5,
       templateVersion: "et-e9a10bb3",
     });
-    // 0.4 的「开心」半衰期 2h，12h 后 = 0.4·2^-6 = 0.00625（读侧只衰一次）
-    expect(rows[0].decayedIntensity).toBeCloseTo(0.4 * Math.pow(2, -6), 6);
+    // ADR-0032：读侧不再按半衰期重算——标签已是自由文本，没有可查的半衰期表；
+    // 年龄由行自己的 at 承担。强度只回落库值，也不额外造 decayedIntensity 字段。
+    expect(rows[0]).not.toHaveProperty("decayedIntensity");
 
     const funnel = payload.data.funnel as Record<string, number>;
     expect(Object.keys(funnel).sort()).toEqual(

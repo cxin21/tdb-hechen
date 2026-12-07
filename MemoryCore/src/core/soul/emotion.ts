@@ -16,79 +16,6 @@ import { cosine, survivesProjectSwap } from "./gates.js";
 import { BASELINE_EMA_ALPHA } from "./traits.js";
 import type { SoulEmotionRecord, SoulEpisode, SoulMaintenanceConfig } from "./types.js";
 
-export interface AppraisalVector {
-  /** 与当前目标的相关度 0..1 */
-  goalRelevance: number;
-  /** 预期违背程度 0..1（0=完全符合预期） */
-  expectationViolation: number;
-  /** 可控性 0..1（1=我能处理） */
-  control: number;
-  /** 与规范/红线相容度 0..1（1=完全相容） */
-  normCompatibility: number;
-  /** 事件主体 */
-  agency: "self" | "other" | "environment";
-  /**
-   * 社交暴露。public = 当众被看见；private = 只有当事人。
-   * 缺省 private，旧调用点不被迫改写。
-   */
-  socialExposure?: "public" | "private";
-  /** 这件事是不是我造成的。缺省由 agency 推断。 */
-  selfCause?: boolean;
-  /**
-   * P5：我认了「这是我的错/这是我做的」（认账、补上、对齐）。
-   *
-   * 与 selfCause 分开：agency=self 只说明这事由我发起（我回了话、我动手改），
-   * 不等于我认了错。路由里愧疚/害羞/欣慰/安心要的是后者；混成一个字段，
-   * 「他说按这个做，我回好、开始改」就会被读成「我认错了」。
-   */
-  selfFault?: boolean;
-  /**
-   * P5：他这句话是不是在「明确肯定我」（改得好/不错/辛苦了/谢谢）。
-   *
-   * 与 otherCause 分开：otherCause 只说好事是他带来的；「就按方案做，务必到位」
-   * 是拍板决定，不是肯定我。开心要前者，踏实要后者——不分开，踏实就永远被开心吃掉。
-   */
-  affirmed?: boolean;
-  /** 这件事是不是对方造成的。缺省由 agency 推断。 */
-  otherCause?: boolean;
-  /**
-   * P5：他这句话是不是在「怪我」（追责/指认我错了）。
-   *
-   * 与 otherCause 分开：agency=other 只说明这件事由他发起（他提了不同意见、他催了进度），
-   * 不等于他在指责我。路由里「委屈/烦躁/恼火」要的是后者；把两者混成一个字段，
-   * 就会把「他让我再想想」读成「他错怪我」，把分歧读成火气。
-   * 缺省 undefined（旧调用点按「没有责怪」处理，不猜）。
-   */
-  otherBlame?: boolean;
-  /** 我摆出了「不是我造成」的证据（被错怪）→ 委屈，不去记成对他的火气。 */
-  exculpated?: boolean;
-  /** 对方为这件事付出了代价（道谢/辛苦）→ 感激，不是泛泛的开心。 */
-  otherCost?: boolean;
-  /** 时间压力（被催）→ 着急，不是不安。 */
-  urgency?: boolean;
-  /** 已经放弃争取（算了/随你）→ 无奈，不是失望。 */
-  resignation?: boolean;
-  /**
-   * 我自己把一件事做成了（交付/通过/改好了），且不是对方的夸奖。
-   * 私下是开心，当众是自豪——两种正向不是同一个读数。
-   */
-  achievement?: boolean;
-  /**
-   * P5 一致性门：这件事按事实只能是负向（承诺到期被指出、目标受阻被当面追）。
-   * 置 true 后 pickTemplate 不许给正向模板——「他追我欠的账，我还踏实」是最典型的
-   * 自相矛盾读数，且会直接把心境推向正向、影响召回。缺省 false（旧调用点不受影响）。
-   */
-  positiveForbidden?: boolean;
-  /**
-   * 生活语域（P1）：这句话说的是她自己今天怎么样，不是我有没有做对。
-   * 置 true 后 pickTemplate 不再走工作语域的归因/规范路由。
-   */
-  lifeDomain?: boolean;
-  /** 生活语域的整体色调：嘴硬 / 打趣各是一档，其余只分正负。 */
-  lifeTone?: "positive" | "negative" | "shy" | "tease";
-  /** 她自己点名的情绪标签（S14）：有它就按标签落模板，不再猜。 */
-  lifeLabel?: string;
-}
 
 export interface EmotionEvent {
   id: string;
@@ -106,13 +33,7 @@ export interface EmotionEvent {
    * 归因（谁造成的）：self / other / environment。写入侧只在有 appraisal 时才有值，
    * 读面缺列不伪造（undefined ≠ "other"）。
    */
-  agency?: AppraisalVector["agency"];
-  /**
-   * 这条情绪判定的把握度 0..1（由 appraisal 的 control × normCompatibility 折算）。
-   * 缺省 undefined = 这一路没有算过，不写成 0 冒充「完全没把握」。
-   */
-  confidence?: number;
-  appraisal: AppraisalVector;
+  agency?: "self" | "other" | "environment";
   halfLifeHours: number;
 }
 
@@ -135,15 +56,6 @@ export function emotionEventFromReading(
     halfLifeHours: cfg.emotionHalfLifeHours,
     ...(typeof rec.dominance === "number" ? { dominance: rec.dominance } : {}),
     ...(rec.agency ? { agency: rec.agency } : {}),
-    // 落库只有 agency 与两轴：这里按同一套极性口径还原一份 appraisal，
-    // 供读侧对齐（不重新判定标签，也不改这条读数的方向）。
-    appraisal: {
-      goalRelevance: rec.valence > 0 ? Math.abs(rec.valence) : 0,
-      expectationViolation: rec.valence < 0 ? Math.min(1, Math.abs(rec.valence)) : 0,
-      control: 0.5,
-      normCompatibility: 0.5,
-      agency: rec.agency ?? "self",
-    },
   };
 }
 export interface MoodState {
@@ -193,461 +105,19 @@ export interface MoodReading {
   reason?: string;
 }
 
-interface EmotionTemplate {
-  label: string;
-  valence: number;
-  arousal: number;
-  /**
-   * 支配感 0..1（PAD 的第三维）：我在这件事上有多撑得住。
-   * 只影响读法与注入措辞，不参与标签路由——先路由，再加维度，两件事不混。
-   */
-  dominance: number;
-  /**
-   * 该类情绪的默认半衰期（小时）。自我意识类（害羞/尴尬/愧疚）退得慢，
-   * 高唤醒类（恼火/着急/振奋）退得快：一次被当众指出，不该两小时就消失，
-   * 一次火气也不该挂两天。原先所有情绪共用 cfg.emotionHalfLifeHours=3。
-   */
-  halfLifeHours: number;
-}
 
-const POSITIVE_HIGH: EmotionTemplate = { label: "振奋", valence: 0.7, arousal: 0.7, dominance: 0.75, halfLifeHours: 1 };
-const POSITIVE_CALM: EmotionTemplate = { label: "踏实", valence: 0.35, arousal: 0.2, dominance: 0.55, halfLifeHours: 6 };
-const POSITIVE_SURE: EmotionTemplate = { label: "笃定", valence: 0.5, arousal: 0.3, dominance: 0.7, halfLifeHours: 4 };
-const NEGATIVE_ANXIOUS: EmotionTemplate = { label: "悬着", valence: -0.4, arousal: 0.6, dominance: 0.3, halfLifeHours: 2 };
-const NEGATIVE_ANGRY: EmotionTemplate = { label: "恼火", valence: -0.6, arousal: 0.7, dominance: 0.6, halfLifeHours: 1 };
-const NEGATIVE_DISAPPOINTED: EmotionTemplate = { label: "失望", valence: -0.5, arousal: 0.3, dominance: 0.25, halfLifeHours: 3 };
-const NEGATIVE_UNEASY: EmotionTemplate = { label: "不安", valence: -0.4, arousal: 0.55, dominance: 0.3, halfLifeHours: 2 };
-const NEGATIVE_GUILT: EmotionTemplate = { label: "愧疚", valence: -0.5, arousal: 0.4, dominance: 0.25, halfLifeHours: 4 };
-const NEGATIVE_SHY: EmotionTemplate = { label: "害羞", valence: -0.3, arousal: 0.6, dominance: 0.2, halfLifeHours: 4 };
-const NEGATIVE_WRONGED: EmotionTemplate = { label: "委屈", valence: -0.45, arousal: 0.45, dominance: 0.35, halfLifeHours: 3 };
-const POSITIVE_JOY: EmotionTemplate = { label: "开心", valence: 0.7, arousal: 0.55, dominance: 0.7, halfLifeHours: 2 };
-const POSITIVE_RELIEF: EmotionTemplate = { label: "安心", valence: 0.4, arousal: 0.15, dominance: 0.6, halfLifeHours: 6 };
-const POSITIVE_GRATEFUL: EmotionTemplate = { label: "感激", valence: 0.55, arousal: 0.35, dominance: 0.45, halfLifeHours: 3 };
-const POSITIVE_PRIDE: EmotionTemplate = { label: "自豪", valence: 0.65, arousal: 0.5, dominance: 0.75, halfLifeHours: 3 };
-const NEGATIVE_URGENT: EmotionTemplate = { label: "着急", valence: -0.35, arousal: 0.75, dominance: 0.3, halfLifeHours: 1 };
-const NEGATIVE_RESIGNED: EmotionTemplate = { label: "无奈", valence: -0.3, arousal: 0.2, dominance: 0.2, halfLifeHours: 3 };
-const NEUTRAL_SURPRISE: EmotionTemplate = { label: "意外", valence: 0, arousal: 0.5, dominance: 0.45, halfLifeHours: 1 };
-const NEUTRAL_CALM: EmotionTemplate = { label: "平静", valence: 0, arousal: 0.1, dominance: 0.6, halfLifeHours: 6 };
-// ── 2026-11-06 情绪扩充：从「正负 × 唤醒」的 18 个模板补到 24 个。
-// 新增的六个都不是同义词替换，各自有独立的触发条件（见 pickTemplate）：
-// 释然要「违背后解除」，尴尬要「当众 + 不是我造成 + 场面失序」，
-// 失落要「非我可控 + 没做成」，烦躁要「他造成 + 我还拿得住 + 没到被错怪」，
-// 欣慰要「我做成 + 强烈目标相关」，同情要「他付出了代价 + 事情没成」。
-const POSITIVE_RELIEVED: EmotionTemplate = { label: "释然", valence: 0.45, arousal: 0.2, dominance: 0.65, halfLifeHours: 3 };
-const NEGATIVE_AWKWARD: EmotionTemplate = { label: "尴尬", valence: -0.35, arousal: 0.65, dominance: 0.25, halfLifeHours: 4 };
-const NEGATIVE_LOST: EmotionTemplate = { label: "失落", valence: -0.45, arousal: 0.25, dominance: 0.25, halfLifeHours: 4 };
-const NEGATIVE_IRRITATED: EmotionTemplate = { label: "烦躁", valence: -0.4, arousal: 0.5, dominance: 0.4, halfLifeHours: 2 };
-const POSITIVE_WARM: EmotionTemplate = { label: "欣慰", valence: 0.55, arousal: 0.4, dominance: 0.65, halfLifeHours: 4 };
-const NEGATIVE_PITY: EmotionTemplate = { label: "同情", valence: -0.3, arousal: 0.35, dominance: 0.4, halfLifeHours: 3 };
-
-const EMOTION_TEMPLATES: readonly EmotionTemplate[] = [
-  POSITIVE_HIGH,
-  POSITIVE_CALM,
-  POSITIVE_SURE,
-  NEGATIVE_ANXIOUS,
-  NEGATIVE_ANGRY,
-  NEGATIVE_DISAPPOINTED,
-  NEGATIVE_UNEASY,
-  NEGATIVE_GUILT,
-  NEGATIVE_SHY,
-  NEGATIVE_WRONGED,
-  POSITIVE_JOY,
-  POSITIVE_RELIEF,
-  POSITIVE_GRATEFUL,
-  POSITIVE_PRIDE,
-  NEGATIVE_URGENT,
-  NEGATIVE_RESIGNED,
-  NEUTRAL_SURPRISE,
-  NEUTRAL_CALM,
-  POSITIVE_RELIEVED,
-  NEGATIVE_AWKWARD,
-  NEGATIVE_LOST,
-  NEGATIVE_IRRITATED,
-  POSITIVE_WARM,
-  NEGATIVE_PITY,
-];
-
-export const EMOTION_LABELS = EMOTION_TEMPLATES.map((t) => t.label);
-
-/** 标签 → 模板：落库只有标签与强度，读侧要按标签回查半衰期重算衰减。 */
-const TEMPLATE_BY_LABEL: ReadonlyMap<string, EmotionTemplate> = new Map(
-  EMOTION_TEMPLATES.map((t) => [t.label, t] as const),
-);
-
-/**
- * 只读取模板（观测/面板/测试用）：拿到某标签的 valence/arousal/dominance 与半衰期。
- * 写入路径不通过它选标签——label 只能由 appraisal 规则表决定（见 §P3-A），
- * 这里只是一种「按标签读回定义」的入口，避免调用方各抄一份常量。
- */
-export function emotionTemplateOf(label: string): EmotionTemplate | undefined {
-  return TEMPLATE_BY_LABEL.get((label ?? "").trim());
-}
-
-/** 某类标签的默认半衰期（小时）；未知标签（旧库历史标签）回落到调用方给的缺省。 */
-export function templateHalfLifeHours(label: string, fallback = 4): number {
-  return TEMPLATE_BY_LABEL.get((label ?? "").trim())?.halfLifeHours ?? fallback;
-}
-
-/**
- * 半衰期倍率（§5 P3-B）：模板里的 halfLifeHours 已经是「最终值」，
- * 这个倍率只作为读侧/实验的旋钮——1 = 不缩放，改它是为了让「同一批历史行」
- * 在不改表、不改标签的前提下按另一种消退速度重算（观测/回归用）。
- * 注意：它**不**参与模板定义，模板值不再乘任何 scale（否则双重重缩）。
- */
-export const EMOTION_HALF_LIFE_SCALE = 1;
-
-
-/**
- * 判定「这个 PAD 读数像哪个模板」的距离上界（加权欧氏，见 rankLabelsByPad）。
- * ≤ 它就认为落在某锚点附近；读面只把它当展示与统计，**不覆盖写入的 label**。
- */
-export const EMOTION_PAD_NEAR_MAX = 0.35;
-
-/** PAD 读数（只取三维，缺 dominance 按中立 0.5 读，不假装知道）。 */
-export interface PadReading {
-  valence: number;
-  arousal: number;
-  dominance?: number;
-}
-
-function padTriple(pad: PadReading): [number, number, number] {
-  const v = Number.isFinite(pad.valence) ? pad.valence : 0;
-  const a = Number.isFinite(pad.arousal) ? pad.arousal : 0;
-  const d = typeof pad.dominance === "number" && Number.isFinite(pad.dominance) ? pad.dominance : 0.5;
-  return [v, a, d];
-}
-
-/**
- * 是不是一份「读到的」PAD：NaN/Infinity 是取数坏了，不是 0，也不是「中立」。
- * 不设这道闸，坏读数会被 padTriple 兜成 (0,0,0.5)，然后安安静静返回「平静」。
- */
-function padIsReading(pad: PadReading): boolean {
-  return (
-    Number.isFinite(pad.valence) &&
-    Number.isFinite(pad.arousal) &&
-    (pad.dominance === undefined || Number.isFinite(pad.dominance))
-  );
-}
-
-/** 各轴折算到 0..1：valence 是 -1..1，arousal/dominance 本来就是 0..1。 */
-function padUnit(pad: PadReading): [number, number, number] {
-  const [v, a, d] = padTriple(pad);
-  return [(clamp(v, -1, 1) + 1) / 2, clamp01(a), clamp01(d)];
-}
-
-/**
- * PAD → 最近的 k 个模板标签（加权欧氏：v/a 权重 1、d 权重 0.5，各轴先折算到 0..1）。
- *
- * 为什么不是余弦：模板的 PAD 各维普遍偏正，归一后方向几乎一致，实测
- * 生产 9 条真实行的余弦全落在 0.97–0.998——那不是一个能区分标签的度量。
- * 欧氏距离在同一轴的偏移上不会被「整体朝正」抵消掉，才看得出「差多远」。
- * 本函数只服务读面与漏斗统计（emotion:anchor_hit），绝不覆盖写入的 label。
- */
-export function rankLabelsByPad(pad: PadReading, k = 2): Array<{ label: string; distance: number }> {
-  const want = Math.max(1, Math.floor(k));
-  const [rv, ra, rd] = padTriple(pad);
-  // 全零向量 = 没有读数，不是「中立读数」：三轴全 0 在单位空间里落在角落，
-  // 硬算会「最近」到某个极端模板（无奈/失落一类），那是算出来的假命中。
-  // 坏读数（NaN/Infinity）同理：宁可返回「没有距离」，也不要编一个最近的标签。
-  if (!padIsReading(pad) || !(Math.hypot(rv, ra, rd) > 1e-9)) {
-    return [...EMOTION_TEMPLATES]
-      .map((t) => t.label)
-      .sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))
-      .slice(0, want)
-      .map((label) => ({ label, distance: Number.POSITIVE_INFINITY }));
-  }
-  const [pv, pa, pd] = padUnit(pad);
-  const scored = EMOTION_TEMPLATES.map((t) => {
-    const [tv, ta, td] = padUnit(t);
-    const dv = pv - tv;
-    const da = pa - ta;
-    const dd = pd - td;
-    return { label: t.label, distance: Math.sqrt(dv * dv + da * da + 0.25 * dd * dd) };
-  });
-  scored.sort((x, y) =>
-    x.distance !== y.distance ? x.distance - y.distance : x.label < y.label ? -1 : x.label > y.label ? 1 : 0,
-  );
-  return scored.slice(0, want);
-}
-
-/**
- * 评价规则版本：改「同一件事被判成哪种情绪」的判据（路由顺序、目标相关度公式、
- * 归因三元组…）时必须递增。只哈希标签集合是不够的——规则变了、标签没变，
- * 版本号不动，情绪史里就会留着按旧判据写下的标签，和当下的判断自相矛盾。
- */
-// r3：情绪对象补「可复用情境」抽取（公开裁决/生产级标准/被错怪/他对我的信任）。
-// 对象变了就不再是纯读数：同一对象复现会进判断门与注入原因，所以必须换版本留档。
-// r4：归因只看「我对这条追责的回复」，不再拿上一轮的表态算这一轮（2026-11-06 第二租户
-// 灌数实测：上一轮「不是我造成的」把这一轮「排序这么乱」也读成委屈，真正的恼火丢失）。
-// r6：P5 一致性门——agency=self ⇒ selfCause、agency=other ⇒ otherCause（两侧互斥），
-// 且「承诺到期/目标受阻被指出」置 positiveForbidden，不许落正向标签。规则变了，版本必须换。
-const APPRAISAL_RULE_REV = "r6-agency-consistency";
-
-/**
- * 情绪模板版本：标签集合 + 评价规则版本（FNV-1a）。任一变了版本就变——
- * 情绪史按「事件 × 版本」落行，旧行不被静默改写，审计能看出当时按哪版规则判的。
- */
-export const EMOTION_TEMPLATE_VERSION = `et-${fnv1a(`${EMOTION_LABELS.join("|")}|${APPRAISAL_RULE_REV}|hl-0.5|scale-1`)}`;
-
-function fnv1a(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, "0");
-}
-
-/**
- * P5 归因一致性门：agency 与 selfCause/otherCause 必须同侧且互斥。
- *
- * 为什么需要它：模板路由同时读 agency 与 selfCause/otherCause（害羞/自豪/尴尬/烦躁/
- * 委屈/愧疚各读其中一两个），只要有一个调用点少填一边，「他造成的」事件就会走进
- * 「我造成的」分支（或两边都不成立、掉到兜底的平静）。门放在 appraisal 出口，
- * 而不是每个调用点各补一遍——那正是这类矛盾反复出现的原因。
- *
- * 规则：agency=self ⇒ selfCause=true 且 otherCause=false；agency=other ⇒ 反之；
- * agency=environment ⇒ 两侧都 false（环境不归任何人）。已经两侧都 true 的，保留与
- * agency 同侧的那个（另一侧是上一版判据的残留）。
- */
-export function applyAppraisalConsistency(a: AppraisalVector): AppraisalVector {
-  let selfCause = a.selfCause === true;
-  let otherCause = a.otherCause === true;
-  if (a.agency === "self") {
-    selfCause = true;
-    otherCause = false;
-  } else if (a.agency === "other") {
-    otherCause = true;
-    selfCause = false;
-  } else if (a.agency === "environment") {
-    selfCause = false;
-    otherCause = false;
-  } else if (selfCause && otherCause) {
-    // 没有 agency（旧调用点）却两侧都成立：认账的证据强于「他造成的」推断。
-    otherCause = false;
-  }
-  return { ...a, selfCause, otherCause };
-}
-
-/**
- * OCC/Scherer 风格的结构化评估 → 情绪。规则是显式的，不做「关键词猜情绪」：
- * 同一个词在不同目标/可控性下会是不同情绪（「又失败了」在可控时=恼火，不可控时=不安）。
- */
-export function appraiseEmotion(input: {
-  id?: string;
-  at: string;
-  object: string;
-  appraisal: AppraisalVector;
-  halfLifeHours?: number;
-}): EmotionEvent {
-  // 入口即过一致性门：模板路由只认 selfCause/otherCause 与 agency 同侧的那一版。
-  // 兼容旧调用点：显式写 selfCause=true 且 agency=self 的向量，语义上就是「我认账」，
-  // 补一个 selfFault（门之后 selfCause 只表示「我造成的」，不再承担认账语义）。
-  const rawPatch: AppraisalVector = { ...input.appraisal };
-  if (rawPatch.selfFault === undefined && rawPatch.selfCause === true && rawPatch.agency === "self") {
-    rawPatch.selfFault = true;
-  }
-  if (rawPatch.otherBlame === undefined && rawPatch.otherCause === true && rawPatch.agency === "other") {
-    rawPatch.otherBlame = true;
-  }
-  const raw = rawPatch;
-  const a = applyAppraisalConsistency(raw);
-  const template = pickTemplate(a);
-  // 强度不再只取「目标相关」与「违背」的最大值：两件事同时成立才最疼
-  // （他当面指出的是我最在意的东西）。出行权重 0.55/0.45；公开场合略放大——
-  // 被看见的错和只有两个人知道的错，强度本来不同。维度先夹到 0..1，负值不参与。
-  const g = clamp01(a.goalRelevance);
-  const v = clamp01(a.expectationViolation);
-  const exposure = (a.socialExposure ?? "private") === "public" ? 1.12 : 1;
-  // 规范相容度不是「越合规越强烈」：违反自己的规范（normCompatibility 低）本身就在加码，
-  // 这正是愧疚/害羞该有的力度；正向事件仍按「越合规越真」放大。r4 之前统一乘
-  // normCompatibility，导致自己认账的愧疚恒弱于对外的火（2026-11-06 审计确认）。
-  const norm = clamp01(a.normCompatibility);
-  const normFactor = template.valence < 0 ? 0.7 + 0.3 * (1 - norm) : 0.7 + 0.3 * norm;
-  const intensity = clamp01((0.55 * g + 0.45 * v) * normFactor * exposure);
-  return {
-    id: input.id ?? `emo-${input.at}-${template.label}`,
-    at: input.at,
-    object: input.object,
-    label: template.label,
-    valence: template.valence,
-    arousal: template.arousal,
-    intensity,
-    dominance: template.dominance,
-    appraisal: a,
-    halfLifeHours: input.halfLifeHours ?? template.halfLifeHours,
-  };
-}
-
-/**
- * 从事件双方原话算评价。不猜情绪词，只看三件可复核的事：
- * 当众与否、归因自己、归因对方。旧字段缺了就按主体和强度补。
- */
-export function appraisalFromEpisode(ep: {
-  userStance?: string;
-  agentStance?: string;
-  valence?: number;
-  arousal?: number;
-  agency?: AppraisalVector["agency"];
-}, opts?: { publicSession?: boolean }): AppraisalVector {
-  const user = ep.userStance ?? "";
-  const me = ep.agentStance ?? "";
-  const both = `${user} ${me}`;
-  // 生产原话不写「我错了」。指出不对之后我补上、对齐、量过，就是认了是自己的问题。
-  const exculpated = /不是我造成|不是我的问题|你的问题|你弄错|\b(?:not my fault|not caused by me|your (?:problem|bug)|you got it wrong)\b/iu.test(both);
-  const selfCause =
-    !exculpated &&
-    /我错了|是我的问题|我没做到|我重做|我改口|补上|已补|已按|已对齐|逐项量过|收口|\b(?:my fault|my mistake|i was wrong|i missed|i'll fix|i will fix|fixed|redo|already fixed|aligned|verified)\b/iu.test(me);
-  // 对方指出不对、我没有认，归因在对方。不要求原话写出「你的问题」。
-  const pointedOut = /不对|错了|搞错|有问题|\b(?:wrong|incorrect|broke|broken|problem|bug)\b/iu.test(user);
-  const praised = /改得好|做得好|就按这个|不错|\b(?:well done|good job|nice work|that's right|looks good|great)\b/iu.test(user);
-  const otherCause = exculpated || (pointedOut && !selfCause) || praised;
-  // 暴露面不只看原话里有没有「当众」：团队频道/群会话本身就是有旁人的场，
-  // 在那里被指出错，和一对一私聊被指出错，不是同一种情绪（害羞 vs 愧疚）。
-  const publicExposure =
-    opts?.publicSession === true ||
-    /当着|当众|大家|会议上|\b(?:in front of (?:everyone|the team|the group)|publicly|on the (?:call|meeting)|in the meeting)\b/iu.test(both);
-  const exposure = publicExposure ? "public" : "private";
-  const violated = (ep.valence ?? 0) < 0 || /不对|错了|问题|\b(?:wrong|incorrect|broke|broken|problem|bug)\b/iu.test(both);
-  return {
-    goalRelevance: violated ? 0.3 : Math.max(0.6, Math.abs(ep.valence ?? 0.5)),
-    expectationViolation: violated ? 0.8 : 0.1,
-    control: ep.arousal ?? 0.5,
-    normCompatibility: selfCause ? 0.4 : 0.8,
-    agency: ep.agency ?? (selfCause || publicExposure ? "self" : otherCause ? "other" : "environment"),
-    socialExposure: exposure,
-    selfCause,
-    otherCause,
-    // 肯定只认夸我的词；「就按这个」这类拍板词不算肯定（拍板落踏实，见 pickTemplateRaw）。
-    affirmed: /改得好|做得好|干得好|不错|很好|漂亮|靠谱|辛苦了|辛苦你|谢谢你|感谢|麻烦你了|费心了|\b(?:well done|good job|nice work|great work|thanks|thank you|appreciate it)\b/iu.test(user),
-  };
-}
-
-function pickTemplateRaw(a: AppraisalVector): EmotionTemplate {
-  const exposure = a.socialExposure ?? "private";
-  const selfCause = a.selfCause === true;
-  const otherCause = a.otherCause === true;
-  const goalHit = a.goalRelevance >= 0.55;
-  const violated = a.expectationViolation >= 0.5;
-  // 生活语域（P1 + A12）：她报的是自己的心情，不是「我做对没做对」。
-  // 点名了标签就按标签落模板（S14 的 24/24 靠这条），否则按色调落两档。
-  if (a.lifeDomain === true) {
-    const named = a.lifeLabel ? TEMPLATE_BY_LABEL.get(a.lifeLabel) : undefined;
-    if (named) return named;
-    if (a.lifeTone === "shy") return NEGATIVE_SHY;
-    if (a.lifeTone === "negative") return NEGATIVE_UNEASY;
-    return POSITIVE_JOY;
-  }
-  // 已经放弃争取：先于当众害羞与愧疚/委屈——它不是「我错了」，也不是「你错怪我了」，
-  // 而是「我不争了」。生产实拍：「当众说算了」曾被判成害羞（因为 public+self+violated
-  // 先命中），把 resigned 的 Exasperated/Withdrawn 状态写成了 embarrassed。
-  if (a.resignation === true && violated) return NEGATIVE_RESIGNED;
-  // 当众被看见自己的错，先是害羞，不是愧疚。愧疚要私下、且归因到自己。
-  if (exposure === "public" && (a.selfFault === true || a.agency === "self") && violated) return NEGATIVE_SHY;
-  // 当众把自己做成的事收口，是自豪：和私下的安心不是一个读数（被看见才成立）。
-  if (exposure === "public" && a.selfFault === true && !violated && goalHit) return POSITIVE_PRIDE;
-  // 他付出了代价、事情还没成：是同情，不是「谢谢」的感激（感激要求事情成了）。
-  if (a.otherCost === true && violated) return NEGATIVE_PITY;
-  // 违背后解除了（原本以为要出问题，结果没出）：释然是「松下来」，不是叠加的开心。
-  if (!violated && clamp01(a.expectationViolation) >= 0.4 && a.control >= 0.6) return POSITIVE_RELIEVED;
-  // 当众出了岔子、但不是我的锅：是尴尬（场面上的失序），不是委屈（我被错怪）。
-  if (exposure === "public" && violated && !selfCause && !a.exculpated && otherCause) return NEGATIVE_AWKWARD;
-  // 私下归因自己：我造成的，是愧疚，不是「还没收口」的悬着。
-  if (a.selfFault === true && violated && exposure === "private") return NEGATIVE_GUILT;
-  // 被催着要结果：时间压力先于归因判定，不能被读成「你错怪我了」。
-  if (a.urgency === true && violated) return NEGATIVE_URGENT;
-  // 对方为我付了代价（道谢/辛苦）：是感激，不是泛泛的开心。
-  if (a.otherCost === true && !violated) return POSITIVE_GRATEFUL;
-  // 我被错怪并摆出了证据：先于恼火——这是委屈，不是对他的火气。
-  // 判据用 selfFault（我认了账）而不是 selfCause（事由我发起）：我回了话、甚至动过手，
-  // 都不等于这件事该记在我头上；举证成立就该是委屈。
-  if (a.exculpated === true && a.selfFault !== true && violated) return NEGATIVE_WRONGED;
-  // 注意：这三条用 otherBlame（他在追责）而不是 otherCause（这事由他发起）。
-  // agency=other 的「分歧/再想想」也满足 otherCause，但它不是错怪——落回下面的不安。
-  // 他造成的、但没到「被错怪」、我还拿得住：是烦躁（低强度、可处理），不是委屈。
-  // 同样用 selfFault 而不是 selfCause：回了一句「我看看」只说明我接了话，不说明这是我的错；
-  // 用 agency 代理会把「他怪过来、我没认、还拿得住」的烦躁全挡成失望/不安。
-  if (a.otherBlame === true && a.selfFault !== true && violated && !a.exculpated && a.normCompatibility >= 0.3 && a.control >= 0.6) {
-    return NEGATIVE_IRRITATED;
-  }
-  // 对方造成、踩了我的规矩、且我还能处理：是恼火，不是「没办法」的不安。
-  if (a.otherBlame === true && !selfCause && violated && a.normCompatibility < 0.3) return NEGATIVE_ANGRY;
-  // 对方造成、我没有做错，是委屈，不是对事的恼火。
-  if (a.otherBlame === true && !selfCause && violated && a.normCompatibility >= 0.3) return NEGATIVE_WRONGED;
-  // 自己把事做成、私下里没人看见，是开心；同样的事当众收口是自豪（上面那条）。
-  if (a.achievement === true && !violated && goalHit && exposure === "private") return POSITIVE_JOY;
-  // 对方肯定是开心，不要求当众；我自己把一件事收口是安心。两者不是同一个正向读数。
-  // 事情已经在轨道上、我没出手也没失手：是踏实（稳），不是「对方肯定我」的开心。
-  // 开心要求他明确肯定；同一条拍板句若先落 开心，踏实就再没有入口（24 模板必须有生产路径）。
-  // 肯定才是开心；拍板（没有肯定的拍板句）落在轨道上没人夸的那一侧 = 踏实。
-  // 我自己收口（selfCause）走后面的安心/欣慰，不抢这条：那是我做成的，不是「稳了」。
-  if (goalHit && !violated && a.control < 0.6 && a.affirmed !== true && !selfCause) return POSITIVE_CALM;
-  if (goalHit && !violated && otherCause) return POSITIVE_JOY;
-  // 我自己把一件很在意的事做成了：是欣慰（带温度的自我肯定），比「安心」更主动。
-  if (goalHit && !violated && a.selfFault === true && exposure === "private" && clamp01(a.goalRelevance) >= 0.75) {
-    return POSITIVE_WARM;
-  }
-  if (goalHit && !violated && a.selfFault === true && exposure === "private") return POSITIVE_RELIEF;
-  if (a.normCompatibility < 0.3) {
-    return a.selfFault === true ? NEGATIVE_GUILT : NEGATIVE_UNEASY;
-  }
-  if (goalHit && !violated) return a.control >= 0.6 ? POSITIVE_SURE : POSITIVE_CALM;
-  if (goalHit && violated) return a.control >= 0.6 ? POSITIVE_HIGH : NEGATIVE_ANXIOUS;
-  if (!goalHit && violated) {
-    // 不是谁做错，是环境不配合、我又推不动：是失落，不是「还没想明白」的悬着。
-    if (a.agency === "environment" && a.control < 0.4) return NEGATIVE_LOST;
-    if (a.agency === "self") return NEGATIVE_DISAPPOINTED;
-    return a.control >= 0.6 ? NEGATIVE_ANGRY : NEGATIVE_UNEASY;
-  }
-  if (!goalHit && !violated) return a.control >= 0.6 ? NEUTRAL_CALM : NEUTRAL_SURPRISE;
-  return NEUTRAL_SURPRISE;
-}
-
-/**
- * 模板路由出口：先按原规则选，再挡 P5 的正向禁令。
- *
- * 为什么不是「在每条正向分支前各加一个条件」：正向出口有六条（自豪/释然/感激/开心/
- * 欣慰/安心/笃定/踏实），逐条加条件必然漏一条——生产里「承诺到期被指出还落踏实」就是
- * 从兜底那两条漏出去的。挡在出口只认一个事实：这件事按事实只能是负向。
- */
-function pickTemplate(a: AppraisalVector): EmotionTemplate {
-  const t = pickTemplateRaw(a);
-  if (a.positiveForbidden === true && t.valence > 0) {
-    return a.selfCause === true ? NEGATIVE_GUILT : NEGATIVE_UNEASY;
-  }
-  return t;
-}
-
-/** 情绪强度按半衰期衰减（返回 0..1）。`scale` 见 EMOTION_HALF_LIFE_SCALE（1 = 不缩放）。 */
+/** 情绪强度按半衰期衰减（返回 0..1）。半衰期取事件自带的 halfLifeHours，不查标签表。 */
 export function decayedIntensity(
   event: Pick<EmotionEvent, "intensity" | "at" | "halfLifeHours">,
   now: string,
-  scale: number = EMOTION_HALF_LIFE_SCALE,
 ): number {
   const dtHours = (Date.parse(now) - Date.parse(event.at)) / 3_600_000;
   if (!Number.isFinite(dtHours)) return 0;
   if (dtHours <= 0) return clamp01(event.intensity);
-  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
-  const effectiveHalfLife = Math.max(0.1, event.halfLifeHours * s);
+  const effectiveHalfLife = Math.max(0.1, event.halfLifeHours);
   return clamp01(event.intensity * Math.pow(2, -dtHours / effectiveHalfLife));
 }
 
-/**
- * 落库情绪的二次衰减：库里存的是「写入那一刻」已经衰减过的值，
- * 所以从写入时刻（asOf）再衰到 now——两段相乘正好等于「事件发生 → now」，
- * 不会把同一次衰减算两遍。
- */
-export function decayedStoredIntensity(
-  e: { label: string; intensity: number; asOf: string },
-  now: string,
-  scale: number = EMOTION_HALF_LIFE_SCALE,
-): number {
-  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
-  return decayedIntensity(
-    { intensity: e.intensity, at: e.asOf, halfLifeHours: templateHalfLifeHours(e.label) * s },
-    now,
-  );
-}
 
 /** 强度低于这个值就当听不见了：不再作为「当下原因」注入。 */
 export const EMOTION_EXPIRY_INTENSITY = 0.05;
@@ -773,30 +243,16 @@ export function stepMoodDecayLedger(input: {
  * 注入面会永远写「因为 X 正在消退」——那不是记忆，是卡住的解释。
  */
 export function isEmotionExpired(
-  e: Pick<EmotionEvent, "label" | "at" | "intensity">,
+  e: Pick<EmotionEvent, "at" | "intensity" | "halfLifeHours">,
   now: string,
 ): boolean {
   const at = Date.parse(e.at);
   const nowMs = Date.parse(now);
   if (!Number.isFinite(at) || !Number.isFinite(nowMs)) return true;
-  if (nowMs - at > EMOTION_EXPIRY_HALF_LIVES * templateHalfLifeHours(e.label) * 3_600_000) return true;
-  return (
-    decayedIntensity({ intensity: e.intensity, at: e.at, halfLifeHours: templateHalfLifeHours(e.label) }, now) <
-    EMOTION_EXPIRY_INTENSITY
-  );
+  if (nowMs - at > EMOTION_EXPIRY_HALF_LIVES * e.halfLifeHours * 3_600_000) return true;
+  return decayedIntensity(e, now) < EMOTION_EXPIRY_INTENSITY;
 }
 
-/** 落库行的到期判据：强度是写入时刻的值，所以二次衰减从 asOf 起算，年龄仍从事件发生算。 */
-export function isStoredEmotionExpired(
-  e: { label: string; intensity: number; at: string; asOf: string },
-  now: string,
-): boolean {
-  const at = Date.parse(e.at);
-  const nowMs = Date.parse(now);
-  if (!Number.isFinite(at) || !Number.isFinite(nowMs)) return true;
-  if (nowMs - at > EMOTION_EXPIRY_HALF_LIVES * templateHalfLifeHours(e.label) * 3_600_000) return true;
-  return decayedStoredIntensity(e, now) < EMOTION_EXPIRY_INTENSITY;
-}
 
 /**
  * 「此刻还在场」的那条情绪：先看仍活跃的（强度 ≥0.15），其次才看窗口里最近一条；
@@ -1112,19 +568,6 @@ export function moodSignAt(
   return Math.abs(dv) >= minDeviation ? Math.sign(dv) : 0;
 }
 
-/** 重评：同一件事按新证据重判一次。原事件保留（调用方 append 新行），这里只给新读数。 */
-export function reappraiseEmotion(
-  previous: Pick<EmotionEvent, "id" | "at" | "object">,
-  next: EmotionEvent,
-): EmotionEvent {
-  return {
-    ...next,
-    id: previous.id,
-    at: previous.at,
-    // 对象不因重评漂移：重评是「同一件事换个看法」，不是新事件。
-    object: previous.object !== "" ? previous.object : next.object,
-  };
-}
 
 const OBJECT_OPENERS: Record<string, string> = { "（": "）", "(": ")", "「": "」", "《": "》", "“": "”", "‘": "’" };
 const OBJECT_CLOSERS = new Set(Object.values(OBJECT_OPENERS));
@@ -1196,64 +639,6 @@ export function deriveEmotionObject(raw?: string | null): string {
   return s.length > 24 ? "" : s;
 }
 
-/** 从 L1 affect 信号（只有 valence/arousal）构造情绪；对象未知时标为「未定位」。 */
-export function emotionFromSignal(
-  signal: {
-    valence: number;
-    arousal: number;
-    occurred_at: string;
-    excerpt?: string | null;
-    object?: string | null;
-    /** L1 入库时压好的话题（metadata_json.subject）：可用于当情绪对象。 */
-    subject?: string | null;
-  },
-  now: string,
-  cfg: Pick<SoulMaintenanceConfig, "emotionHalfLifeHours">,
-): EmotionEvent {
-  const v = clamp(signal.valence, -1, 1);
-  const arousal = clamp(signal.arousal, 0, 1);
-  // label 由规则决定（§5 P3-C）：和 emotionEventFromEpisode 走同一个 appraiseEmotion，
-  // 全仓只有一个标签来源。不用 PAD 反推——余弦在这套数据上会把「平静」读成「自豪」（实测 0.9736）。
-  const template = appraiseEmotion({
-    at: signal.occurred_at,
-    object: "",
-    appraisal: { goalRelevance: v > 0 ? Math.abs(v) : 0, expectationViolation: v < 0 ? clamp01(Math.abs(v)) : 0, control: 0.5, normCompatibility: 1, agency: "self" },
-  });
-  const label = template.label;
-  // A16：L1 入库时压好的 subject 才是「什么事」；摘要正文首句写的是他的状态，
-  // 拿它当原因会印出「冲着用户情绪低落」。subject 过同一道可复用门才用，否则退回正文抽取。
-  const subject = typeof signal.subject === "string" ? signal.subject.trim() : "";
-  const subjectObject = subject !== "" && isReusableAffectObject(subject) ? subject : "";
-  const rawObject = typeof (signal.object ?? signal.excerpt) === "string" ? (signal.object ?? signal.excerpt)!.trim() : "";
-  // 整段标题不能直接当对象，但标题里的人/错/要求可以。抽不到才留空。
-  const object = subjectObject !== "" ? subjectObject : rawObject === "" ? "" : extractAffectReferent(rawObject);
-  // A2r9：|v| 一律填 goalRelevance，等于说「负效价也让我更接近目标」——
-  // 生产实测「特别不开心」因此被读成踏实。负效价的目标相关度是 0，落差才是 |v|。
-  const appraisal: AppraisalVector = {
-    goalRelevance: v > 0 ? Math.abs(v) : 0,
-    expectationViolation: v < 0 ? clamp01(Math.abs(v)) : 0,
-    control: 0.5,
-    normCompatibility: 1,
-    agency: "self",
-  };
-  // §5 P3-C：归因随 appraisal 走（缺省 other——「不知道是谁造成的」不等于「我造成的」）；
-  // 把握度 = control × normCompatibility 折回 0..1，两者都低就是「这条读数靠不住」。
-  const agency = appraisal.agency ?? "other";
-  const confidence = clamp01((appraisal.control ?? 0.5) * (appraisal.normCompatibility ?? 0.5) * 2);
-  return {
-    id: `sig-${signal.occurred_at}-${label}`,
-    at: signal.occurred_at,
-    object,
-    label,
-    valence: v,
-    arousal,
-    intensity: clamp01(Math.abs(v) * (0.5 + 0.5 * arousal)),
-    agency,
-    confidence,
-    appraisal,
-    halfLifeHours: template.halfLifeHours || cfg.emotionHalfLifeHours,
-  };
-}
 
 /** 相对基线的读法：短语 + 可选原因（原因只来自真实对象）。 */
 export function readMood(

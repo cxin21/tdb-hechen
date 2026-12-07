@@ -544,8 +544,8 @@ describe("结构化事实读取", () => {
   });
 });
 
-describe("v13 结构化心境：过期不渲染（A2 复核）", () => {
-  it("structured.mood 的 intensity 归零或 updatedAt 过期时，不再写那句心境", () => {
+describe("v13 结构化心境：强度归零不渲染（年龄不判死，ADR-0032）", () => {
+  it("intensity 归零时不写那句心境；年龄再久也照写，衰减归模型判断", () => {
     const stale = renderPersonaCardV13(
       baseInput({
         structured: {
@@ -561,7 +561,9 @@ describe("v13 结构化心境：过期不渲染（A2 复核）", () => {
         },
       }),
     );
-    expect(blockOf(aged, "now")).not.toContain("不安");
+    // ADR-0032：代码侧不再按年龄判死——19 天前的读数原样带时刻印出来，
+    // 要不要当成过去，是读的人（模型）的事，不是卡面替它决定的。
+    expect(blockOf(aged, "now")).toContain("不安");
     const fresh = renderPersonaCardV13(
       baseInput({
         structured: {

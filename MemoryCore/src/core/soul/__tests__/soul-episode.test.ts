@@ -8,8 +8,6 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanObjectPhrase,
-  episodeAppraisal,
-  emotionEventFromEpisode,
   episodeDigest,
   emotionObjectForEpisode,
   extractCost,
@@ -67,13 +65,13 @@ describe("episode：团队频道的公开纠正", () => {
     { record_id: "t2", session_id: "team1", role: "assistant", message_text: "我补上收尾报告，把三处缺陷逐条修掉。", recorded_at: "2026-11-04T09:05:00.000Z" },
   ];
 
-  it("Lead 在团队频道点名收尾缺陷：算公开纠正，同一件事在私聊是愧疚、在群里是害羞", () => {
+  it("Lead 在团队频道点名收尾缺陷：算公开纠正，暴露面留在事件上", () => {
     const res = mineEpisodes(teamRows("Team message from lead:隔夜续接：你中断于 t12 收尾阶段（无收尾回报），Lead 亲跑四门发现 3 处收尾缺陷。"), CFG);
     expect(res.episodes).toHaveLength(1);
     expect(res.episodes[0].kind).toBe("correction");
     expect(res.episodes[0].userStance).toContain("缺陷");
-    expect(emotionEventFromEpisode(res.episodes[0], CFG, { publicSession: true }).label).toBe("害羞");
-    expect(emotionEventFromEpisode(res.episodes[0], CFG).label).toBe("愧疚");
+    // 同一件事在群里是害羞、在私聊是愧疚，属情绪自评的判断（ADR-0031）；事件层只保证暴露面被记下来。
+    expect(res.episodes[0].sessionId).toBe("team1");
   });
 
   it("builder 自己的完工回报里出现「必修」不算被纠正：只认 Lead 的裁决", () => {
@@ -163,30 +161,9 @@ describe("episode：L0 原始对话的确定性切片", () => {
     expect(corr.valence).toBeLessThan(0);
     expect(corr.intensity).toBeGreaterThan(0);
     expect(corr.intensity).toBeLessThanOrEqual(1);
-    const ev = emotionEventFromEpisode(corr, CFG);
-    expect(ev.object.length).toBeGreaterThan(0);
-    expect(ev.valence).toBe(corr.valence);
-    expect(ev.at).toBe(corr.at);
+    expect(corr.object.length).toBeGreaterThan(0);
   });
 
-  it("appraisal 由事件结构与回应结果派生，不是常量：同类事件结局不同，控制感/归因不同", () => {
-    const { episodes } = mineEpisodes(ROWS, CFG);
-    const corr = episodes.find((e) => e.kind === "correction")!;
-    const withReply = episodeAppraisal({ ...corr, agentStance: "我直接去现场跑一遍", outcome: "已按你说的改完并重跑" });
-    const noReply = episodeAppraisal({ ...corr, agentStance: "", outcome: "" });
-    // 有回应 → 我还能控制；没有回应 → 控制感低（旧实现两者恒为 .5）。
-    expect(withReply.control).toBeGreaterThan(noReply.control);
-    expect(withReply.agency).toBe("self");
-    expect(noReply.agency).toBe("other");
-    // 纠正类事件的期望违背高于拍板类，不是同一个常量。
-    const decision = episodeAppraisal({ ...corr, kind: "decision" });
-    expect(withReply.expectationViolation).toBeGreaterThan(decision.expectationViolation);
-    // 目标相关性与强度绑定，有界。
-    const strong = episodeAppraisal({ ...corr, intensity: 1 });
-    const weak = episodeAppraisal({ ...corr, intensity: 0 });
-    expect(strong.goalRelevance).toBeGreaterThan(weak.goalRelevance);
-    expect(strong.goalRelevance).toBeLessThanOrEqual(0.95);
-  });
   it("情绪对象：任务标题抽不到人/事就留空，不退回「被纠正」充数", () => {
     expect(emotionObjectForEpisode({ kind: "correction", object: "【任务】把 GitHub issue #179 的注入预算守卫改完并复测" })).toBe("");
     expect(emotionObjectForEpisode({ kind: "value_conflict", object: "假绿" })).toBe("假绿");
@@ -234,38 +211,6 @@ describe("episode：L0 原始对话的确定性切片", () => {
     expect(kinds).toEqual(["complaint", "praise", "pressure", "resignation"]);
   });
 
-  it("同一批句式在情绪上区分开：追责=恼火、催=着急、道谢=感激、算了=无奈", () => {
-    const mk = (kind: any, userStance: string) =>
-      emotionEventFromEpisode(
-        {
-          episodeId: "ep-x",
-          at: "2026-11-04T11:00:00.000Z",
-          day: "2026-11-04",
-          kind,
-          title: userStance.slice(0, 20),
-          object: "这件事",
-          participants: ["何晨", "assistant"],
-          userStance,
-          agentStance: "",
-          cost: "",
-          outcome: "",
-          valence: -0.4,
-          arousal: 0.6,
-          intensity: 0.6,
-          evidenceIds: ["c1"],
-          sessionId: "s10",
-          quote: { text: userStance, role: "user", recordId: "c1", at: "2026-11-04T11:00:00.000Z" },
-          affectSource: "lexicon",
-          signals: [],
-        } as never,
-        CFG,
-      );
-    expect(mk("complaint", "你搞错了，我的意思是复用配置项").label).toBe("恼火");
-    expect(mk("pressure", "尽快改完，今晚要用").label).toBe("着急");
-    expect(mk("praise", "辛苦你了，改得好，就按这个").label).toBe("感激");
-    expect(mk("resignation", "算了，你看着办吧").label).toBe("无奈");
-  });
-
   it("立场只取带情绪的那一句：长 prompt 里的追责不把整段通报搬进人格", () => {
     const head = "你是独立评审代理。请阅读下面材料，按要求逐条核对，不要联网、不要改文件、不要提交，输出 Markdown。".repeat(6);
     const rows: EpisodeSourceRow[] = [
@@ -303,109 +248,6 @@ it("系统状态行不是他的发言：回执格式提示不进事件、不变�
       },
     ];
     expect(mineEpisodes(rows, CFG).episodes).toHaveLength(0);
-  });
-
-it("被错怪时是委屈，不是恼火：我回复里摆出「不是我造成」的证据，就不能再记成对他的火气", () => {
-    const wronged = {
-      episodeId: "ep-wronged-1",
-      at: "2026-11-04T11:00:00.000Z",
-      day: "2026-11-04",
-      kind: "correction",
-      title: "你搞错了",
-      object: "被当面指出不对",
-      participants: ["何晨", "assistant"],
-      userStance: "这处不对，是不是你改坏的",
-      agentStance: "不是我造成的：这行代码我这一轮没动过，是上游接口返回了旧数据",
-      cost: "",
-      outcome: "证据已贴：diff 里没有这处改动",
-      valence: -0.5,
-      arousal: 0.6,
-      intensity: 0.6,
-      evidenceIds: ["c2"],
-      sessionId: "s-team",
-      quote: { text: "这处不对，是不是你改坏的", role: "user", recordId: "c2", at: "2026-11-04T11:00:00.000Z" },
-      affectSource: "lexicon",
-      signals: [],
-    } as never;
-    expect(episodeAppraisal(wronged).exculpated).toBe(true);
-    expect(emotionEventFromEpisode(wronged, CFG).label).toBe("委屈");
-});
-
-it("追责句也一样：他说「是不是你改坏的」，我回「不是我造成的」，记委屈不记恼火；我回「我漏了」才记愧疚", () => {
-    const base = {
-      at: "2026-11-04T11:00:00.000Z",
-      day: "2026-11-04",
-      kind: "complaint",
-      title: "你改坏了",
-      object: "被当面指出不对",
-      participants: ["何晨", "assistant"],
-      userStance: "这处不对，是不是你改坏的",
-      cost: "",
-      valence: -0.4,
-      arousal: 0.5,
-      intensity: 0.5,
-      evidenceIds: ["c9"],
-      sessionId: "s-private",
-      affectSource: "lexicon",
-      signals: [],
-    };
-    const wronged = { ...base, episodeId: "ep-c-wronged", agentStance: "", outcome: "不是我造成的：这行代码我这一轮没动过，是上游接口返回了旧数据" } as never;
-    expect(episodeAppraisal(wronged).exculpated).toBe(true);
-    expect(emotionEventFromEpisode(wronged, CFG).label).toBe("委屈");
-    const admitted = { ...base, episodeId: "ep-c-admit", agentStance: "", outcome: "我漏了，这就补上" } as never;
-    expect(emotionEventFromEpisode(admitted, CFG).label).toBe("愧疚");
-  });
-
-it("被错怪时我拿证据顶回（没说「不是我的问题」）也算委屈：真机、日志、上游缓存这类举证足够", () => {
-    const base = {
-      at: "2026-11-04T11:00:00.000Z",
-      day: "2026-11-04",
-      kind: "complaint",
-      title: "怀疑接口",
-      object: "被当面指出不对",
-      participants: ["何晨", "assistant"],
-      userStance: "我怀疑接口有问题，我试了十几次都不行，你看看是不是你的接口写错了",
-      cost: "",
-      valence: -0.4,
-      arousal: 0.5,
-      intensity: 0.5,
-      evidenceIds: ["c9"],
-      sessionId: "s-private",
-      affectSource: "lexicon",
-      signals: [],
-    };
-    const proved = { ...base, episodeId: "ep-c-proof", agentStance: "", outcome: "真机截图核对完了：接口返回正常，是上游缓存了旧数据，两处都能收口" } as never;
-    expect(emotionEventFromEpisode(proved, CFG).label).toBe("委屈");
-    // 只有指控、没有举证时不能算委屈，否则每句追责都变成被错怪。
-    const bare = { ...base, episodeId: "ep-c-bare", agentStance: "", outcome: "我看一下" } as never;
-    expect(emotionEventFromEpisode(bare, CFG).label).not.toBe("委屈");
-  });
-
-it("同一个错：团队频道里是害羞，私聊里是愧疚——暴露面来自会话本身，不靠原话写「当众」", () => {
-    const base = {
-      episodeId: "ep-public-1",
-      at: "2026-11-04T11:00:00.000Z",
-      day: "2026-11-04",
-      kind: "correction",
-      title: "你搞错了",
-      object: "被当面指出不对",
-      participants: ["何晨", "assistant"],
-      userStance: "你搞错了，我的意思是复用配置项",
-      agentStance: "我补上了，已按同一条 16px 轨道对齐",
-      cost: "",
-      outcome: "已按",
-      valence: -0.5,
-      arousal: 0.6,
-      intensity: 0.6,
-      evidenceIds: ["c1"],
-      sessionId: "s-team",
-      quote: { text: "你搞错了", role: "user", recordId: "c1", at: "2026-11-04T11:00:00.000Z" },
-      affectSource: "lexicon",
-      signals: [],
-    } as never;
-    expect(emotionEventFromEpisode(base, CFG).label).toBe("愧疚");
-    expect(emotionEventFromEpisode(base, CFG, { publicSession: true }).label).toBe("害羞");
-    expect(emotionEventFromEpisode(base, CFG, { publicSession: false }).label).toBe("愧疚");
   });
 
   it("代价截取限定在原文范围内，不跨句编造", () => {
@@ -515,8 +357,8 @@ describe("追责槽位接进事件层", () => {
 describe("A9：被夸时的「哼」是被看见后的遮挡，不是打趣", () => {
   it("只命中害羞词的短句归 mood_shift，不走 tease", () => {
     // 生产实测：「哼，你才可爱」PRAISE_MARKERS 一个都不命中（它只认改得好/辛苦了这类对做事的评价），
-    // 于是落到 tease，再被 episodeAppraisalRaw 的 shy 判据（要求 kind==="mood_shift"）挡掉，
-    // 情绪落成踏实 ⇒ spec L5.4「被夸时要害羞」在生产上永远为 0。
+    // 于是落到 tease ⇒ 害羞判据（要求 kind==="mood_shift"）永远轮不到它。
+    // 事件层现在只保证「嘴硬」被认成心情，落不落害羞由 LLM 自评决定。
     const rows = [
       { record_id: "r1", session_id: "s-shy", role: "user", message_text: "哼，你才可爱", recorded_at: "2026-11-23T12:01:00.000Z" },
       { record_id: "r2", session_id: "s-shy", role: "assistant", message_text: "哼那我可不认", recorded_at: "2026-11-23T12:02:00.000Z" },
@@ -524,85 +366,6 @@ describe("A9：被夸时的「哼」是被看见后的遮挡，不是打趣", ()
     const out = mineEpisodes(rows as never, CFG, { windowDays: 3650, maxMessages: 100 });
     const ep = out.episodes.find((e) => e.sessionId === "s-shy");
     expect(ep?.kind).toBe("mood_shift");
-  });
-  it("同一句走完评价链要落到害羞，不是踏实", async () => {
-    const rows = [
-      { record_id: "r1", session_id: "s-shy2", role: "user", message_text: "哼，你才可爱", recorded_at: "2026-11-23T12:01:00.000Z" },
-      { record_id: "r2", session_id: "s-shy2", role: "assistant", message_text: "哼那我可不认", recorded_at: "2026-11-23T12:02:00.000Z" },
-    ];
-    const out = mineEpisodes(rows as never, CFG, { windowDays: 3650, maxMessages: 100 });
-    const ep = out.episodes.find((e) => e.sessionId === "s-shy2");
-    expect(ep).toBeTruthy();
-    const ev = emotionEventFromEpisode(ep as never, CFG);
-    expect(ev.label).toBe("害羞");
-  });
-});
-
-/**
- * S14（2026-11-23）：24 个 EMOTION_LABELS 各给一句最典型的说法，
- * 断言「说的就是这个词」就走这个词，而不是被压成失落/失望两档。
- * 语料与 .scratch/s14-probe.mts 逐字一致——探针与用例共用同一份口径。
- */
-const S14_CORPUS: ReadonlyArray<readonly [string, string]> = [
-  ["振奋", "干劲一下就上来了 恨不得马上开工"],
-  ["踏实", "今天按部就班干完了 心里很稳"],
-  ["笃定", "我想清楚了 就这么定 不改了"],
-  ["悬着", "结果还没出来 心里一直悬着"],
-  ["恼火", "这事真把我惹火了 越想越生气"],
-  ["失望", "本来挺期待的 结果让我失望了"],
-  ["不安", "总觉得哪里不对 心里不安"],
-  ["愧疚", "我有点愧疚 好像是我做错了"],
-  ["害羞", "你别夸我了 哪有那么好"],
-  ["委屈", "我明明没做错 却都怪我 觉得委屈"],
-  ["开心", "今天真的超开心"],
-  ["安心", "你在我身边 我就安心了"],
-  ["感激", "谢谢你陪着我 我挺感激的"],
-  ["自豪", "这件事我自己弄成了 挺自豪"],
-  ["着急", "快来不及了 我有点着急"],
-  ["无奈", "算了 也没办法 有点无奈"],
-  ["意外", "没想到会这样 太意外了"],
-  ["平静", "今天没什么起伏 挺平静的"],
-  ["释然", "想通了 心里一下就释然了"],
-  ["尴尬", "刚才那话说得我有点尴尬"],
-  ["失落", "有点失落 提不起劲"],
-  ["烦躁", "今天特别烦躁 什么事都做不完"],
-  ["欣慰", "看到你这样 我很欣慰"],
-  ["同情", "听你这么说 我挺同情你的"],
-];
-
-describe("S14：一句话点名了哪个情绪，就落哪个标签", () => {
-  const rows: EpisodeSourceRow[] = S14_CORPUS.map(([, text], i) => ({
-    record_id: "rec-" + i,
-    session_id: "s14",
-    role: "user",
-    message_text: text,
-    recorded_at: new Date(Date.UTC(2026, 10, 23, 12, i)).toISOString(),
-  }));
-  const eps = mineEpisodes(rows, CFG, { windowDays: 3650, maxMessages: 200 }).episodes;
-  const byRec = new Map<string, (typeof eps)[number]>();
-  for (const ep of eps) {
-    const rid = ep.quote?.recordId ?? "";
-    if (rid !== "") byRec.set(rid, ep);
-  }
-
-  it("逐条：成事件、kind 是 mood_shift、标签与说的词一致", () => {
-    const wrong: string[] = [];
-    S14_CORPUS.forEach(([want, text], i) => {
-      const ep = byRec.get("rec-" + i);
-      if (ep === undefined) { wrong.push(`${want}（"${text}"）没成事件`); return; }
-      const got = emotionEventFromEpisode(ep, CFG)?.label ?? "(null)";
-      if (got !== want) wrong.push(`${want} -> ${got}（"${text}" / kind ${ep.kind}）`);
-    });
-    expect(wrong).toEqual([]);
-  });
-
-  it("24 个标签全覆盖，一个不缺", () => {
-    const produced = new Set<string>();
-    for (const ep of eps) {
-      const label = emotionEventFromEpisode(ep, CFG)?.label ?? "";
-      if (label !== "") produced.add(label);
-    }
-    expect(produced.size).toBe(S14_CORPUS.length);
   });
 });
 
@@ -648,15 +411,14 @@ describe("A14：没点名情绪、但明说自己不好受的句子也要成事�
     expect(missed).toEqual([]);
   });
 
-  it("这些句子的情绪落在负向一侧（价 < 0），不是踏实也不是开心", () => {
+  it("这些句子的价是负的（价 < 0），不是踏实也不是开心", () => {
+    // 标签由 LLM 自评给出（ADR-0031）；词面只决定极性与强度，这里钉的是软情绪句的负价，不断言标签。
     const wrong: string[] = [];
     SOFT.forEach((text, i) => {
       const ep = byRec.get("soft-" + i);
       if (ep === undefined) return;
-      const ev = emotionEventFromEpisode(ep, CFG);
-      if (ev === undefined) { wrong.push(`"${text}" 没派生出情绪`); return; }
-      const valence = ev.valence ?? 0;
-      if (!(valence < 0)) wrong.push(`"${text}" 价 ${valence} / 标签 ${ev.label}`);
+      const valence = ep.valence ?? 0;
+      if (!(valence < 0)) wrong.push("\"" + text + "\" 价 " + valence);
     });
     expect(wrong).toEqual([]);
   });
@@ -709,17 +471,6 @@ describe("S13：说定「往后怎么办」的句子要成事件（约定语域�
       if (ep.kind !== "agreement") wrong.push(`"${text}" 落成 ${ep.kind}`);
     }
     expect(wrong).toEqual([]);
-  });
-
-  it("约定的评价走生活分支：不判「预期被违背」，基调是正向", () => {
-    const eps = mineOne("我们说好了 以后周末你要是不忙就陪我聊会儿 别一个人待着");
-    const ep = eps[0];
-    expect(ep?.kind).toBe("agreement");
-    const a = episodeAppraisal(ep!);
-    // 工作分支默认给 0.5，正好等于 pickTemplateRaw 的 violated 门 —— 约定不是被违背。
-    expect(a.expectationViolation).toBe(0);
-    expect(a.lifeDomain).toBe(true);
-    expect(a.lifeTone).toBe("positive");
   });
 
   it("冲突与派活不被约定语域抢走（反向闸：顺序在同族之前）", () => {

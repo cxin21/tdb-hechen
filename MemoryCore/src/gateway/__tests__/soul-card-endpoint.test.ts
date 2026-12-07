@@ -292,7 +292,7 @@ describe("GET /v3/soul/card · /v3/soul/turn（S2 注入数据源）", () => {
     const onData = (on.sendJson.mock.calls[0]![2] as { data: Record<string, unknown> }).data;
     expect(onData.state).toBeDefined();
     const st = onData.state as Record<string, unknown>;
-    for (const k of ["mood", "relation", "goals", "working", "flags", "warnings", "asOf", "evidenceIds", "stateHash", "dynamicText"]) {
+    for (const k of ["mood", "relation", "goals", "working", "warnings", "asOf", "evidenceIds", "stateHash", "dynamicText"]) {
       expect(st).toHaveProperty(k);
     }
     expect((st.dynamicText as string).length).toBeLessThanOrEqual(400);
@@ -306,8 +306,9 @@ describe("GET /v3/soul/card · /v3/soul/turn（S2 注入数据源）", () => {
     expect(Object.keys(offData).sort()).toEqual(["chars", "openLoops", "sections", "text"]);
   });
 
-  // ADR-0030 D3：尾巴只交代处境，红线不再拼成「红线：…」进文本——它只参与仲裁，改 flags。
-  it("§6：红线只改 flags，不进动态段文本（ADR-0030 D3）", async () => {
+  // ADR-0030 D3 + ADR-0032：尾巴只交代处境，红线不拼成「红线：…」进文本；
+  // flags 八字段（tone/initiative/…）已随规则链退场——它们算完即弃，没有消费方。
+  it("§6：红线不进动态段，也不再有 flags 中间量（ADR-0030 D3 / ADR-0032）", async () => {
     const store = {
       readSoulState: async () => ({ valence: 0, arousal: 0.3, baselineValence: 0, baselineArousal: 0.3, sampleCount: 3, updatedAt: "2026-11-11T00:00:00.000Z" }),
       readSoulMoodState: async () => null,
@@ -323,9 +324,8 @@ describe("GET /v3/soul/card · /v3/soul/turn（S2 注入数据源）", () => {
       ],
     });
     const { sendJson } = await call("/v3/soul/turn?team=t&user=u&agent=a", "GET", store, { getReadAgentProfile });
-    const st = (sendJson.mock.calls[0]![2] as { data: { state: { dynamicText: string; flags: Record<string, unknown> } } }).data.state;
-    expect(st.flags.tone).toBe("neutral");
-    expect(st.flags.disclosure).toBe("guarded");
+    const st = (sendJson.mock.calls[0]![2] as { data: { state: { dynamicText: string; flags?: unknown } } }).data.state;
+    expect(st).not.toHaveProperty("flags");
     expect(st.dynamicText).not.toContain("红线：");
     expect(st.dynamicText).not.toContain("不虚报进度");
     expect(st.dynamicText).not.toContain("旧红线已撤销");

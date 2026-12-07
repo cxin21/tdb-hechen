@@ -27,7 +27,6 @@ import {
 } from "../persona.js";
 import {
   activeEmotions,
-  appraiseEmotion,
   decayedIntensity,
   emptyMood,
   integrateMood,
@@ -588,37 +587,39 @@ describe("persona：准入 / 更新 / 合并 / 降级 / 冻结 / 复活 / 预算
 // ───────────────────────────── 情绪 / 心境
 
 describe("emotion：情绪有对象并衰减，心境无对象有基线", () => {
-  it("情绪按半衰期衰减；低于阈值的情绪退出活跃集", () => {
-    const ev = appraiseEmotion({
+  it("情绪按半衰期衰减：三条半衰期后只剩八分之一", () => {
+    const ev = {
       id: "e1",
       at: NOW,
       object: "召回精度",
-      appraisal: { goalRelevance: 0.8, expectationViolation: -0.6, control: 0.4, normCompatibility: 0.8, agency: "self" },
+      label: "恼火",
+      valence: -0.6,
+      arousal: 0.45,
+      intensity: 0.6,
       halfLifeHours: CFG.emotionHalfLifeHours,
-    });
-    expect(ev.intensity).toBeGreaterThan(0.2);
-    expect(decayedIntensity(ev, NOW)).toBeCloseTo(ev.intensity, 5);
-    const later = new Date(Date.parse(NOW) + CFG.emotionHalfLifeHours * 3600_000).toISOString();
-    expect(decayedIntensity(ev, later)).toBeCloseTo(ev.intensity / 2, 2);
-    const muchLater = new Date(Date.parse(NOW) + 12 * CFG.emotionHalfLifeHours * 3600_000).toISOString();
-    expect(activeEmotions([ev], muchLater, 0.15)).toHaveLength(0);
+      appraisal: { goalRelevance: 0.8, expectationViolation: 0.6, control: 0.4, normCompatibility: 0.8, agency: "self" },
+    };
+    expect(decayedIntensity(ev, NOW)).toBeCloseTo(0.6, 3);
+    const later = new Date(Date.parse(NOW) + CFG.emotionHalfLifeHours * 3 * 3600_000).toISOString();
+    expect(decayedIntensity(ev, later)).toBeCloseTo(0.075, 2);
   });
 
-  it("心境是慢变量：单次强情绪只把读数推离基线一部分，随后向基线回落", () => {
-    const base = emptyMood(NOW);
-    const ev = appraiseEmotion({
+  it("心境是慢变量：一条负向读数把当下拉离基线，但推不动底子", () => {
+    const ev = {
       id: "e2",
       at: NOW,
       object: "召回精度",
-      appraisal: { goalRelevance: 0.9, expectationViolation: 0.9, control: 0.2, normCompatibility: 0.9, agency: "environment" },
+      label: "恼火",
+      valence: -0.6,
+      arousal: 0.5,
+      intensity: 0.6,
       halfLifeHours: CFG.emotionHalfLifeHours,
-    });
-    const spike = integrateMood(base, [ev], NOW, CFG);
-    expect(spike.valence).toBeLessThan(base.valence);
-    expect(Math.abs(spike.valence - base.baselineValence)).toBeLessThan(0.5); // 不被单次事件拉满
-    const later = new Date(Date.parse(NOW) + 3 * CFG.moodHalfLifeHours * 3600_000).toISOString();
-    const settled = integrateMood(spike, [], later, CFG);
-    expect(Math.abs(settled.valence - settled.baselineValence)).toBeLessThan(Math.abs(spike.valence - spike.baselineValence));
+      appraisal: { goalRelevance: 0.9, expectationViolation: 0.9, control: 0.2, normCompatibility: 0.9, agency: "environment" },
+    };
+    const m = integrateMood(emptyMood(NOW), [ev], NOW, CFG);
+    expect(m.valence).toBeLessThan(0);
+    expect(m.baselineValence).toBeGreaterThan(-0.05);
+    expect(m.sampleCount).toBe(1);
   });
 
   it("渲染给的是「与基线比」的读数，并只在有对象、够强时才给理由", () => {
@@ -633,7 +634,7 @@ describe("emotion：情绪有对象并衰减，心境无对象有基线", () => 
     const reading = readMood(mood, { threshold: CFG.moodDeviationThreshold });
     expect(reading.deltaValence).toBeLessThan(0);
     expect(reading.phrase).toBeTruthy();
-    const noObject = readMood(mood, { emotion: { ...appraiseEmotion({ id: "x", at: NOW, object: "", appraisal: { goalRelevance: 0.9, expectationViolation: -0.9, control: 0.5, normCompatibility: 0.9, agency: "self" } }) }, threshold: CFG.moodDeviationThreshold });
+    const noObject = readMood(mood, { emotion: { object: "", label: "不安", effectiveIntensity: 0.5 }, threshold: CFG.moodDeviationThreshold });
     expect(noObject.reason).toBeFalsy(); // 对象未知 → 不给理由（不编）
   });
 });

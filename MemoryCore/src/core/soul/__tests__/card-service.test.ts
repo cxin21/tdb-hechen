@@ -548,10 +548,10 @@ describe("soul card service：v13 的实现路径", () => {
     expect(blockOf(card, "now")).not.toContain("心里那点");
   });
 
-  // A2（r7a2 P1-4）：卡侧原先直接照抄 soul_mood_state.label——那是**上一轮 appraisal 的 top 情绪名**
-  //（「意外」「不安」），不是按 (valence - baseline) 派生的档位名；尾巴侧却走 reconcileMoodLabel 复核同向。
-  // 生产同秒实测：soul_mood_state.label=意外、dv=+0.0388 → 尾巴「平静」，卡「心里那点意外还在」。
-  it("卡：心境名与偏离同向（r7a2 P1-4 卡/尾同源）", async () => {
+  // ADR-0032 收口：卡与尾巴都只读 soul_mood_state.label 这一个源，不再按 (valence - baseline)
+  // 派生档位名——那是第二个标签源（r7a2 生产同秒实测：卡印「意外」、尾印「平静」）。
+  // 自由文本标签（ADR-0031 D2）不在代码里改写；偏离由「比基线」那行承担，标签只说此刻是什么情绪。
+  it("卡与尾巴同源：都读落库标签，不再派生档位名（ADR-0032）", async () => {
     const { store } = makeStore({
       readSoulState: async () => ({
         valence: 0.05,
@@ -574,11 +574,10 @@ describe("soul card service：v13 的实现路径", () => {
     });
     const card = await assembleSoulCard({ store, tenant: TENANT, now: NOW });
     const turn = await assembleTurnState({ store, tenant: TENANT, now: NOW });
-    // 同源：两通道对「现在什么心境」只有一个答案。
-    expect(blockOf(card, "now")).toContain("心里那点平静还在");
-    expect(blockOf(card, "now")).not.toContain("意外");
-    expect(turn.mood.label).toBe("平静");
-    // 反面：偏离真的到了 -0.3（沉）且落库名同向时，仍保留原名（reconcile 只纠正反向/中性词）。
+    // 同源：两通道对「现在什么心境」只有一个答案——落库的「意外」。
+    expect(blockOf(card, "now")).toContain("心里那点意外还在");
+    expect(turn.mood.label).toBe("意外");
+    // 反面：落库名与偏离同向（沉 + 失望）时原样保留，不回退成档位词。
     const deep = makeStore({
       readSoulState: async () => ({
         valence: 0.5,

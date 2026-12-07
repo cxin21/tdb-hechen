@@ -1,35 +1,24 @@
 /**
- * P5 心境动力学（纯函数）：半衰期 36–168h（默认 48h，恢复 ADR 口径）的衰减、
- * 调节只回收超出部分、归因一致性门、「承诺到期被指出」不许落正向，
- * 以及重评保留原事件的身份（id/at/object）。
+ * P5 心境动力学（纯函数）：半衰期 36–168h（默认 48h，恢复 ADR 口径）的衰减与调节。
  *
  * 这些数字是验收口径的一部分，不靠「手感」：48h 半衰期就是 factor=0.5，
  * 三天（1.5 个半衰期）后偏离量必须落在 2^-1.5 ≈ 0.354 倍附近。
+ *
+ * 情绪评价链（appraiseEmotion / 归因一致性门 / 承诺到期 / 重评）已随 ADR-0031/0032 退场：
+ * 标签现在由 LLM 每轮自评给出，代码只做心境聚合、衰减与调节。
  */
 import { describe, expect, it } from "vitest";
 import {
   MOOD_HALF_LIFE_DEFAULT_HOURS,
   MOOD_HALF_LIFE_MAX_HOURS,
   MOOD_HALF_LIFE_MIN_HOURS,
-  applyAppraisalConsistency,
-  appraiseEmotion,
   decayMoodTowardBaseline,
   moodDecayFactor,
   moodSignAt,
   normalizeMoodHalfLife,
-  reappraiseEmotion,
   regulateMood,
-  type AppraisalVector,
-  type EmotionEvent,
   type MoodState,
 } from "../emotion.js";
-import {
-  emotionReappraisalFromEpisode,
-  episodeAppraisal,
-  promiseOverduePointedOut,
-  reappraisalDiffers,
-} from "../episode.js";
-import { resolveSoulConfig, type SoulEpisode } from "../types.js";
 
 function mood(partial: Partial<MoodState> = {}): MoodState {
   return {
@@ -42,36 +31,6 @@ function mood(partial: Partial<MoodState> = {}): MoodState {
     ...partial,
   };
 }
-
-function ep(partial: Partial<SoulEpisode> & { episodeId: string; at: string }): SoulEpisode {
-  return {
-    day: partial.at.slice(0, 10),
-    kind: "work",
-    title: "一次推进",
-    object: "",
-    participants: ["何晨", "assistant"],
-    userStance: "",
-    agentStance: "",
-    cost: "",
-    outcome: "",
-    valence: 0,
-    arousal: 0,
-    intensity: 0.4,
-    evidenceIds: ["m1"],
-    sessionId: "s1",
-    quote: null,
-    affectSource: "none",
-    ...partial,
-  };
-}
-
-const APPRAISAL: AppraisalVector = {
-  goalRelevance: 0.6,
-  expectationViolation: 0.5,
-  control: 0.6,
-  normCompatibility: 0.8,
-  agency: "self",
-};
 
 describe("半衰期口径：36–168h，默认 48h", () => {
   it("任何来源的半衰期都夹进 36–168（24→36，48→48，500→168，缺省 48）", () => {
@@ -134,193 +93,5 @@ describe("心境调节：只回收超出阈值的部分", () => {
     expect(r.mood.valence).toBeCloseTo(1 - (excess - 0.35) * 0.2, 6);
     expect(r.mood.valence).toBeGreaterThan(0.3);
     expect(r.deltaValence).toBeLessThan(0);
-  });
-});
-
-describe("归因一致性门：agency 与 selfCause/otherCause 同侧互斥", () => {
-  it("self ⇒ 只 selfCause；other ⇒ 只 otherCause；environment ⇒ 两侧都不是", () => {
-    const self = applyAppraisalConsistency({ ...APPRAISAL, agency: "self", selfCause: false, otherCause: true });
-    expect([self.selfCause, self.otherCause]).toEqual([true, false]);
-    const other = applyAppraisalConsistency({ ...APPRAISAL, agency: "other", selfCause: true, otherCause: false });
-    expect([other.selfCause, other.otherCause]).toEqual([false, true]);
-    const env = applyAppraisalConsistency({ ...APPRAISAL, agency: "environment", selfCause: true, otherCause: true });
-    expect([env.selfCause, env.otherCause]).toEqual([false, false]);
-  });
-
-  it("没有 agency 却两侧都成立：认账优先，去掉 otherCause", () => {
-    // 旧数据/外部调用可能没有 agency 字段：类型上强转，模拟「缺归因」的存量向量。
-    const a = applyAppraisalConsistency({
-      ...APPRAISAL,
-      selfCause: true,
-      otherCause: true,
-      agency: undefined,
-    } as unknown as AppraisalVector);
-    expect([a.selfCause, a.otherCause]).toEqual([true, false]);
-  });
-
-  it("appraiseEmotion 出口已过门：agency=self 的事件不会带 otherCause", () => {
-    const e = appraiseEmotion({
-      at: "2026-11-01T00:00:00.000Z",
-      object: "召回链路",
-      appraisal: { ...APPRAISAL, agency: "self", otherCause: true },
-    });
-    expect(e.appraisal.selfCause).toBe(true);
-    expect(e.appraisal.otherCause).toBe(false);
-  });
-});
-
-describe("承诺到期被指出：不许落「踏实」", () => {
-  const overdue = ep({
-    episodeId: "ep-overdue",
-    at: "2026-11-03T00:00:00.000Z",
-    kind: "correction",
-    object: "对账",
-    title: "被追问承诺",
-    userStance: "你答应过的那笔账还没交呢",
-    agentStance: "嗯",
-  });
-
-  it("识别「承诺 + 到期/没交」的话术，但不把「已经补上了」当成催账", () => {
-    expect(promiseOverduePointedOut(overdue)).toBe(true);
-    expect(
-      promiseOverduePointedOut({
-        userStance: "上次说的那个补上了吗",
-        title: "",
-        object: "",
-      }),
-    ).toBe(false);
-  });
-
-  it("评价变成「我的事」且禁正向，判出来的情绪不是踏实", () => {
-    const a = episodeAppraisal(overdue);
-    expect(a.positiveForbidden).toBe(true);
-    expect(a.agency).toBe("self");
-    expect(a.selfCause).toBe(true);
-    expect(a.otherCause).toBe(false);
-    const e = appraiseEmotion({ at: overdue.at, object: overdue.object, appraisal: a });
-    expect(e.label).not.toBe("踏实");
-    expect(e.valence).toBeLessThan(0);
-  });
-
-  it("正向模板被禁时兜底成负面（selfCause ⇒ 愧疚，否则不安）", () => {
-    const positive: AppraisalVector = {
-      goalRelevance: 0.9,
-      expectationViolation: 0.1,
-      control: 0.9,
-      normCompatibility: 1,
-      agency: "self",
-      positiveForbidden: true,
-    };
-    const e = appraiseEmotion({ at: "2026-11-03T00:00:00.000Z", object: "对账", appraisal: positive });
-    expect(e.label).toBe("愧疚");
-    const other = appraiseEmotion({
-      at: "2026-11-03T00:00:00.000Z",
-      object: "对账",
-      appraisal: { ...positive, agency: "other", selfCause: false, otherCause: true },
-    });
-    expect(other.label).toBe("不安");
-  });
-});
-
-describe("重评：保留原事件，另起一条读数", () => {
-  const repaired = ep({
-    episodeId: "ep-repaired",
-    at: "2026-11-02T00:00:00.000Z",
-    kind: "correction",
-    object: "召回链路",
-    userStance: "你改完没？",
-    agentStance: "已经补上了，改完了",
-    outcome: "已按你说的改完",
-    intensity: 0.6,
-  });
-
-  it("没修复的事件不产生重评", () => {
-    expect(emotionReappraisalFromEpisode(ep({ episodeId: "ep-x", at: "2026-11-02T00:00:00.000Z" }), resolveSoulConfig({}))).toBeNull();
-  });
-
-  it("修复后重评读数与原读数不同，但 id/at/object 不漂移", () => {
-    const original: EmotionEvent = appraiseEmotion({
-      id: repaired.episodeId,
-      at: repaired.at,
-      object: repaired.object,
-      appraisal: { ...APPRAISAL, expectationViolation: 0.9, normCompatibility: 0.2, agency: "other" },
-    });
-    const next = emotionReappraisalFromEpisode(repaired, resolveSoulConfig({}));
-    expect(next).not.toBeNull();
-    const merged = reappraiseEmotion(original, next!);
-    expect(merged.id).toBe(original.id);
-    expect(merged.at).toBe(original.at);
-    expect(merged.object).toBe(original.object);
-    expect(reappraisalDiffers(original, next)).toBe(true);
-    // 同一标签不算重评（避免把「还是那个情绪」写成两条账）。
-    expect(reappraisalDiffers(original, { ...original })).toBe(false);
-  });
-});
-
-describe("归因门不把「他在场」当成「他在怪我」", () => {
-  it("他提不同意见（agency=other、otherCause=true）落不安，不落委屈", () => {
-    const e = appraiseEmotion({
-      at: "2026-11-06T00:00:00.000Z",
-      object: "召回链路",
-      appraisal: {
-        goalRelevance: 0.47,
-        expectationViolation: 0.65,
-        control: 0.3,
-        normCompatibility: 0.35,
-        agency: "other",
-      },
-    });
-    // 门只补「他造成的」（otherCause），不替他补「他在怪我」（otherBlame）。
-    expect(e.appraisal.otherCause).toBe(true);
-    expect(e.appraisal.otherBlame).not.toBe(true);
-    expect(e.label).toBe("不安");
-  });
-
-  it("我按方案开工（agency=self、selfCause=true）落笃定，不因为「我造成的」就认错", () => {
-    const e = appraiseEmotion({
-      at: "2026-11-06T00:00:00.000Z",
-      object: "召回链路",
-      appraisal: {
-        goalRelevance: 0.84,
-        expectationViolation: 0.25,
-        control: 0.75,
-        normCompatibility: 0.8,
-        agency: "self",
-      },
-    });
-    expect(e.appraisal.selfCause).toBe(true);
-    expect(e.appraisal.selfFault).not.toBe(true);
-    expect(e.label).toBe("笃定");
-  });
-
-  it("他当面追责（otherBlame）仍然落委屈/恼火，不被这次拆分抹平", () => {
-    const wronged = appraiseEmotion({
-      at: "2026-11-06T00:00:00.000Z",
-      object: "召回链路",
-      appraisal: {
-        goalRelevance: 0.4,
-        expectationViolation: 0.75,
-        control: 0.7,
-        normCompatibility: 0.6,
-        agency: "other",
-        otherCause: true,
-        exculpated: true,
-      },
-    });
-    expect(wronged.label).toBe("委屈");
-    const angry = appraiseEmotion({
-      at: "2026-11-06T00:00:00.000Z",
-      object: "召回链路",
-      appraisal: {
-        goalRelevance: 0.4,
-        expectationViolation: 0.75,
-        control: 0.7,
-        normCompatibility: 0.2,
-        agency: "other",
-        otherCause: true,
-        otherBlame: true,
-      },
-    });
-    expect(angry.label).toBe("恼火");
   });
 });

@@ -274,7 +274,7 @@ export interface SoulEmotionRecord {
   goalId?: string | null;
   /** P5：评价五维 + 一致性门后的标记（audit 用；与 appraisal 同源，读面只需其一）。 */
   dimensions?: Record<string, number | string | boolean | undefined> | null;
-  /** 判定所用模板版本（emotion.ts 的 EMOTION_TEMPLATE_VERSION）。 */
+  /** 判定所用版本（emotion-turn.ts 的 EMOTION_TEMPLATE_VERSION = llm-self-appraisal-v1）。 */
   templateVersion: string;
   /** 判定时刻（ISO）。 */
   appraisedAt: string;

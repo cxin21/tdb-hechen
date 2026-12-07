@@ -11,7 +11,7 @@
  */
 
 import type { MemoryTdaiConfig } from "../../config.js";
-import { moodSignAt, objectRecurrence, type ObjectHit } from "../soul/emotion.js";
+import { moodSignAt, type ObjectHit } from "../soul/emotion.js";
 import { foldClusterAwareWithMeta } from "./recall-fold-cluster.js";
 import { stripMemoryLineMeta } from "./memory-line-meta.js";
 import { readSceneIndex } from "../scene/scene-index.js";

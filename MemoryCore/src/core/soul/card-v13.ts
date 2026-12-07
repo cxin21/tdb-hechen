@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import { clampRedlines } from "./card.js";
 import type { CardRedline, CardSegment } from "./card.js";
-import { isReusableAffectObject, isStoredEmotionExpired } from "./emotion.js";
+import { isReusableAffectObject } from "./emotion.js";
 import { outcomeScore } from "../store/soul-self-store.js";
 import type { SoulCalibrationRow } from "../store/soul-event-types.js";
 import type { MoodTone } from "./temperament.js";
@@ -1571,7 +1571,7 @@ const BAND_ENTER = 0.15;
  * 档位词（moodLabelForDeviation 的派生六档）——它们描述「偏离的方向与幅度」，不是对某件事的情绪。
  *
  * A2r7（2026-11-23）生产实测：soul_mood_state 落库 label=失落、衰减后偏离只有 -0.03，
- * reconcileMoodLabel 按「名与偏离反向」把它换成「平静」，而 soul_state.emotion_object 还是
+ * 尾巴侧曾按「名与偏离反向」把它换成「平静」，而 soul_state.emotion_object 还是
  * 「我今天有点难过」。卡上于是印出「心里那点平静还在，冲着我今天有点难过」：
  * 前半句说没有情绪，后半句说有一件事在影响我。原因不是数据脏，是两类名词混用了一个句式。
  * 判据落在这里而不是渲染侧临时判断：档位词后面一律不挂宾语。
@@ -1681,39 +1681,17 @@ function nowBlock(input: SoulCardV13Input, warnings: string[]): BuiltV13Block | 
     const renderNow = typeof input.now === "string" && input.now !== "" ? input.now : new Date().toISOString();
     // A2：结构化慢心境同样会过期。旧实现只在 structuredMood === null 时判，
     // 于是 soul_mood_state 里 intensity=0 / 19 天前的「平静」仍会写「心里那点平静还在」。
-    const structuredStale =
-      structuredMood !== null &&
-      ((structuredMood.intensity !== undefined && structuredMood.intensity <= 0.01) ||
-        (structuredMood.updatedAt !== undefined &&
-          structuredMood.updatedAt !== "" &&
-          isStoredEmotionExpired(
-            {
-              label,
-              intensity: Number(structuredMood.intensity ?? 0),
-              at: structuredMood.updatedAt,
-              asOf: structuredMood.updatedAt,
-            },
-            renderNow,
-          )));
+    // ADR-0032：年龄不再判死。落库强度已是写入时的值，时刻由卡面自己的时间戳承担。
+    const structuredStale = structuredMood !== null
+      && structuredMood.intensity !== undefined && structuredMood.intensity <= 0.01;
     // A2 Round16：旧实现在缺 emotionWrittenAt 时把 asOf 退成 emotionAt，等于把「落库时已经衰减过的强度」
     // 再从事件时刻衰减一遍（二次衰减），把还活着的情绪提前判死。写入时刻未知时只信强度门，
     // 不再做年龄/衰减推算——宁可多留一条低强度情绪，也不把「他刚说过的话」判成过期。
-    const fallbackWrittenAt = String(input.mood?.emotionWrittenAt ?? "");
     const fallbackStale =
       structuredMood === null &&
       input.mood?.emotionAt !== undefined &&
       input.mood?.emotionIntensity !== undefined &&
-      (Number(input.mood.emotionIntensity) <= 0.01 ||
-        (fallbackWrittenAt !== "" &&
-          isStoredEmotionExpired(
-            {
-              label,
-              intensity: Number(input.mood.emotionIntensity),
-              at: String(input.mood.emotionAt),
-              asOf: fallbackWrittenAt,
-            },
-            renderNow,
-          )));
+      Number(input.mood.emotionIntensity) <= 0.01;
     const staleEmotion = structuredMood !== null ? structuredStale : fallbackStale;
     if (label !== "" && !staleEmotion) {
       // t25/F1：这是 soul_state.emotion_object 最后一个直拼入口。历史脏值
@@ -1721,7 +1699,7 @@ function nowBlock(input: SoulCardV13Input, warnings: string[]): BuiltV13Block | 
       // 不在卡面抄判断；挡掉后只写「心里那点X还在。」，不改写、不解释、不补别的句子。
       const rawObject = oneLine(input.mood?.emotionObject ?? "");
       // A2r7/A2r9（2026-11-23）生产实测：soul_mood_state 落库 label=失落、valence -0.03，
-      // reconcileMoodLabel 判「名与偏离反向」→ 换成档位词「平静」，而 emotion_object 仍是
+      // 尾巴侧判「名与偏离反向」→ 换成档位词「平静」，而 emotion_object 仍是
       // 「我今天有点难过」。卡上于是印出「心里那点平静还在，冲着我今天有点难过」——
       // 前半句说没有情绪，后半句说有一件事在影响我。
       //

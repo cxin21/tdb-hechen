@@ -3,8 +3,8 @@
  *
  * 合同：
  *   - 纯读：只调 listSoulEmotions / listSoulGateStats，不写任何表。
- *   - `decayedIntensity` 由**读侧现算**（decayedStoredIntensity(row, now)），库里存的是
- *     事件当时的原始强度；只衰一次，调用方不要再乘一遍。
+ *   - `intensity` 原样回读数的落库值（不再读侧按标签半衰期重算：标签已是自由文本，
+ *     没有可查的半衰期表；年龄由每行的 at 承担）。
  *   - 旧行三列（agency/confidence/objectPerson）补列后是 null：null 表示「当时没这一维」，
  *     不是 0 / "environment"，所以原样回 null，不伪造缺省值。
  *   - 失败即降级：store 未就绪或缺读方法 → 503 soul_emotions_unavailable；
@@ -13,7 +13,6 @@
 import type { URL } from "node:url";
 import type { ServerResponse } from "node:http";
 import type { CoreTenant, IMemoryStore } from "../core/store/types.js";
-import { decayedStoredIntensity } from "../core/soul/emotion.js";
 
 /** 一次最多回多少行（URL 不该能拉出无限长清单）。 */
 export const SOUL_EMOTIONS_LIMIT_DEFAULT = 50;
@@ -101,8 +100,6 @@ export async function handleSoulEmotionsRoute(
           arousal: r.arousal,
           dominance: typeof r.dominance === "number" ? r.dominance : null,
           intensity: r.intensity,
-          // 只衰一次：库里是原始强度，读侧按该行标签的半衰期重算。
-          decayedIntensity: decayedStoredIntensity({ label: r.label, intensity: r.intensity, asOf: r.at }, now),
           agency: r.agency ?? null,
           confidence: typeof r.confidence === "number" ? r.confidence : null,
           templateVersion: r.templateVersion,
