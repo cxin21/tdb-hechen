@@ -10,6 +10,7 @@ import path from "node:path";
 // P1-T7：类型单一源在 recall-signals.ts——import type 供本文件接口引用，
 // 再 re-export 供 journal 消费方单点 import。
 import type { RecallJournalImportanceGate } from "../tools/recall-signals.js";
+import type { QueryRewriteObservation } from "./query-rewrite.js";
 import type { ValidityFilterStats } from "./validity-policy.js";
 import type { RecallAudience, SensitivityBlockReason } from "./sensitivity-policy.js";
 
@@ -486,6 +487,15 @@ export interface RecallJournalEntry {
   candidates?: RecallJournalCandidates;
   /** S8 D10：人格两通道/漂移观测（缺字段 = 旧条目或本轮无卡）。 */
   soul?: RecallJournalSoul;
+  /**
+   * B3（W4）查询改写观测：本轮检索文本是否被换掉、换成什么代价。
+   *
+   * 缺字段 = **没改写**（门未命中/开关关/无上下文/LLM 原样返回），不是「旧条目」——
+   * 这类字段的语义必须由生产者保证单一含义，否则 journal 上「有改写」与「没记录」
+   * 会被读成同一件事。观测在 performLayeredRecall 里与 retrievalText 同源赋值，
+   * 因此 journal 与 LayeredRecallOutcome 永远一致。
+   */
+  rewrite?: QueryRewriteObservation;
 }
 
 /** S8（2026-11-07）D10：soul 注入观测——与 core/soul/observation.ts 的 SoulJournalFields 同形。 */

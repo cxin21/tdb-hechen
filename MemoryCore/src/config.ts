@@ -465,6 +465,24 @@ export interface RecallConfig {
     negativeTtlMs: number;
   };
   /**
+   * B3（W4 查询改写）：把「这一轮短句、带指代的话」结合最近几轮用户原话，改写成一句
+   * 自足的检索查询，只用于检索侧（向量/FTS/精排）。意图判定、时间窗、当下时态、
+   * assistant-recall 路由与结论层仍吃原文——改写是为了补对象，不是为了改意思。
+   *
+   * LLM 只是加分项：timeoutMs 帽内没返回就用本地拼接（stitch），所以 enabled=true
+   * 不等于「必然多等一个 RTT」。maxTurns clamp [1,8]；timeoutMs 下界 300；
+   * maxChars 下界 40；triggerMaxChars 下界 0（0 = 只按标记触发）。
+   */
+  queryRewrite: {
+    enabled: boolean;
+    maxTurns: number;
+    timeoutMs: number;
+    ttlMs: number;
+    negativeTtlMs: number;
+    maxChars: number;
+    triggerMaxChars: number;
+  };
+  /**
    * V2-3（引擎三 E3.1）：探索位——最终排序后、截断前，结构命中且 recall_count < 池内
    * 中位数的低频候选占末席 + [explore] 标注（默认 true，false = 通道退出）。
    */
@@ -2179,6 +2197,21 @@ export function parseConfig(raw: Record<string, unknown> | undefined): MemoryTda
           // 注意 0 不等于「不等」——0 是旧行为全额等待，所以这里用 300 而不是 0。
           hotPathTimeoutMs: Math.max(0, Math.floor(recallSignalBoost(qe, "hotPathTimeoutMs", 300))),
           negativeTtlMs: Math.max(0, Math.floor(recallSignalBoost(qe, "negativeTtlMs", 30_000))),
+        };
+      })(),
+      // B3（W4）：查询改写（默认开）。门很窄——只在短句或带指代标记时才改写，
+      // 长句自足改写纯亏时延；LLM 帽内没返回就用本地拼接，所以这里开着的真实代价
+      // 只是「命中门时最多等 timeoutMs」（缺省 1200ms）而不是每轮固定支出。
+      queryRewrite: (() => {
+        const qr = obj(recallGroup, "queryRewrite");
+        return {
+          enabled: bool(qr, "enabled") ?? true,
+          maxTurns: Math.max(1, Math.floor(recallSignalBoost(qr, "maxTurns", 3, 8))),
+          timeoutMs: Math.max(300, Math.floor(recallSignalBoost(qr, "timeoutMs", 1200))),
+          ttlMs: Math.max(0, Math.floor(recallSignalBoost(qr, "ttlMs", 600_000))),
+          negativeTtlMs: Math.max(0, Math.floor(recallSignalBoost(qr, "negativeTtlMs", 60_000))),
+          maxChars: Math.max(40, Math.floor(recallSignalBoost(qr, "maxChars", 240))),
+          triggerMaxChars: Math.max(0, Math.floor(recallSignalBoost(qr, "triggerMaxChars", 24))),
         };
       })(),
       // V2-3（引擎三 E3.1/E3.2）注意力平衡旋钮（默认开）+ RV2-2 精排重设计（相关度主导）

@@ -49,6 +49,14 @@ import {
   raceWithTimeoutCap,
   resolveQueryExpansionRunner,
 } from "../recall/query-expand.js";
+// B3（W4）：查询改写——只换检索文本，不动意图判定（详见 query-rewrite.ts 头部）。
+import {
+  recentUserTurns,
+  resolveQueryRewriteRunner,
+  rewriteRecallQuery,
+  toRewriteObservation,
+  type QueryRewriteObservation,
+} from "../recall/query-rewrite.js";
 import { PPR_DEFAULTS, runPPRDetail } from "../recall/ppr.js";
 // D-3（ADR-0025 决定 4）：sensitivity = 注入门（不是排序乘子）。纯函数，零 DB/时钟。
 import {
@@ -632,6 +640,11 @@ export interface LayeredRecallOutcome {
   mood?: string;
   /** R7 meta：分层组装是否生效（结论层非空）。 */
   layered: boolean;
+  /**
+   * B3（W4）：本轮查询改写观测——缺字段 = 没改写（口径见 query-rewrite.ts 的
+   * QueryRewriteObservation）。与 journal 同一变量赋值，两处不可能不一致。
+   */
+  rewrite?: QueryRewriteObservation;
   /** scene index 条目（钩子后续 scene navigation 复用——一次读取两处消费，现状保持）。 */
   sceneIndexEntries: Awaited<ReturnType<typeof readSceneIndex>>;
   /** profile scope 派生（钩子 persona/scene navigation 消费）。 */
@@ -1174,6 +1187,9 @@ export async function performLayeredRecall(params: {
   let tPerfSoulMs61 = 0;
   // 注入度量：人格段字符数——人格已移交 DSH 插件，恒 0（字段保留见 recall-journal.ts 的类型面）。
   let tPerfSoulChars61 = 0;
+  // B3（W4）：改写观测——与 retrievalText 同源赋值（同一处 if），所以 journal 与返回值
+  // 永远说的同一件事。undefined = 本轮没改写（口径见 QueryRewriteObservation 注释）。
+  let rewriteObservation: QueryRewriteObservation | undefined;
 
   // L2/L3 writers scope profile files by team+agent. Recall resolves the same
   // scope and never falls back to the unscoped data root, preventing cross-scope
@@ -2181,8 +2197,55 @@ export async function performLayeredRecall(params: {
           ? ({ ...cfg, recall: { ...cfg.recall, maxResults: rerankWiring.candidates } } as MemoryTdaiConfig)
           : cfg;
       // task-100：l1Budget 只在此处（/v3/recall 端点）透传；钩子路 undefined = 逐位旧行为。
+      // ── B3（W4 查询改写）：只换「检索用的那一个字符串」 ────────────────────
+      // 意图侧（价值信号 / 时间窗 / 当下时态 / assistant-recall 路由 / 结论层候选）
+      // 一律仍吃原文：改写补的是代词与省略指向的对象，一旦让它参与意图判定，
+      // 「你之前说」这类路由信号就会被抹掉。所以这里只产出 retrievalText，
+      // 由检索与精排各自换掉自己的入参。
+      // 代价边界：命中改写门时最多等 rewriteCfg.timeoutMs（缺省 1200ms），帽内没返回
+      // 就用本地拼接句（最近几轮用户原话 + 本轮），所以不存在「改写失败就不召回」。
+      let retrievalText = userText;
+      const rewriteCfg = cfg.recall?.queryRewrite;
+      if (rewriteCfg?.enabled && params.sessionKey) {
+        try {
+          const rewriteTenant = normalizeCoreTenant({
+            teamId: params.isolationFilter?.teamId ?? params.profileIsolation?.teamId ?? "",
+            userId: params.isolationFilter?.userId ?? "",
+            agentId: params.isolationFilter?.agentId ?? params.profileIsolation?.agentId ?? "",
+          });
+          const recentTurns = await recentUserTurns(vectorStore, rewriteTenant, {
+            sessionKey: params.sessionKey,
+            limit: rewriteCfg.maxTurns,
+          });
+          if (recentTurns.length > 0) {
+            const rewriteRunner = await resolveQueryRewriteRunner(
+              cfg.llm,
+              (cfg as { instanceId?: string }).instanceId,
+              logger,
+            );
+            const rew = await rewriteRecallQuery({
+              text: userText,
+              recentTurns,
+              runner: rewriteRunner,
+              cfg: rewriteCfg,
+              logger,
+            });
+            if (rew.source !== "raw" && rew.text !== userText) {
+              retrievalText = rew.text;
+              rewriteObservation = toRewriteObservation(userText, rew, recentTurns.length);
+              logger?.info?.(
+                `${TAG} [query-rewrite] source=${rew.source} rawChars=${userText.length} ` +
+                  `queryChars=${rew.text.length} turns=${recentTurns.length} session=${params.sessionKey}`,
+              );
+            }
+          }
+        } catch (err) {
+          // 改写是加分项：任何异常都退回原文检索，绝不影响本轮召回。
+          logger?.debug?.(`${TAG} [query-rewrite] skipped: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       searchResult = await searchMemories(
-        userText,
+        retrievalText,
         pluginDataDir,
         searchCfg,
         logger,
@@ -2197,7 +2260,7 @@ export async function performLayeredRecall(params: {
       );
       // 精排在复用缓存落位前：缓存持有精排后结果（命中路不再外呼 provider，gate 随缓存复现）。
       await applyRecallRerank(
-        r7CleanQuery,
+        sanitizeText(retrievalText),
         searchResult,
         rerankWiring,
         r7Budget.experienceLimit,
@@ -2734,6 +2797,7 @@ export async function performLayeredRecall(params: {
           block,
           memoryLines,
           ...(soulFields ? { soul: soulFields } : {}),
+          ...(rewriteObservation ? { rewrite: rewriteObservation } : {}),
           // #179 选线观测面（mode:off 也记；字段见 recall-journal.ts 的 RecallJournal*）
           ...(injectionObservation
             ? {
@@ -2780,6 +2844,7 @@ export async function performLayeredRecall(params: {
     experienceCount,
     sessionReused,
     layered,
+    ...(rewriteObservation ? { rewrite: rewriteObservation } : {}),
     sceneIndexEntries,
     profileDataDir,
     profileStorage,
