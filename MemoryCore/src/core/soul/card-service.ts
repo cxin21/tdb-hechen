@@ -18,6 +18,7 @@ import {
 } from "./card-v13.js";
 import { DECLARED_LAYERS } from "./drift.js";
 import {
+  EMOTION_LIVE_HALF_LIVES,
   pickMoodBlend,
   renderMoodLine,
   type EmotionEvent,
@@ -33,6 +34,7 @@ import {
 } from "./soul-prompt.js";
 import { selectBehaviorRows } from "./behavior-evidence.js";
 import { renderLifeSection, selectLifeNote } from "./life-note.js";
+import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
 import { reactionLinesFromEpisodes } from "./reaction.js";
 import { selfModelCardLines } from "./self-model.js";
@@ -66,6 +68,16 @@ import {
   relationObjectIsNonPerson,
   stripProfileLabel,
 } from "../person/profile.js";
+
+/* —— 未完的事（openLoops）的时效 —— */
+/**
+ * 活跃窗（天）：超过这个天数没再活动的承诺不再每轮主动提，只有本轮原话撞上同话题时才补一条。
+ * 与 OPEN_LOOPS_MAX 同一常量区（上限在 traits.ts，时效在这里），不进 config、不做开关。
+ * 时效只决定这一轮注入什么，不改库：status 不写、行不删、不标 stale（她不说 ≠ 她忘了）。
+ */
+export const OPEN_LOOP_ACTIVE_DAYS = 14;
+/** 读库倍数：旧口径只读 3 行等于无料可筛，多读几行才有活跃组可挑。 */
+const OPEN_LOOP_SCAN_FACTOR = 4;
 
 /**
  * 卡组装（S2）：把「表单设定 + 层条目 + 特质投影 + 心境/未完的事」拼成两通道的文本。
@@ -1323,6 +1335,45 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
   };
 }
 
+/** 判重的最短共有长度：短句（「手冲咖啡」这种）重合不算重复，那是同一个话题而不是同一句话。 */
+export const LIFE_BEHAVIOR_OVERLAP_MIN_CHARS = 8;
+
+/**
+ * 归一化：去空白、去首尾标点、小写。只用于「这两处是不是同一句话」的字面比较，
+ * 不参与渲染、不改库。
+ */
+export function normalizeForInjectionDedupe(text: string | null | undefined): string {
+  return String(text ?? "")
+    .replace(/\s+/gu, "")
+    .replace(/^[\p{P}\p{S}]+/u, "")
+    .replace(/[\p{P}\p{S}]+$/u, "")
+    .toLowerCase();
+}
+
+/**
+ * W5（ADR-0037）第二阶段（2026-12-07）：生活段的这条事实是不是 behavior 段已经印过的原话。
+ *
+ * 两段各自独立渲染时，同一句原话可能在「你最近是怎么做的」与「你最近在过的日子」各出现一次——
+ * 同一批事实两个注入点，正是 W1/W5 反复禁止的污染；behavior 是原话本身（信息密度更高），
+ * 所以留 behavior、丢 life。判据是「互为子串且共有长度 ≥ 8 字」：只共享几个字的两句
+ * （「手冲咖啡」这种同话题不同句）不算重复，不误杀。
+ */
+export function lifeStatementDuplicatedByBehavior(
+  statement: string | null | undefined,
+  quotes: ReadonlyArray<string | null | undefined>,
+): boolean {
+  const life = normalizeForInjectionDedupe(statement);
+  if (life === "") return false;
+  for (const quote of quotes ?? []) {
+    const text = normalizeForInjectionDedupe(quote);
+    if (text === "") continue;
+    const shorter = life.length <= text.length ? life : text;
+    if (shorter.length < LIFE_BEHAVIOR_OVERLAP_MIN_CHARS) continue;
+    if (life.includes(text) || text.includes(life)) return true;
+  }
+  return false;
+}
+
 /** 通道 B：心境一行 + 未完的事（≤3 条）+ 校准句（有数据才写），整体 ≤400 字符。 */
 export async function assembleSoulTurn(opts: {
   store: SoulCardStorePort;
@@ -1387,8 +1438,24 @@ export async function assembleSoulTurn(opts: {
   // 强度直接用落库值（worker 落库时已按 now 衰减过），这里不再二次衰减；
   // at 只作读数时刻回执：取情绪自己的时刻，取不到才退回落库时刻。
   const at = String(row?.emotionAt ?? row?.updatedAt ?? "");
-  // ADR-0032：只留强度门，不做年龄判死（旧实现按标签查半衰期，标签已是自由文本）。
-  const emotionLive = Boolean(row?.emotionLabel) && Number(row?.emotionIntensity ?? 0) > 0.01;
+  // 2026-12-07（情绪年龄门）：强度门只回答「还听不听得见」，不回答「是不是此刻的原因」。
+  // 实测：220 小时前记下、强度 0.9 的读数，过了 6×36=216h 仍被写成「因为「选中态」走向还不确定」，
+  // 而同一份数据在 turn-state-assembler 里已被判 stale —— 同一份数据两个答案。
+  // 年龄来源：优先情绪自己的时刻，缺失（不可解析）才用 mood 行的落库时刻；两者都不可解析
+  // 按 live 处理（宁可算新鲜，不误杀）。半衰期取 mood 行已解析出的 moodHalfLifeHours（缺省 36），
+  // 倍数与 turn-state-assembler 的 stale 读同一个导出常量（EMOTION_LIVE_HALF_LIVES）。
+  const emotionAtMs = Date.parse(String(row?.emotionAt ?? ""));
+  const moodUpdatedMs = Date.parse(String(moodRow?.updated_at ?? ""));
+  const emotionAgeMs = Number.isFinite(emotionAtMs) ? emotionAtMs : moodUpdatedMs;
+  const emotionNowMs = Date.parse(turnNow);
+  const emotionAgeHours =
+    Number.isFinite(emotionAgeMs) && Number.isFinite(emotionNowMs)
+      ? Math.max(0, (emotionNowMs - emotionAgeMs) / 3600000)
+      : 0;
+  const emotionLive =
+    Boolean(row?.emotionLabel) &&
+    Number(row?.emotionIntensity ?? 0) > 0.01 &&
+    emotionAgeHours <= EMOTION_LIVE_HALF_LIVES * moodHalfLifeHours;
   const mood: SoulMoodState = {
     valence: curValence,
     arousal: curArousal,
@@ -1439,14 +1506,40 @@ export async function assembleSoulTurn(opts: {
   }
   const moodLine = renderMoodLine(mood);
 
-  const promises =
-    typeof store.listSoulPromises === "function"
-      ? ((await Promise.resolve(store.listSoulPromises(tenant, { status: "open", limit: OPEN_LOOPS_MAX }))) ?? [])
-      : [];
-  const openLoops = promises
-    .map((p) => String(p.content ?? "").replace(/\s+/gu, " ").trim())
-    .filter((t) => t !== "")
-    .slice(0, OPEN_LOOPS_MAX);
+  // 2026-12-07：未完的事不再「取前三条就念」——一条永不关闭的承诺会长期占着尾三位，
+  // 把新出现的未完事挤出去。读多几行（×4）是为了有料可筛：活跃窗内的按原顺序取至多
+  // OPEN_LOOPS_MAX 条；超窗的只在「本轮原话与它共享至少一个中文二字词」时补 1 条到末尾。
+  // 判据要一个观测时刻：用 opts.now（POST /v3/soul/turn 由路由传进来）。没有观测时刻就判不了
+  // 「距今几天」，判不了就不判——退回旧口径（原顺序前 N 条），宁可多提，不误杀也不编。
+  // fail-open：读库或字段异常退回旧口径，不把整条尾巴打掉；只有宽读、窄读两次都失败（库整个
+  // 读不到，不是时效问题）才照旧抛给上游——那是既有语义，observation 靠它记 turn-error。
+  const observeNow = typeof opts.now === "string" ? opts.now : "";
+  let openLoops: string[] = [];
+  try {
+    const promiseRows =
+      typeof store.listSoulPromises === "function"
+        ? ((await Promise.resolve(
+            store.listSoulPromises(tenant, { status: "open", limit: OPEN_LOOPS_MAX * OPEN_LOOP_SCAN_FACTOR }),
+          )) ?? [])
+        : [];
+    openLoops = selectOpenLoops(promiseRows, {
+      now: observeNow,
+      focusText: opts.focusText ?? "",
+      max: OPEN_LOOPS_MAX,
+      activeDays: OPEN_LOOP_ACTIVE_DAYS,
+    });
+  } catch (err) {
+    try {
+      const legacyRows =
+        typeof store.listSoulPromises === "function"
+          ? ((await Promise.resolve(store.listSoulPromises(tenant, { status: "open", limit: OPEN_LOOPS_MAX }))) ?? [])
+          : [];
+      openLoops = plainOpenLoops(legacyRows, OPEN_LOOPS_MAX);
+    } catch {
+      // 宽读、窄读都失败 = 库整个读不到，这不是时效判断的锅，维持旧语义：抛给上游。
+      throw err;
+    }
+  }
 
   const calibrationRows =
     typeof store.listSoulCalibration === "function"
@@ -1507,7 +1600,18 @@ export async function assembleSoulTurn(opts: {
           ? (((await Promise.resolve(store.listSoulAgentLife(tenant, { status: "active", limit: 60 }))) ??
               []) as SoulAgentLifeRow[])
           : [];
-      lifeText = renderLifeSection(selectLifeNote(lifeRows, { focusText: opts.focusText ?? "" }));
+      const lifeNote = selectLifeNote(lifeRows, { focusText: opts.focusText ?? "" });
+      // W5（ADR-0037）第二阶段（2026-12-07）：behavior 段已经印过同一句原话时，life 段不再重复。
+      // behavior 是原话本身（信息密度更高），life 是模板句包着的同一条事实；两处都印
+      // 等于让模板句盖住原话。只影响这一段渲染，不动库、不动 life-note.ts 的话题门；
+      // 全被去重掉就是空串，空节不占位（不写空标题）。
+      const duplicatedByBehavior =
+        lifeNote !== null &&
+        lifeStatementDuplicatedByBehavior(
+          lifeNote.statement,
+          rows.map((behaviorRow) => behaviorRow.quote),
+        );
+      lifeText = duplicatedByBehavior ? "" : renderLifeSection(lifeNote);
     } catch {
       lifeText = "";
     }

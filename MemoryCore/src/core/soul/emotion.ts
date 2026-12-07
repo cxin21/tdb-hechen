@@ -156,6 +156,16 @@ export const EMOTION_EXPIRY_INTENSITY = 0.05;
 export const EMOTION_EXPIRY_HALF_LIVES = 6;
 
 /**
+ * 情绪年龄门（2026-12-07）：超过这么多倍半衰期的读数不再作为「此刻的原因」写进注入面。
+ *
+ * 与 EMOTION_EXPIRY_HALF_LIVES 是同一个数、同一个判据（这里只做别名，不复制数字），
+ * 也与 turn-state-assembler 判 stale 的口径同源——同一份情绪读数不能在「尾巴的原因」
+ * 与「处境行的 stale」两处给出两个答案（2026-12-07 实测：220h 前的强度 0.9 仍被写成
+ * 「因为「选中态」走向还不确定」，而同一份数据在处境侧已被判 stale）。
+ */
+export const EMOTION_LIVE_HALF_LIVES = EMOTION_EXPIRY_HALF_LIVES;
+
+/**
  * 已删除的 MOOD_DECAY_EPSILON（Round7 A2 的按节拍阈值）留档说明。
  *
  * 旧值 0.005 与 10 分钟 tick 互相矛盾；0.0003 又让 |dev|≥0.125 时每 tick 都过门（6 tick 6 条 decay）。

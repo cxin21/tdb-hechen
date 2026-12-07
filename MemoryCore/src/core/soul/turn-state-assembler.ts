@@ -9,6 +9,8 @@
  */
 
 
+import { EMOTION_LIVE_HALF_LIVES } from "./emotion.js";
+
 const NL = String.fromCharCode(10);
 
 type MaybePromise<T> = T | Promise<T>;
@@ -299,8 +301,9 @@ export async function assembleTurnState(options: AssembleTurnStateOptions): Prom
       ? Math.max(0, (nowMs - updatedMs) / 3600000)
       : 0;
     const halfLife = finiteOr(moodRow.half_life_hours, 36);
-    // 与 emotion.ts 的「2 指数 + 6 个半衰期即过期」同一口径：尾巴与状态段不能对同一心境给出两个答案。
-    const staleAfterHours = 6 * (halfLife > 0 ? halfLife : 36);
+    // 与 emotion.ts 的「2 指数 + N 个半衰期即过期」同一口径：尾巴与状态段不能对同一心境给出两个答案。
+    // 2026-12-07：这里的 6 改成读 emotion.ts 的导出常量（同值同源，只写一次）。
+    const staleAfterHours = EMOTION_LIVE_HALF_LIVES * (halfLife > 0 ? halfLife : 36);
     stale = dtHours > staleAfterHours;
     if (stale) {
       // 过期只给中性底色，不把旧情绪装成「现在」。
