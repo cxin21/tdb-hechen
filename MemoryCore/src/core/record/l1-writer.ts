@@ -286,6 +286,21 @@ export function generateMemoryId(): string {
  * 内容归一：去空白、去标点符号、小写——只用来算去重键，不改变落库正文。
  * R23-2：数字之间的小数点先护住再一起换回，否则 \u300c版本 13.5\u300d与\u300c版本 135\u300d会算出同一个 id（0.5 与 05 同理）。
  */
+/**
+ * ADR-0034：事实行的注入文本 = 情境叙事（metadata.narrative），缺失时回落到 record.content。
+ *
+ * 为什么是叙事而不是原子断言：检索单位仍是事实（metadata.fact_phrase 做索引，命中精度不变），
+ * 但注入单位必须是「一件事」——一段两小时的排障被切成十条孤立断言后，每条都成立，
+ * 却没有一条能回答「那天为什么改」。叙事正是把起因/判断/动作/结果装回一个单位。
+ * 缺失时逐位回落旧行为（零行为变化），保证未升级的抽取产出不受影响。
+ */
+function factRowParentText(record: MemoryRecord): string {
+  const raw = (record.metadata as Record<string, unknown> | undefined)?.narrative;
+  if (typeof raw !== "string") return record.content;
+  const text = raw.trim();
+  return text === "" ? record.content : text;
+}
+
 function normalizeForId(content: string): string {
   const guarded = content.replace(/(?<=\d)[.\uff0e](?=\d)/gu, "\u0001");
   // A3 Round24：只去空白与标点，**保留符号**（\p{S}）。旧写法连 ≥ ≤ ± × 一起删掉，于是
@@ -782,7 +797,7 @@ export async function writeMemory(params: {
     for (let i = 0; i < factPlan.rows.length; i++) {
       const row = factPlan.rows[i];
       const rowValidStart = record.valid_start || record.occurred_at || record.createdAt;
-      // ⚠ 关键设计（可用的前提）：行 content 存**父 turn 原文**，不存单条事实短语。
+      // ⚠ 关键设计（可用的前提）：行 content 存**父 turn 原文**（ADR-0034 起优先用情境叙事），不存单条事实短语。
       // 理由（第一性原理）：召回打分/BM25/注入的语义单位都是 turn，而效期失效的单位是
       // (实体,属性)。把 content 换成短语，等于把检索单位偷偷变成片段：同一 turn 的 n 条
       // 事实各占一个 k 槽（槽位通胀）且丢掉说话人/时间语境（实测 turnCov@5 78.4→68.0、
@@ -792,7 +807,7 @@ export async function writeMemory(params: {
       const rowRecord: MemoryRecord = {
         ...record,
         id: factRowIdOf(record.id, i),
-        content: record.content,
+        content: factRowParentText(record),
         valid_start: rowValidStart,
         metadata: {
           ...(record.metadata ?? {}),

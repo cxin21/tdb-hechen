@@ -72,6 +72,24 @@ export function normalizeImportance(raw: unknown): number | undefined {
   return Math.round(raw);
 }
 
+/** 情境叙事的最短/最长（字符）。低于下限视为没写（宁缺毋滥），超过上限只截断不丢。 */
+export const MIN_NARRATIVE_CHARS = 40;
+export const MAX_NARRATIVE_CHARS = 800;
+
+/**
+ * ADR-0034 确定性门：叙事归一化。
+ * 同一防御第二层纪律（与 normalizeImportance / normalizeSensitivity 同形）：LLM 只提议，
+ * 代码裁决 —— 非字符串/空白折叠后不足 40 字一律 undefined（不编造、不补全），
+ * 超过 800 字按整字截断（不切半个代理对）。归一化只做排版（空白折叠），不改语义。
+ */
+export function normalizeNarrative(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const text = raw.replace(/\s+/gu, " ").trim();
+  if (text.length < MIN_NARRATIVE_CHARS) return undefined;
+  if (text.length <= MAX_NARRATIVE_CHARS) return text;
+  return Array.from(text).slice(0, MAX_NARRATIVE_CHARS).join("");
+}
+
 /** 关闭态的空事实集（共享常量，避免每条 memory 分配）。 */
 const NO_FACTS: NormalizedFacts = { phrases: [], triples: [] };
 
@@ -137,6 +155,12 @@ const TAG = "[memory-tdai][l1-extractor]";
 /** A scene segment with its extracted memories (LLM output) */
 interface SceneSegment {
   scene_name: string;
+  /**
+   * ADR-0034：情境叙事（起因→判断→动作→结果），由 LLM 在任务二一并产出。
+   * 它是**注入单位**（事实行 content 用它），而每条 memory 仍是原子断言（检索单位/索引）。
+   * 缺失或过短 → undefined，读侧逐位回落到旧行为。
+   */
+  narrative?: string;
   message_ids: string[];
   memories: Array<{
     content: string;
@@ -1248,8 +1272,10 @@ export function parseExtractionResult(
       if (!item || typeof item !== "object") continue;
       const s = item as Record<string, unknown>;
 
+      const narrative = normalizeNarrative(s.narrative);
       scenes.push({
         scene_name: typeof s.scene_name === "string" ? s.scene_name : "未知情境",
+        narrative,
         message_ids: Array.isArray(s.message_ids) ? s.message_ids.map(String) : [],
         memories: Array.isArray(s.memories)
           ? (s.memories as Array<Record<string, unknown>>)
@@ -1300,6 +1326,9 @@ export function parseExtractionResult(
                   if (factsGate && factsOpts?.includeTriples === true && facts.triples.length > 0) {
                     out.factTriples = facts.triples;
                   }
+                  // ADR-0034：叙事随记忆一起下传（同情境的每条记忆都带同一段叙事）。
+                  // 写侧据此把事实行的 content 换成叙事——检索仍按事实命中，注入按叙事给语境。
+                  if (narrative !== undefined) out.narrative = narrative;
                   return out;
                 })(),
                 // 灵魂记忆字段（可选，防御解析）：时空 / 观察推断 / 情感
