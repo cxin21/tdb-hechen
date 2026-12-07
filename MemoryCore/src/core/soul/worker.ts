@@ -87,6 +87,7 @@ import {
   seedLabelRows,
   type TraitProtocolOutput,
 } from "./trait-drift.js";
+import { decayTraitsTowardSeed } from "./trait-homeostasis.js";
 import type { MoodState } from "./emotion.js";
 import { emotionEventFromReading, isMoodRegulationEntry } from "./emotion.js";
 import { allPass, classifyLine, evaluateCandidate, isSelfVoice, normalizeText, personaLength, stripBullet, textHash, textSimilarity } from "./gates.js";
@@ -489,6 +490,20 @@ export interface SoulWorkerReport {
     stateL1: number;
     axes: Array<{ axis: string; net: number; delta: number; reason?: string }>;
     labels: { admitted: number; merged: number; rejected: number };
+  };
+  /**
+   * P0-③ 写侧衰减本轮账：写前把上一份 state 按 (now - updatedAt) 向 seedState 衰减，
+   * 本轮的漂移叠加在衰减后的值上，再写回落库。
+   */
+  traitHomeostasis?: {
+    /** 时间是否真的参与计算（updatedAt 可解析且 elapsedDays > 0）。 */
+    applied: boolean;
+    /** 2^(-elapsedDays / halfLifeDays)；未应用时为 1。 */
+    factor: number;
+    /** now 与 prevTrait.updatedAt 的天数差；时间不可判定时为 0。 */
+    elapsedDays: number;
+    /** 静默期回写是否真的发生（本轮无漂移、只有时间投影改了值）。 */
+    written?: boolean;
   };
   /**
    * 特质阶段未跑的原因，三态不静默：
@@ -1264,6 +1279,31 @@ function traitReportOf(
   };
 }
 
+/**
+ * 逐轴粗比（4 位小数 / 5e-5）：它只决定「这一 tick 要不要把回淡结果写回库」，不是正确性闸门。
+ *
+ * 为什么粗比：decay 每 tick 只把偏离量缩 8.02e-5（半衰期 60 天、tick 10 分钟）。逐位比会让
+ * 每个 tick 都白写一次库。粗比等于把「落盘」量化到 5e-5 —— 这是值空间上的舍入，不是停摆：
+ * 偏离 0.1 约 1 小时落一次，偏离 0.01 约 10 小时，偏离本身 < 5e-5 的轴一次都不写
+ * （它已经坐在 seed 上了，写与不写没有区别）。
+ *
+ * 注意别把两处精度搞混：trait-homeostasis 的**回淡值**保留 10 位小数（见其文件头「量化精度」段），
+ * 那里防的是「回淡被舍回原值、功能静默失效」；这里刻意比它粗，防的是「每 tick 白写一次库」。
+ * 两者用途不同，不要为了「统一精度」把这里改成 10 位——那会让每个租户每天多写 144 次。
+ */
+function traitAxesMoved(state: AxisVector, prev: AxisVector | null | undefined): boolean {
+  if (!prev) return true;
+  for (const axis of SOUL_AXES) {
+    const a = state[axis];
+    const b = prev[axis];
+    if (typeof a !== "number" || typeof b !== "number" || !Number.isFinite(a) || !Number.isFinite(b)) {
+      return true;
+    }
+    if (Number(a.toFixed(4)) !== Number(b.toFixed(4))) return true;
+  }
+  return false;
+}
+
 // 证据时钟（A1 Round19）：lastEvidenceAt 只前进到「最新一条证据本身的时间」，不写 tick 时刻。
 // 回填旧事件（ep.at 早于现有证据）既不能把老化钟归零，也不能让时钟倒退。
 export function advanceEvidenceClock(prevLast: string | undefined, evidenceAts: readonly string[]): string {
@@ -1934,7 +1974,27 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
         // 没有历史 state 时，当前状态从「你设定的」出发：否则新 agent 一出生就和设定不一致，
         // drifted 在还没发生任何漂移时就是 true（审墨 2026-11-07：seed≠0 而 axis 全 0）。
         let traitState: AxisVector = prevTrait?.state ?? seedState;
+        // P0-③ 写侧衰减（audit：driftTraits 只有「净票 → tanh → maxStep → L1」，整份算法没有时间项，
+        // 一次强刺激把某轴推走之后没有任何项把它拉回来，性格只能单向漂移）。
+        //
+        // 为什么在写侧、不在读侧：若库里存「累积原始值」而衰减只在读侧乘因子，每次新漂移都会把
+        // updatedAt 刷新、因子回到 1，于是任意活跃租户的六轴永远停在饱和值——等于不回归，正是现病灶。
+        // 反过来两侧都不衰减，累积值会一直停在最后一次写入的时刻，静默期里看不出任何回归。
+        // 正解是每次写之前先把上一份 state 按 (now - prevTrait.updatedAt) 向 seedState 衰减，
+        // 再叠加本轮漂移、写回落库：库里的值恒等于「到此刻为止已含衰减的真实状态」，
+        // 读侧直接读、不再乘因子，不会二次衰减。
+        const homeo = decayTraitsTowardSeed(traitState, seedState, {
+          now,
+          updatedAt: prevTrait?.updatedAt ?? null,
+        });
+        traitState = homeo.state;
         traitStateForMood = traitState;
+        const homeoReport: NonNullable<SoulWorkerReport["traitHomeostasis"]> = {
+          applied: homeo.applied,
+          factor: Number(homeo.factor.toFixed(6)),
+          elapsedDays: Number(homeo.elapsedDays.toFixed(6)),
+        };
+        report.traitHomeostasis = homeoReport;
         traitDeclaredForMood = seedTraits.length > 0;
         const seedChanged =
           !prevTrait ||
@@ -2148,6 +2208,27 @@ export async function runSoulMaintenance(deps: SoulWorkerDeps): Promise<SoulWork
               `种子归一：表单改了特质，轴值按新种子重算（无净票位移）。before { ${summaryOf(prevTrait?.state)} } after { ${summaryOf(traitState)} }`,
               [`trait_protocol:${TRAIT_PROTOCOL_VERSION}`],
             ),
+          );
+        }
+        // 静默期回写：本轮没有漂移、种子也没改，但时间项确实把值拉动了——不写库的话，
+        // 静默 100 天库里的值还停在上次写入那一刻，「回归」只活在这一次内存计算里，
+        // 下一个 tick 又从同一个旧锚点重算，库里永远看不出变化。
+        // 幂等：decay 以 updatedAt 为锚，连续两次 tick 之间 elapsed 极短，二次回写的值几乎不变
+        // （4 位小数下常常相等，连写都不会触发），不会指数塌陷。
+        // 不写 persona 账本：这不是人格条目的变更，只是同一份事实的时间投影（账本只记「发生过什么」）。
+        if (
+          !stateWritten &&
+          homeo.applied &&
+          typeof store.writeSoulTraitState === "function" &&
+          traitAxesMoved(homeo.state, prevTrait?.state)
+        ) {
+          await Promise.resolve(store.writeSoulTraitState(deps.tenant, { state: homeo.state, seedState, updatedAt: now }));
+          traitState = homeo.state;
+          traitStateForMood = traitState;
+          stateWritten = true;
+          homeoReport.written = true;
+          deps.logger?.info?.(
+            `[soul-trait] homeostasis elapsed=${homeo.elapsedDays.toFixed(1)}d factor=${homeo.factor.toFixed(4)} applied=true`,
           );
         }
         report.seedState = {
