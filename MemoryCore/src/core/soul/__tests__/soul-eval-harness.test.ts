@@ -84,6 +84,8 @@ function weekAgo(n: number) {
 const DESIRE = "我想把门禁这块补完";
 const DUE_TITLE = "把答复结构改成先给结论";
 const LATER_TITLE = "明年再考虑换语言";
+/** 六小时后到期：该提前念。 */
+const SOON_TITLE = "把注入召回再跑一遍";
 /** 未来时刻：还没到就不许念，否则「期待」变成催债。 */
 const LATER_DUE = new Date(NOW.getTime() + 3 * DAY_MS).toISOString();
 
@@ -128,6 +130,21 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     status: "active",
     priority: 0.5,
     due_at: LATER_DUE,
+    valid_from: atDaysAgo(1),
+    created_at: atDaysAgo(1),
+    updated_at: atDaysAgo(1),
+  } as never);
+
+  // G（ADR-0048）：还没到、但快到了的事，提前念一句；三天后的那条不许提前念（下面 leaks 用 LATER_TITLE 兜）。
+  store.upsertSoulGoal(TENANT, {
+    goal_id: "g-soon",
+    owner: "self",
+    kind: "plan",
+    title: SOON_TITLE,
+    why: "",
+    status: "active",
+    priority: 0.5,
+    due_at: new Date(NOW.getTime() + 6 * 3_600_000).toISOString(),
     valid_from: atDaysAgo(1),
     created_at: atDaysAgo(1),
     updated_at: atDaysAgo(1),
@@ -218,6 +235,16 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeHit: 0,
     injectExpected: 2,
     injectHit: (signalPos >= 0 ? 0 : 0) + (signalPos >= 0 && trivialPos >= 0 && signalPos < trivialPos ? 1 : 0) + (signalPos >= 0 ? 1 : 0),
+    leaks: [],
+  });
+
+  const soonRow = store.listSoulGoals!(TENANT, { kind: "plan", limit: 10 }).find((row) => row.title === SOON_TITLE);
+  metrics.push({
+    name: "提前提醒：六小时后到期的提前念、三天后的不念",
+    writeExpected: 1,
+    writeHit: soonRow ? 1 : 0,
+    injectExpected: 1,
+    injectHit: text.includes("还有") && text.includes(SOON_TITLE) && !text.includes(LATER_TITLE) ? 1 : 0,
     leaks: [],
   });
 

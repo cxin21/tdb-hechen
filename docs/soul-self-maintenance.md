@@ -2915,6 +2915,22 @@ cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
 
 - 强度是写侧的粗粒度估计（词面强度 + 标点），不追求精确情绪测量；目标只是把「事故」与「顺手对齐」分开。
 - 半衰期 5 天是按 14 天窗口定的工程取值，不是实验标定；改窗口时必须同步复核它。
+### 5.70 提前提醒：快到了的事先说一句（ADR-0048，2026-12-08）
+
+**它回答什么**：有没有事情还没到点、但已经该惦记了。行形 `- 还有 6 小时：<title>（12-08 16:00 到期）`。
+
+**数据来源**：`soul_goals.due_at`（写入方 `goals.ts:320` 的 `parseGoalDueAt`，plan 白名单里带时间表达才会落到列上）。读面 `listSoulGoals({status:"active", dueBefore: now+24h})`，窗口判断在内存（`selectDueSoon`），`dueBefore` 只收窄扫描。
+
+**注入位置**：`card-service.ts` 的 `openLoops` 数组，排在到期行（ADR-0043）之后、活跃窗旧事之前，共用 `OPEN_LOOPS_MAX` 切片。不新立段落。
+
+**四条硬条件**：`due_at` 可解析；严格晚于 now（已到期的走 ADR-0043）；距到期 ≤ 24 小时；`status` 不是 `done`/`abandoned`（`blocked` 仍念）。
+
+**不写判词**：行里只有剩余时间、标题、到期时点。机检词表见 ADR-0048 判据 P4。
+
+**看什么数字**：`npx vitest run src/core/soul/__tests__/soul-eval-harness.test.ts` 里「提前提醒：六小时后到期的提前念、三天后的不念」这条；注入召回应与总数相等。
+
+**改窗口前先想**：24 小时是「提醒」与「清单」的分界；放大到 72 小时以上，尾巴会变成待办列表，模型对每一条都要表态。
+
 ## 6. 排查清单
 
 ```bash

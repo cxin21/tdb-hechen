@@ -39,6 +39,7 @@ import { renderLifeSection, selectLifeNote } from "./life-note.js";
 import { intentTurnLine } from "./intent-maintenance.js";
 import { stanceShiftLine } from "./stance-shift.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
+import { DUE_SOON_MAX_LINES, DUE_SOON_WINDOW_HOURS, dueSoonLines } from "./due-soon.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
 import { reactionLinesFromEpisodes } from "./reaction.js";
 import { selfModelCardLines } from "./self-model.js";
@@ -1629,8 +1630,18 @@ export async function assembleSoulTurn(opts: {
         )) ?? []) as SoulGoalRow[];
       const dueRows = [...(await readByStatus("active")), ...(await readByStatus("blocked"))];
       const dueLines = dueOpenLoopLines(dueRows, observeNow);
-      // 到期行排在最前：它比活跃窗内的旧事更急；超出上限的部分交给 turn-state 的 slice。
-      if (dueLines.length > 0) openLoops = [...dueLines, ...openLoops].slice(0, OPEN_LOOPS_MAX);
+      // ADR-0048：还没到、但快到了的事，提前一句。同一张表同一条读面，只把时间窗往前推 24 小时。
+      // 到期行在前、提前行在后：已到点的事更急；两者都由 due_at 判，不写判词。
+      const soonMs = Date.parse(observeNow) + DUE_SOON_WINDOW_HOURS * 3600000;
+      const soonBefore = Number.isFinite(soonMs) ? new Date(soonMs).toISOString() : observeNow;
+      const soonRows =
+        ((await Promise.resolve(
+          store.listSoulGoals!(tenant, { status: "active", dueBefore: soonBefore, limit: DUE_SOON_MAX_LINES * 3 }),
+        )) ?? []) as SoulGoalRow[];
+      const dueSoon = dueSoonLines(soonRows, { now: observeNow, limit: DUE_SOON_MAX_LINES });
+      const urgent = [...dueLines, ...dueSoon];
+      // 到期/提前行排在最前：它们比活跃窗内的旧事更急；超出上限的部分交给 turn-state 的 slice。
+      if (urgent.length > 0) openLoops = [...urgent, ...openLoops].slice(0, OPEN_LOOPS_MAX);
     } catch {
       // 读不到目标就当这轮没有到期的事。
     }
