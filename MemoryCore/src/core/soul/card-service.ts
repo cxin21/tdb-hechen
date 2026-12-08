@@ -37,6 +37,7 @@ import {
 import { selectBehaviorRows } from "./behavior-evidence.js";
 import { renderLifeSection, selectLifeNote } from "./life-note.js";
 import { intentTurnLine } from "./intent-maintenance.js";
+import { stanceShiftLine } from "./stance-shift.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
 import { reactionLinesFromEpisodes } from "./reaction.js";
@@ -1729,8 +1730,20 @@ export async function assembleSoulTurn(opts: {
   } catch {
     intentLine = "";
   }
+  // 改口（ADR-0046）：同一 object 前后两条逐字原话并置，改没改由模型自己读（不做极性判定、不写判词）。
+  // 单独 fail-open：读不到事件就当这轮没有改口。窗口 90 天，所以比行为段（60 条/14 天）多读一些。
+  let stanceLine = "";
+  try {
+    const stanceRows =
+      typeof store.listSoulEpisodes === "function"
+        ? (((await Promise.resolve(store.listSoulEpisodes(tenant, { limit: 400 }))) ?? []) as SoulEpisode[])
+        : [];
+    stanceLine = stanceShiftLine(stanceRows, { now: turnNow });
+  } catch {
+    stanceLine = "";
+  }
   return {
-    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine }),
+    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine, stanceLine }),
     ...(sections === undefined ? {} : { sections }),
   };
 }

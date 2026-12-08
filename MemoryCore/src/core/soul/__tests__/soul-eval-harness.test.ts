@@ -137,6 +137,12 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
   ]);
   await runSoulMaintenanceTick({ store, filter: TENANT, config: resolveSoulConfig({}) });
 
+  // E：改口（立场变化）。两条同 object 的原话，后者带明确改口标记——只念两条原话与时点。
+  store.commitSoulEpisodes(TENANT, [
+    ep({ episodeId: "ep-stance-a", at: atDaysAgo(10), object: "召回精度", agentStance: "召回精度先堆数据量就行", intensity: 0.6 }),
+    ep({ episodeId: "ep-stance-b", at: atDaysAgo(3), object: "召回精度", agentStance: "改主意了，召回精度不能只看数据量", intensity: 0.6 }),
+  ]);
+
   const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW.toISOString() });
   const text = String((turn as { text?: string }).text ?? "");
 
@@ -176,6 +182,15 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeHit: chapter ? 1 : 0,
     injectExpected: 1,
     injectHit: chapter && recentText.includes(String(chapter.title)) && (recentBlock?.evidenceIds ?? []).length > 0 ? 1 : 0,
+    leaks: [],
+  });
+
+  metrics.push({
+    name: "改口：两条原话 + 两个时刻念成一行",
+    writeExpected: 1,
+    writeHit: store.listSoulEpisodes!(TENANT, { limit: 50 }).some((row) => row.episodeId === "ep-stance-b") ? 1 : 0,
+    injectExpected: 1,
+    injectHit: text.includes("关于「召回精度」") && text.includes("先堆数据量就行") && text.includes("不能只看数据量") ? 1 : 0,
     leaks: [],
   });
 

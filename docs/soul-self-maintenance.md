@@ -2858,6 +2858,34 @@ cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
 - 只覆盖确定性可判的部分；「像不像人」不在判据里，也不该由另一个模型裁决；
 - 真实 tick 比单点用例慢一个数量级，只在收口与 CI 跑；
 - 场景是手写夹具，不替代线上 `/v3/soul/injection/stats` 的分布观察。
+
+### 5.68 改口：同一 object 前后两条原话并置（ADR-0046，2026-12-08）
+
+#### 5.68.1 现象
+
+同一件事上前后说法变了（先「召回精度先堆数据量就行」，几天后「改主意了，不能只看数据量」），卡面与尾巴都没有任何一处把两句摆在一起；模型只能看到最近一条，于是会沿着旧说法继续讲。
+
+#### 5.68.2 根因
+
+素材齐全但没人并置：`soul_episodes` 有 object / agentStanceFull / userStance / at，行为段只挑「最近 6 条」，对方模型只给可数事实。仓库里 `emotion.ts` 的 `counterfactualStance` 是「有史 vs 无史」，且生产零调用——不能拿它冒充。
+
+#### 5.68.3 修法
+
+- 新增 `MemoryCore/src/core/soul/stance-shift.ts`：`selectStanceShifts` 只认「同一 object（逐字相等）+ 同一侧 + 后句带闭集改口标记 + 两句原话不同」，`renderStanceLine` 输出 `- 关于「obj」：MM-DD HH:mm 「A」 → MM-DD HH:mm 「B」`，时刻复用 `behaviorStamp`（与行为段同一时区）。
+- `turn-state.ts` 增 `stanceLine` 槽位，位置在「未完的事」之后、「这几轮」之前，整行放不下就整行丢。
+- `card-service.ts` 的 `assembleSoulTurn` 里 `listSoulEpisodes(limit 400)` → `stanceShiftLine`，单独 fail-open（读不到就当没有改口）。
+
+#### 5.68.4 判据
+
+- 单测 12 例（`__tests__/stance-shift.test.ts`）：并置成行、无标记不念、object 不逐字相等不并、未来不提前念、超 90 天不念、归档不参与、不混侧、user 自己的改口可念、同一句复述不算、幂等（键不含 now）、limit=0、标记闭集。
+- 评测台新增「改口」场景：写侧 1/1（两条事件落库）+ 注入 1/1（行含 `关于「召回精度」` 与两句原话）；提取/注入总账 4/4、违禁 0。
+- 变异负控两条：去掉改口标记闸 → 2 红；分组键退化成 object 前两字 → 1 红；恢复后 12/12。
+
+#### 5.68.5 诚实边界
+
+- 只认闭集标记；换新说法表达改口会漏（漏比错并便宜）。
+- 不做极性判定、不写判词：改没改、改成什么由模型读原话自己判断（m01467）。
+- 没有新增写路径：消费既有事件行，故“生产写入”这一环由 tick 的 episode 写侧承担。
 ## 6. 排查清单
 
 ```bash

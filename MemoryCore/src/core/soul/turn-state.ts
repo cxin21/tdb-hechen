@@ -26,6 +26,11 @@ export interface SoulTurnStateInput {
    * 已经是渲染好的单行；空串 = 没有通过门禁的方向，整行不写。
    */
   intentLine?: string;
+  /**
+   * 改口：由 stance-shift.ts 选出的一条（同一 object 前后两条逐字原话 + 两个时刻）。
+   * 已是渲染好的单行；空串 = 没有可念的改口，整行不写。
+   */
+  stanceLine?: string;
   maxChars?: number;
 }
 
@@ -56,6 +61,10 @@ export function renderSoulTurnState(input: SoulTurnStateInput): SoulTurnStateRes
     if (withIntent.length <= maxChars) lines.push(intent);
   }
   if (pending !== "") lines.push(pending);
+  // 改口紧跟在未完的事之后：它是同一批事实里的「他/我换过说法」，不是新一轮的方向。
+  // 同样整行丢：两句原话截一半比不念更误导。
+  const stance = oneLine(input.stanceLine ?? "");
+  if (stance !== "" && [...lines, stance].join("\n").length <= maxChars) lines.push(stance);
   if (trend !== "") {
     const withTrend = [mood, trend, intent, pending].filter((line) => line !== "").join("\n");
     // 预算优先保心境与未完的事：方向句放不下就整句丢（不截半句）。
