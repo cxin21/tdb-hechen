@@ -21,7 +21,7 @@ export const RECALL_MAX_LINES = 1;
 export const RECALL_MIN_FOCUS_CHARS = 2;
 
 /** 三种回顾各自的身份。排序的最后一层用它，保证同等条件下的结果确定。 */
-export type RecallKind = "stance" | "recurrence" | "persuasion";
+export type RecallKind = "stance" | "recurrence" | "persuasion" | "missed";
 
 export interface RecallCandidate {
   kind: RecallKind;
@@ -40,7 +40,8 @@ export interface ArbitrateRecallOptions {
   now?: string;
 }
 
-const KIND_ORDER: Record<RecallKind, number> = { stance: 0, recurrence: 1, persuasion: 2 };
+/** 相关度与时刻全同时的定序（固定，不靠传入顺序）：改口 → 重复 → 被说服 → 欠着的回答。 */
+const KIND_ORDER: Record<RecallKind, number> = { stance: 0, recurrence: 1, persuasion: 2, missed: 3 };
 
 function overlapCount(a: Set<string>, b: Set<string>): number {
   let n = 0;

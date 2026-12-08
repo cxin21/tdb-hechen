@@ -193,6 +193,24 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     ep({ episodeId: "ep-persu-a", at: atDaysAgo(9), object: "答复语气", kind: "decision", agentStance: "你说得对，先给结论再解释", intensity: 0.6 }),
   ]);
 
+  // K（ADR-0053）：欠着的回答。他问了一句，她下一句拐到别处——两行都落库，只有问句带 quote。
+  store.commitSoulEpisodes(TENANT, [
+    ep({
+      episodeId: "ep-miss-u",
+      at: atDaysAgo(3),
+      object: "对账脚本",
+      kind: "work",
+      quote: { text: "对账脚本你到底什么时候给我？", role: "user", recordId: "r-miss-u" },
+    }),
+    ep({
+      episodeId: "ep-miss-a",
+      at: atDaysAgo(3),
+      object: "部署窗口",
+      kind: "work",
+      quote: { text: "先看部署窗口吧", role: "assistant", recordId: "r-miss-a" },
+    }),
+  ]);
+
   // 回顾是话题门控的（ADR-0052）：同一批旧事，问哪件事就只念哪一件。
   // 所以每条回顾能力都用各自的话题问一次——这不是绕过门控，而是把门控本身也量进去。
   const turnFor = async (message: string) =>
@@ -210,6 +228,7 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
   const stanceText = textOf(await turnFor("召回精度这块我想再确认一下"));
   const recurText = textOf(await turnFor("注入预算又超了，这次怎么压"));
   const persuText = textOf(await turnFor("答复语气怎么说更合适"));
+  const missText = textOf(await turnFor("对账脚本这块怎么安排"));
 
   const desireRow = store.listSoulGoals!(TENANT, { kind: "desire", limit: 10 }).find((row) => row.title === DESIRE);
   const dueRow = store.listSoulGoals!(TENANT, { kind: "plan", limit: 10 }).find((row) => row.title === DUE_TITLE);
@@ -307,6 +326,18 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     injectExpected: 1,
     injectHit: persuText.includes("关于「答复语气」") && persuText.includes("太生硬") && persuText.includes("你说得对") ? 1 : 0,
     leaks: [],
+  });
+
+  // K：他问过、她没答——只有问起那件事时才念，且念的是他的原话与时刻。
+  metrics.push({
+    name: "欠着的回答：他问过、我后面没接上，尾巴补一句",
+    writeExpected: 0,
+    writeHit: 0,
+    injectExpected: 2,
+    injectHit:
+      (missText.includes("他问过「对账脚本你到底什么时候给我？」") && missText.includes("我一直没答") ? 1 : 0) +
+      (text.includes("对账脚本你到底什么时候给我") ? 0 : 1),
+    leaks: VERDICT_WORDS.test(missText) ? ["欠答行出现判词"] : [],
   });
 
   // 一轮只念一件（ADR-0052）：话题同时提到三件事时，也只能有一条回顾行进来。

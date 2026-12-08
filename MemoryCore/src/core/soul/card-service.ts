@@ -41,6 +41,7 @@ import { renderStanceLine, selectStanceShifts } from "./stance-shift.js";
 import { renderRecurrenceLine, selectRecurrences } from "./recurrence.js";
 import { renderPersuasionLine, selectPersuasion } from "./persuasion.js";
 import { arbitrateRecall } from "./recall-arbiter.js";
+import { renderMissedAnswerLine, selectMissedAnswers } from "./missed-answer.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import { DUE_SOON_MAX_LINES, DUE_SOON_WINDOW_HOURS, dueSoonLines } from "./due-soon.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
@@ -1777,6 +1778,12 @@ export async function assembleSoulTurn(opts: {
         object: shift.object,
         at: shift.acceptAt,
         line: renderPersuasionLine(shift),
+      })),
+      ...selectMissedAnswers(episodeRows, { now: turnNow }).map((row) => ({
+        kind: "missed" as const,
+        object: row.question,
+        at: row.at,
+        line: renderMissedAnswerLine(row),
       })),
     ];
     recallLine = arbitrateRecall(candidates, { focusText: opts.focusText ?? "", now: turnNow });
