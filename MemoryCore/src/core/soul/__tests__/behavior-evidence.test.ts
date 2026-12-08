@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  BEHAVIOR_INTENSITY_FLOOR,
   BEHAVIOR_MAX_ROWS,
   BEHAVIOR_QUOTE_MAX_CHARS,
   behaviorQuote,
   behaviorStamp,
+  behaviorStrength,
   selectBehaviorRows,
 } from "../behavior-evidence.js";
 import type { SoulEpisode } from "../types.js";
@@ -120,5 +122,58 @@ describe("behavior-evidence：注入面的行为事实选择", () => {
     expect(selectBehaviorRows([ep()], { now: "not-a-date" })).toEqual([]);
     expect(selectBehaviorRows([ep({ at: "2026-11-04T09:20:00.000Z" })], { now: NOW, windowDays: 1 })).toEqual([]);
     expect(selectBehaviorRows([], { now: NOW })).toEqual([]);
+  });
+});
+describe("behavior-evidence：显著性衰减（ADR-0047）", () => {
+  it("behaviorStrength：当下等于强度，每个半衰期减半，未来与不可解析为 0", () => {
+    expect(behaviorStrength("2026-11-07T12:00:00.000Z", 0.8, NOW)).toBeCloseTo(0.8, 6);
+    expect(behaviorStrength("2026-11-02T12:00:00.000Z", 0.8, NOW)).toBeCloseTo(0.4, 6);
+    expect(behaviorStrength("2026-10-28T12:00:00.000Z", 0.8, NOW)).toBeCloseTo(0.2, 6);
+    // 强度 0 也留一层底：一次性语气的事件不会一出生就归零。
+    expect(behaviorStrength(NOW, 0, NOW)).toBeCloseTo(BEHAVIOR_INTENSITY_FLOOR, 6);
+    expect(behaviorStrength("2026-11-09T12:00:00.000Z", 0.9, NOW)).toBe(0);
+    expect(behaviorStrength("not-a-date", 0.9, NOW)).toBe(0);
+  });
+
+  it("旧的高强度事件排在新琐事之前（纯新近排序做不到）", () => {
+    const oldStrong = ep({
+      episodeId: "ep-strong",
+      at: "2026-10-26T09:00:00.000Z",
+      intensity: 0.95,
+      agentStanceFull: "那次事故必须先把回滚写出来",
+    });
+    const newMild = ep({
+      episodeId: "ep-mild",
+      at: "2026-11-07T07:00:00.000Z",
+      intensity: 0.05,
+      agentStanceFull: "顺手把日志格式对齐了",
+    });
+    const rows = selectBehaviorRows([newMild, oldStrong], { now: NOW });
+    expect(rows.map((row) => row.quote)).toEqual(["那次事故必须先把回滚写出来", "顺手把日志格式对齐了"]);
+  });
+
+  it("稳态分离：新琐事（强度 0）不会追平 12 天前的强事件（至少 2.5 倍）", () => {
+    const trivial = behaviorStrength(NOW, 0, NOW);
+    const strong = behaviorStrength("2026-10-26T12:00:00.000Z", 0.95, NOW);
+    expect(strong / trivial).toBeGreaterThanOrEqual(2.5);
+  });
+
+  it("窗口内淡忘：衰减后低于下限的事件不进注入面", () => {
+    const mild = ep({ at: "2026-10-24T12:00:00.000Z", intensity: 0, agentStanceFull: "记一下就行" });
+    const big = ep({ at: "2026-10-24T12:00:00.000Z", intensity: 0.5, agentStanceFull: "这次必须追问到底" });
+    const rows = selectBehaviorRows([mild, big], { now: NOW, windowDays: 30 });
+    expect(rows.map((row) => row.quote)).toEqual(["这次必须追问到底"]);
+  });
+
+  it("话题相关度仍在显著性之上：与这轮无关的强事件不能挤掉相关的弱事件", () => {
+    const relevant = ep({ at: "2026-11-07T06:00:00.000Z", intensity: 0.2, agentStanceFull: "复现要先跑一遍" });
+    const strongOther = ep({ at: "2026-10-27T06:00:00.000Z", intensity: 1, object: "结论", agentStanceFull: "那天我把结论按回去了" });
+    const rows = selectBehaviorRows([strongOther, relevant], { now: NOW, focusText: "复现" });
+    expect(rows[0].quote).toBe("复现要先跑一遍");
+  });
+
+  it("显著性只在排序里，不进注入行（行里只有时刻、场合、原话）", () => {
+    const rows = selectBehaviorRows([ep({ intensity: 0.9 })], { now: NOW });
+    expect(Object.keys(rows[0]).sort()).toEqual(["at", "kindLabel", "quote"]);
   });
 });

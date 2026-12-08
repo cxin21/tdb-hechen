@@ -17,6 +17,31 @@ export const BEHAVIOR_MAX_CHARS = 600;
 export const BEHAVIOR_WINDOW_DAYS = 14;
 /** 单条引文上限：保留判断的骨架，砍掉复述上下文的长尾。 */
 export const BEHAVIOR_QUOTE_MAX_CHARS = 100;
+/**
+ * 显著性半衰期（天）：强度按指数衰减，5 天减半（τ = 5/ln2 ≈ 7.2 天）。
+ *
+ * 为什么不是纯新近：人记得久的是「当时多重」，不是「最后一次是什么时候」。
+ * 半衰期取天的量级而不是小时：行为段的窗口是 14 天，小时级半衰期会让 3 天前的事
+ * 与 12 天前的事在排序上没有区别（都趋近 0），等于换了个名目的新近排序。
+ */
+export const BEHAVIOR_DECAY_HALF_LIFE_DAYS = 5;
+/**
+ * 强度下限：情绪强度为 0 的事也会淡，但不该一出生就归零（留一次性语气的底）。
+ *
+ * 为什么是 0.06 而不是 0.15（research-salience 实测换算 + 本仓库复核）：
+ * 下限同时决定「刚发生的琐事」的稳态分。取 0.15 时，5 小时前的顺手日志 ≈ 0.150，
+ * 而 12 天前强度 0.95 的事故 = 0.95×0.5^2.4 ≈ 0.180——只差 1.2 倍，排序几乎靠新近撑；
+ * 取 0.06 后同一对变成 ≈0.060 vs 0.180（3 倍），「当时多重」才真的压住「最近多碎」。
+ */
+export const BEHAVIOR_INTENSITY_FLOOR = 0.06;
+/**
+ * 遗忘下限：衰减后强度低于此值就不进注入面（窗口内的「淡忘」）。
+ *
+ * 0.01 是按「强度下限 0.06 + 14 天窗口」算出来的：强度 0 的琐事在 14 天处 ≈ 0.0086（淡出），
+ * 6 天处 ≈ 0.026（留着），12 天 + 0.95 的事故 ≈ 0.18（留着）。
+ * 取 0.03 会把 6 天前强度 0 的正常事件也筛掉——那不是淡忘，是把窗口砍短了。
+ */
+export const BEHAVIOR_SALIENCE_MIN = 0.01;
 
 export interface SoulBehaviorRow {
   /** 事件时刻（ISO）。 */
@@ -61,6 +86,29 @@ export function behaviorBigrams(text: string | null | undefined): Set<string> {
   return out;
 }
 
+/**
+ * 显著性 = 强度 × 指数衰减（半衰期 BEHAVIOR_DECAY_HALF_LIFE_DAYS）。
+ * 只用于**排序与淡忘**，绝不进注入面：提示词里没有分数，只有原话与时点（m01467）。
+ * 未来时刻或不可解析返回 0（调用方另有过滤，这里再兜一次）。
+ */
+export function behaviorStrength(
+  at: string | null | undefined,
+  intensity: number | null | undefined,
+  now: string,
+  halfLifeDays: number = BEHAVIOR_DECAY_HALF_LIFE_DAYS,
+): number {
+  const atMs = Date.parse(String(at ?? ""));
+  const nowMs = Date.parse(String(now ?? ""));
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return 0;
+  const days = (nowMs - atMs) / 86_400_000;
+  if (days < 0) return 0;
+  const raw = Number(intensity);
+  const base = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+  const salience = Math.max(base, BEHAVIOR_INTENSITY_FLOOR);
+  const life = halfLifeDays > 0 ? halfLifeDays : BEHAVIOR_DECAY_HALF_LIFE_DAYS;
+  return salience * Math.pow(0.5, days / life);
+}
+
 function overlapOf(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   let n = 0;
   for (const token of a) if (b.has(token)) n += 1;
@@ -84,7 +132,7 @@ export function selectBehaviorRows(
   const limit = Math.max(1, Math.min(opts.limit ?? BEHAVIOR_MAX_ROWS, BEHAVIOR_MAX_ROWS));
   const windowMs = Math.max(1, opts.windowDays ?? BEHAVIOR_WINDOW_DAYS) * 86_400_000;
   const focus = behaviorBigrams(opts.focusText ?? "");
-  const scored: Array<{ row: SoulBehaviorRow; focusHits: number; ms: number; id: string }> = [];
+  const scored: Array<{ row: SoulBehaviorRow; focusHits: number; strength: number; ms: number; id: string }> = [];
   const seen = new Set<string>();
   for (const ep of episodes) {
     if (ep.archivedAt) continue;
@@ -97,13 +145,25 @@ export function selectBehaviorRows(
     if (seen.has(quote)) continue;
     seen.add(quote);
     const haystack = quote + " " + String(ep.object ?? "");
+    // 淡忘：窗口内也会被强度衰减筛掉——这是「记得住」与「忘得掉」同一套参数。
+    const strength = behaviorStrength(ep.at, ep.intensity, opts.now);
+    if (strength < BEHAVIOR_SALIENCE_MIN) continue;
     scored.push({
       row: { at: String(ep.at ?? ""), kindLabel: KIND_ZH[ep.kind] ?? "日常", quote },
       focusHits: focus.size === 0 ? 0 : overlapOf(focus, behaviorBigrams(haystack)),
+      strength,
       ms: atMs,
       id: String(ep.episodeId ?? ""),
     });
   }
-  scored.sort((x, y) => y.focusHits - x.focusHits || y.ms - x.ms || x.id.localeCompare(y.id));
+  // 话题相关度 > 显著性（强度×衰减）> 新近 > id：相关度仍是最硬的一层（话题门 ADR-0037 同口径），
+  // 显著性只在同一相关度里决定谁先被念到——旧的强事件压过新的琐事，纯粹新近排序做不到这点。
+  scored.sort(
+    (x, y) =>
+      y.focusHits - x.focusHits ||
+      y.strength - x.strength ||
+      y.ms - x.ms ||
+      x.id.localeCompare(y.id),
+  );
   return scored.slice(0, limit).map((s) => s.row);
 }

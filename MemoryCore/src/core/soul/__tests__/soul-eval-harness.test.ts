@@ -34,6 +34,10 @@ function atDaysAgo(n: number, hour = 3): string {
   return d.toISOString();
 }
 
+function atHoursAgo(n: number): string {
+  return new Date(NOW.getTime() - n * 3_600_000).toISOString();
+}
+
 function tmpDb(): string {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), "soul-eval-")), "vectors.db");
 }
@@ -143,8 +147,20 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     ep({ episodeId: "ep-stance-b", at: atDaysAgo(3), object: "召回精度", agentStance: "改主意了，召回精度不能只看数据量", intensity: 0.6 }),
   ]);
 
+  // F：显著性。12 天前那次强度 0.95 的事，应压过 5 小时前强度 0.05 的琐事——
+  // 人记得久的是「当时多重」，不是「最后一次是什么时候」。
+  store.commitSoulEpisodes(TENANT, [
+    ep({ episodeId: "ep-signal-a", at: atDaysAgo(12), object: "线上回滚", agentStance: "那次事故必须先把回滚写出来", userStance: "这次别再拖", intensity: 0.95 }),
+    ep({ episodeId: "ep-signal-b", at: atHoursAgo(5), object: "日志格式", agentStance: "顺手把日志格式对齐了", userStance: "行", intensity: 0.05 }),
+  ]);
+
   const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW.toISOString() });
-  const text = String((turn as { text?: string }).text ?? "");
+  // 注入面是整段尾巴：turn.text 之外还有按轮段落（行为/生活）。只量 text 会把这两段漏掉，
+  // 让「行为事实有没有被念出来」永远无法被评测台判定（第 5 轮补）。
+  const sections = (turn as { sections?: { behavior?: string; life?: string } }).sections ?? {};
+  const text = [String((turn as { text?: string }).text ?? ""), sections.behavior ?? "", sections.life ?? ""]
+    .filter((part) => part !== "")
+    .join("\n");
 
   const desireRow = store.listSoulGoals!(TENANT, { kind: "desire", limit: 10 }).find((row) => row.title === DESIRE);
   const dueRow = store.listSoulGoals!(TENANT, { kind: "plan", limit: 10 }).find((row) => row.title === DUE_TITLE);
@@ -191,6 +207,17 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeHit: store.listSoulEpisodes!(TENANT, { limit: 50 }).some((row) => row.episodeId === "ep-stance-b") ? 1 : 0,
     injectExpected: 1,
     injectHit: text.includes("关于「召回精度」") && text.includes("先堆数据量就行") && text.includes("不能只看数据量") ? 1 : 0,
+    leaks: [],
+  });
+
+  const signalPos = text.indexOf("必须先把回滚写出来");
+  const trivialPos = text.indexOf("顺手把日志格式对齐了");
+  metrics.push({
+    name: "显著性：旧的高强度事实排在新琐事之前",
+    writeExpected: 0,
+    writeHit: 0,
+    injectExpected: 2,
+    injectHit: (signalPos >= 0 ? 0 : 0) + (signalPos >= 0 && trivialPos >= 0 && signalPos < trivialPos ? 1 : 0) + (signalPos >= 0 ? 1 : 0),
     leaks: [],
   });
 
