@@ -1618,10 +1618,15 @@ export async function assembleSoulTurn(opts: {
   // desire 不参与（它的 due_at 恒 null）；读不到就当没有，不影响其它段。
   if (typeof store.listSoulGoals === "function" && observeNow !== "") {
     try {
-      const dueRows =
+      // 2026-12-08（评测台抓到的真缺陷）：到期未做的 plan 会被 tick 降成 blocked「欠着」
+      // （goals.ts 时间段：active + 过期 → blocked，reason 带 GOAL_OVERDUE_REASON_PREFIX）。
+      // 只读 active 的话，这行在第一次 tick 之后就再也不出现——正好漏掉它唯一该出现的时候。
+      // 所以两档一起读：到期与否由 due_at 判，状态只决定它是不是还挂在账上。
+      const readByStatus = async (status: "active" | "blocked"): Promise<SoulGoalRow[]> =>
         ((await Promise.resolve(
-          store.listSoulGoals(tenant, { status: "active", dueBefore: observeNow, limit: DUE_LINES_MAX * 3 }),
+          store.listSoulGoals!(tenant, { status, dueBefore: observeNow, limit: DUE_LINES_MAX * 3 }),
         )) ?? []) as SoulGoalRow[];
+      const dueRows = [...(await readByStatus("active")), ...(await readByStatus("blocked"))];
       const dueLines = dueOpenLoopLines(dueRows, observeNow);
       // 到期行排在最前：它比活跃窗内的旧事更急；超出上限的部分交给 turn-state 的 slice。
       if (dueLines.length > 0) openLoops = [...dueLines, ...openLoops].slice(0, OPEN_LOOPS_MAX);

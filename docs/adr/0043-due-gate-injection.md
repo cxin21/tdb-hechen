@@ -46,3 +46,14 @@
 - [x] 测试 __tests__/due-injection.test.ts（到期形态与判词禁令、未来、desire/不可解析/空 now、上限、装配集成）
 - [x] 变异负控：`dueOpenLoopLines` 恒返回空 → 3 例转红，恢复即绿
 - [x] docs/soul-self-maintenance.md §5.66 + AGENTS.md 决策链
+
+## 更正（2026-12-08，评测台抓到）
+
+本节的决定「读 listSoulGoals({status:active, dueBefore:now})」在真实 tick 下永远读不到行：
+goals.ts 的时间段会把 active 且已过期的 plan 降成 blocked（reason 前缀「过期未兑现：」），
+于是这行在它唯一该出现的时候（第一次 tick 之后）被自己的状态机挡在门外。函数级与装配级用例都没抓到，
+因为装配级用例手插的是 active 行。
+
+改法：读面按 active 与 blocked 两档各读一次、按 goal_id 合并；到不到期只由 due_at 判，
+状态只表示这条目标是否还挂在账上。判据与形态不变（仍无判词、仍上限 2 条）。
+判别力由 ADR-0045 的评测台 H2/H5 承担：收回 active-only 即转红。
