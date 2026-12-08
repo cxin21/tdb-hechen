@@ -41,7 +41,7 @@ function mine(texts: string[]) {
 }
 
 describe("P0-1 kind→layer 映射表", () => {
-  it("十五个 kind 逐项断言：哪些层有信息量是判据，不是渲染配置", () => {
+  it("十六个 kind 逐项断言：哪些层有信息量是判据，不是渲染配置", () => {
     // 一次写全表，任何一项漂移都直接红：漏改、手滑、加 kind 忘登记都会在这里暴露。
     expect(EPISODE_KIND_LAYERS).toEqual({
       correction: ["identity"],
@@ -61,6 +61,8 @@ describe("P0-1 kind→layer 映射表", () => {
       tease: ["relationship"],
       // S13（2026-11-24）：约定既划边界，也记「我们之间说定了什么」。
       agreement: ["boundary", "relationship"],
+      // ADR-0054：问句只进事件层（供欠答使用），不挂任何人格层。
+      ask: [],
     });
   });
 
@@ -115,16 +117,20 @@ describe("P0-1 纯任务指令不产生 layers", () => {
   });
 });
 
-describe("P0-1 问句不误判（isUtteranceLike 语义）", () => {
-  it("问句即使带「照上次」这类语气词也不产事件：问是在问，不是派活/裁决", () => {
+describe("P0-1 问句通道（ADR-0054）", () => {
+  it("问句落成 ask 事件，但永不进人格候选：问是在问，不是派活/裁决", () => {
     const { episodes, stats } = mine([
       "你把全量测试跑完了吗？",
       "照上次那样改，行吗？",
-      "这个导出功能要怎么改呢",
+      "这个导出功能要怎么改呢？",
     ]);
-    expect(episodes).toHaveLength(0);
-    expect(stats.candidates).toBe(0);
+    // 2026-12-08（ADR-0054）：此前这里断言「一条事件都不产」——语料级评测证明那条口径让
+    // 「他问过什么」永远进不了事件层，欠答（ADR-0053）在生产上只剩恰好命中词表的问句可用。
+    // 现在问句落 ask：无情绪、零权重、不挂人格层，所以人格候选仍必须是 0。
+    expect(episodes.map((ep) => ep.kind)).toEqual(["ask", "ask", "ask"]);
+    expect(stats.candidates).toBe(3);
     expect(stats.personaCandidates).toBe(0);
+    expect(episodes.every((ep) => (ep.layers?.length ?? 0) === 0)).toBe(true);
   });
 });
 

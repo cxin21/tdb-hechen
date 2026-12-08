@@ -45,13 +45,14 @@ describe("P0-B 最小任务通道（work）", () => {
     expect(ep.title.startsWith("任务：")).toBe(true);
   });
 
-  it("问句不产：以 ？ 结尾、或以 吗/呢 收尾的都在问，不是在派活", () => {
+  it("问句不落 work：以 ？ 结尾、或以 吗/呢 收尾的都在问，不是在派活（ADR-0054 起落 ask）", () => {
     const { episodes } = mine([
       "你把全量测试跑完了吗？",
-      "这个导出功能要怎么改呢",
+      "这个导出功能要怎么改呢？",
       "我该先看哪一块？",
     ]);
-    expect(episodes).toHaveLength(0);
+    expect(episodes.map((ep) => ep.kind)).toEqual(["ask", "ask", "ask"]);
+    expect(episodes.some((ep) => ep.kind === "work")).toBe(false);
   });
 
   it("太短 / 没有动作词 / 注入体都不产（宁窄勿宽）", () => {

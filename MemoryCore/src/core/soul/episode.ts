@@ -22,6 +22,7 @@ import type {
 import { normalizeText, stripBullet, textHash } from "./gates.js";
 import { deriveEmotionObject, extractAffectReferent } from "./emotion.js";
 import { appraiseBlameSlots, claimOfFix } from "./slots.js";
+import { isQuestion } from "./question-mark.js";
 import { normalizePersonNameCandidate } from "../record/person-hints.js";
 
 /** L0 读面最小形状（只依赖列，不依赖 store 实现）。 */
@@ -304,6 +305,7 @@ export const KIND_ZH: Record<SoulEpisodeKind, string> = {
   tease: "打趣",
   agreement: "约定",
   work: "任务",
+  ask: "提问",
 };
 
 const KIND_BASE_VALENCE: Record<SoulEpisodeKind, number> = {
@@ -324,6 +326,8 @@ const KIND_BASE_VALENCE: Record<SoulEpisodeKind, number> = {
   agreement: 0.25,
   // work 不代表他有情绪：方向恒 0，强度由 scoreAffect 单独给固定小值。
   work: 0,
+  // ask 同理：他问事不等于他对这件事有态度，方向恒 0（ADR-0054）。
+  ask: 0,
 };
 
 const KIND_WEIGHT: Record<SoulEpisodeKind, number> = {
@@ -344,6 +348,8 @@ const KIND_WEIGHT: Record<SoulEpisodeKind, number> = {
   daily: 1,
   // 最低权重：派活是背景信息，不该盖过任何一条真有态度的短句（排序用）。
   work: 0,
+  // ask 与 work 同级：问句只提供「他问过什么」，不参与排序竞争。
+  ask: 0,
 };
 
 /**
@@ -381,6 +387,8 @@ export const EPISODE_KIND_LAYERS: Readonly<Record<SoulEpisodeKind, readonly Soul
   tease: ["relationship"],
   agreement: ["boundary", "relationship"],
   work: [],
+  // ask 不挂任何人格层：他问了什么，不足以证明我是谁、我信什么、我们的边界在哪。
+  ask: [],
 };
 
 /**
@@ -579,6 +587,12 @@ function classifyMainKind(text: string): { kind: SoulEpisodeKind; signals: strin
   const life = classifyLifeKind(text);
   if (life !== null && !isTaskInstruction(text)) return life;
   if (isTaskInstruction(text)) return { kind: "work", signals: ["task_instruction"] };
+  // 2026-12-08（ADR-0054）：普通问句也要成为事件。
+  // 语料级评测实测：四段日常对话只落 1 条 episode——「对账脚本你到底什么时候给我？」这类问句
+  // 在十五张标记表上零命中，cls=null 就被下面的挖掘循环整条丢弃；于是 ADR-0053 的欠答能力
+  // 在生产上只对「恰好命中词表的问句」生效。ask 只补这一条通道：无情绪、零权重、不挂人格层，
+  // 让「他问过什么」进事件层，供欠答与自我史用（它不进人格候选，见 EPISODE_KIND_LAYERS.ask）。
+  if (isQuestion(text)) return { kind: "ask", signals: ["question"] };
   return null;
 }
 
@@ -642,6 +656,9 @@ function layersOf(
   kind: SoulEpisodeKind,
   signals: readonly SoulEpisodeSignal[],
 ): SoulLayer[] | undefined {
+  // ADR-0054：ask 是「所有词表都落空」的中性兜底，不挂任何层。附带信号若真带情绪，
+  // 那句话本来就会被生活语域或工作语域先接走，轮不到 ask；让它在这里翻案等于给问句投票权。
+  if (kind === "ask") return undefined;
   const want = new Set<SoulLayer>(EPISODE_KIND_LAYERS[kind] ?? []);
   for (const s of signals) want.add(s.layer);
   if (want.size === 0) return undefined;
@@ -683,6 +700,8 @@ function scoreAffect(
   // 2026-11-07（P0-B）：work 不评分——派活句里出现「必须/完全」是任务要求，不是他的情绪。
   // 固定 0 / 0.25 / 0.15：够进事件史与特质投票，够不到心境门的强度阈值。
   if (kind === "work") return { valence: 0, arousal: 0.25, intensity: 0.15, source: "lexicon" };
+  // ask 同理：问句里的「怎么/为什么」是提问方式，不是他的情绪（ADR-0054）。
+  if (kind === "ask") return { valence: 0, arousal: 0.15, intensity: 0.1, source: "lexicon" };
   // 生活语域：方向由词面极性给（软情绪词一律负向），强度落 0.42 附近——
   // 够进心境，又不会被读成一次强冲击。嘴硬 / 害羞给 valence 0：她既没难过也没高兴。
   if (isLifeKind(kind)) {
@@ -913,7 +932,10 @@ export function mineEpisodes(
           cls.kind === "divergence" ||
           // P0-B：work 只是「有动作词」的兜底分类，一旦槽位判定这是冲我来的，
           // 它必须让位给 complaint——派活不追责，追责不派活。
-          cls.kind === "work"
+          cls.kind === "work" ||
+          // ADR-0054：ask 是「十五张表全落空」的中性兜底；一旦槽位判定这话是冲我来的
+          // （「这你也叫改完？」），它就该是追责，不是提问。
+          cls.kind === "ask"
         ) {
           // P0-1：改的是 kind（身份），附带信号整批保留——work 升格成追责时，
           // 「他说过多少次」这类 identity/boundary 证据不该跟着一起消失。
@@ -1169,7 +1191,7 @@ export function episodeRepaired(ep: {
 export function emotionObjectForEpisode(ep: Pick<SoulEpisode, "kind" | "object"> & { userStance?: string }): string {
   // 2026-11-07（P0-B）：work 只喂特质投票与自我史，不进情绪对象/心境——
   // 把「跑下全量测试」当情绪对象，等于说他对着测试用例有态度。
-  if (ep.kind === "work") return "";
+  if (ep.kind === "work" || ep.kind === "ask") return "";
   const fromStance = extractAffectReferent(ep.userStance);
   if (fromStance !== "") return fromStance;
   const raw = typeof ep.object === "string" ? ep.object.trim() : "";

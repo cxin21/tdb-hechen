@@ -12,31 +12,22 @@
  */
 import type { SoulEpisode } from "./types.js";
 import { behaviorBigrams, behaviorStamp } from "./behavior-evidence.js";
+// 2026-12-08（ADR-0054）：问句判据挪到 question-mark.ts——事件分类兜底也要用它。
+import { MISSED_QUESTION_MAX_CHARS, isQuestion } from "./question-mark.js";
 
 /** 只看近 14 天：两周前的问句此刻补答已经不合时宜。 */
 export const MISSED_ANSWER_WINDOW_DAYS = 14;
 export const MISSED_ANSWER_MAX_LINES = 1;
-export const MISSED_QUESTION_MIN_CHARS = 6;
-export const MISSED_QUESTION_MAX_CHARS = 60;
 export const MISSED_LINE_MAX_CHARS = 200;
 
-/** 问句标记（闭集，确定性）：问号优先，没有问号时看这些词。 */
-export const QUESTION_MARKS = [
-  "？",
-  "?",
-  "吗",
-  "怎么",
-  "为什么",
-  "什么",
-  "哪",
-  "多少",
-  "多久",
-  "如何",
-  "是不是",
-  "能不能",
-  "要不要",
-  "有没有",
-] as const;
+// 问句判据与字数窗住进 question-mark.ts（零依赖），这里原样再导出，
+// 既有 import 与测试一个字都不用改。
+export {
+  MISSED_QUESTION_MAX_CHARS,
+  MISSED_QUESTION_MIN_CHARS,
+  QUESTION_MARKS,
+  isQuestion,
+} from "./question-mark.js";
 
 export interface MissedAnswer {
   /** 问句本身（逐字，≤60 字）。 */
@@ -55,13 +46,6 @@ function oneLine(text: string): string {
   return String(text ?? "").replace(/\s+/gu, " ").trim();
 }
 
-/** 这句话是不是在问事。 */
-export function isQuestion(text: string): boolean {
-  const line = oneLine(text);
-  const chars = [...line].length;
-  if (chars < MISSED_QUESTION_MIN_CHARS || chars > MISSED_QUESTION_MAX_CHARS) return false;
-  return QUESTION_MARKS.some((mark) => line.includes(mark));
-}
 
 function clipQuestion(raw: string | null | undefined): string {
   const line = [...oneLine(raw ?? "")];
