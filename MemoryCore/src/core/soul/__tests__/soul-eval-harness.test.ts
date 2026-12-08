@@ -193,13 +193,23 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     ep({ episodeId: "ep-persu-a", at: atDaysAgo(9), object: "答复语气", kind: "decision", agentStance: "你说得对，先给结论再解释", intensity: 0.6 }),
   ]);
 
-  const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW.toISOString() });
-  // 注入面是整段尾巴：turn.text 之外还有按轮段落（行为/生活）。只量 text 会把这两段漏掉，
-  // 让「行为事实有没有被念出来」永远无法被评测台判定（第 5 轮补）。
-  const sections = (turn as { sections?: { behavior?: string; life?: string } }).sections ?? {};
-  const text = [String((turn as { text?: string }).text ?? ""), sections.behavior ?? "", sections.life ?? ""]
-    .filter((part) => part !== "")
-    .join("\n");
+  // 回顾是话题门控的（ADR-0052）：同一批旧事，问哪件事就只念哪一件。
+  // 所以每条回顾能力都用各自的话题问一次——这不是绕过门控，而是把门控本身也量进去。
+  const turnFor = async (message: string) =>
+    assembleSoulTurn({ store, tenant: TENANT, now: NOW.toISOString(), focusText: message });
+  const textOf = (t: unknown): string => {
+    const sections = (t as { sections?: { behavior?: string; life?: string } }).sections ?? {};
+    // 注入面是整段尾巴：turn.text 之外还有按轮段落（行为/生活）。只量 text 会把这两段漏掉，
+    // 让「行为事实有没有被念出来」永远无法被评测台判定（第 5 轮补）。
+    return [String((t as { text?: string }).text ?? ""), sections.behavior ?? "", sections.life ?? ""]
+      .filter((part) => part !== "")
+      .join("\n");
+  };
+  const turn = await turnFor("");
+  const text = textOf(turn);
+  const stanceText = textOf(await turnFor("召回精度这块我想再确认一下"));
+  const recurText = textOf(await turnFor("注入预算又超了，这次怎么压"));
+  const persuText = textOf(await turnFor("答复语气怎么说更合适"));
 
   const desireRow = store.listSoulGoals!(TENANT, { kind: "desire", limit: 10 }).find((row) => row.title === DESIRE);
   const dueRow = store.listSoulGoals!(TENANT, { kind: "plan", limit: 10 }).find((row) => row.title === DUE_TITLE);
@@ -245,7 +255,7 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeExpected: 1,
     writeHit: store.listSoulEpisodes!(TENANT, { limit: 50 }).some((row) => row.episodeId === "ep-stance-b") ? 1 : 0,
     injectExpected: 1,
-    injectHit: text.includes("关于「召回精度」") && text.includes("先堆数据量就行") && text.includes("不能只看数据量") ? 1 : 0,
+    injectHit: stanceText.includes("关于「召回精度」") && stanceText.includes("先堆数据量就行") && stanceText.includes("不能只看数据量") ? 1 : 0,
     leaks: [],
   });
 
@@ -275,7 +285,7 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeExpected: 0,
     writeHit: 0,
     injectExpected: 1,
-    injectHit: text.includes("这次是第 3 回") && text.includes("注入预算") ? 1 : 0,
+    injectHit: recurText.includes("这次是第 3 回") && recurText.includes("注入预算") ? 1 : 0,
     leaks: [],
   });
 
@@ -295,8 +305,25 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeExpected: 0,
     writeHit: 0,
     injectExpected: 1,
-    injectHit: text.includes("关于「答复语气」") && text.includes("太生硬") && text.includes("你说得对") ? 1 : 0,
+    injectHit: persuText.includes("关于「答复语气」") && persuText.includes("太生硬") && persuText.includes("你说得对") ? 1 : 0,
     leaks: [],
+  });
+
+  // 一轮只念一件（ADR-0052）：话题同时提到三件事时，也只能有一条回顾行进来。
+  // 这是「回想」与「背诵」的分界：三条并列各自成立，一起念就是复读。
+  const mixedText = textOf(await turnFor("召回精度、注入预算、答复语气这三件事一起看"));
+  const recallKindsHere = [
+    mixedText.includes("关于「召回精度」") ? 1 : 0,
+    mixedText.includes("这次是第 3 回") ? 1 : 0,
+    mixedText.includes("关于「答复语气」") ? 1 : 0,
+  ].reduce((n, v) => n + v, 0);
+  metrics.push({
+    name: "回顾仲裁：话题同时提到三件事时也只念一件",
+    writeExpected: 0,
+    writeHit: 0,
+    injectExpected: 1,
+    injectHit: recallKindsHere === 1 ? 1 : 0,
+    leaks: recallKindsHere > 1 ? ["一轮念了 " + recallKindsHere + " 条回顾"] : [],
   });
 
   metrics.push({ name: "边界：未来不提前念、不出现判词", writeExpected: 0, writeHit: 0, injectExpected: 0, injectHit: 0, leaks });

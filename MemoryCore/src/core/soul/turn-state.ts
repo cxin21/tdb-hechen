@@ -27,17 +27,11 @@ export interface SoulTurnStateInput {
    */
   intentLine?: string;
   /**
-   * 改口：由 stance-shift.ts 选出的一条（同一 object 前后两条逐字原话 + 两个时刻）。
-   * 已是渲染好的单行；空串 = 没有可念的改口，整行不写。
+   * 回顾（ADR-0052）：改口 / 重复 / 被说服 三条里被仲裁选中、且与本轮话题相关的那**一条**。
+   * 已是渲染好的单行；空串 = 这轮没有值得提的旧事（或都不沾话题），整行不写。
+   * 三个槽位合成一个，是刻意的：一轮摊开三种旧事叫背诵，不叫回想。
    */
-  stanceLine?: string;
-  /** 重复（ADR-0049）：同一件事第 N 回了，只给次数与日期。 */
-  recurrenceLine?: string;
-  /**
-   * 被说服（ADR-0051）：同一 object 上他先反对、她后来接受，两段原话 + 两个时刻。
-   * 优先级最低：它比「改口」「重复」都更接近回顾，预算不够时先丢它。
-   */
-  persuasionLine?: string;
+  recallLine?: string;
   maxChars?: number;
 }
 
@@ -68,17 +62,10 @@ export function renderSoulTurnState(input: SoulTurnStateInput): SoulTurnStateRes
     if (withIntent.length <= maxChars) lines.push(intent);
   }
   if (pending !== "") lines.push(pending);
-  // 改口紧跟在未完的事之后：它是同一批事实里的「他/我换过说法」，不是新一轮的方向。
-  // 同样整行丢：两句原话截一半比不念更误导。
-  const stance = oneLine(input.stanceLine ?? "");
-  if (stance !== "" && [...lines, stance].join("\n").length <= maxChars) lines.push(stance);
-  // 重复行放在改口之后：先看「说法变了没有」，再看「事情第几回了」——顺序反了会先下结论。
-  const recurrence = oneLine(input.recurrenceLine ?? "");
-  if (recurrence !== "" && [...lines, recurrence].join("\n").length <= maxChars) lines.push(recurrence);
-  // 被说服放在最后：它回答的是「上一次怎么讲通的」，比「说法变了没有」「第几回了」更远一层。
-  // 整行丢，与其它事实行同一条规矩——两句原话截一半比不念更误导。
-  const persuasion = oneLine(input.persuasionLine ?? "");
-  if (persuasion !== "" && [...lines, persuasion].join("\n").length <= maxChars) lines.push(persuasion);
+  // 回顾紧跟在未完的事之后：它是同一批旧事里选出的一条，不是新一轮的方向。
+  // 整行丢：两句原话截一半比不念更误导。
+  const recall = oneLine(input.recallLine ?? "");
+  if (recall !== "" && [...lines, recall].join("\n").length <= maxChars) lines.push(recall);
   if (trend !== "") {
     const withTrend = [mood, trend, intent, pending].filter((line) => line !== "").join("\n");
     // 预算优先保心境与未完的事：方向句放不下就整句丢（不截半句）。

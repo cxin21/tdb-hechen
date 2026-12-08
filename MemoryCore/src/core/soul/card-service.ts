@@ -37,9 +37,10 @@ import {
 import { selectBehaviorRows } from "./behavior-evidence.js";
 import { renderLifeSection, selectLifeNote } from "./life-note.js";
 import { intentTurnLine } from "./intent-maintenance.js";
-import { stanceShiftLine } from "./stance-shift.js";
-import { recurrenceLines } from "./recurrence.js";
-import { persuasionLines } from "./persuasion.js";
+import { renderStanceLine, selectStanceShifts } from "./stance-shift.js";
+import { renderRecurrenceLine, selectRecurrences } from "./recurrence.js";
+import { renderPersuasionLine, selectPersuasion } from "./persuasion.js";
+import { arbitrateRecall } from "./recall-arbiter.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import { DUE_SOON_MAX_LINES, DUE_SOON_WINDOW_HOURS, dueSoonLines } from "./due-soon.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
@@ -1748,29 +1749,42 @@ export async function assembleSoulTurn(opts: {
   } catch {
     intentLine = "";
   }
-  // 改口（ADR-0046）：同一 object 前后两条逐字原话并置，改没改由模型自己读（不做极性判定、不写判词）。
-  // 单独 fail-open：读不到事件就当这轮没有改口。窗口 90 天，所以比行为段（60 条/14 天）多读一些。
-  // 重复（ADR-0049）：同一件事第 N 回了。与改口共用同一次事件读——两条腿同源，
-  // 分开读会让它们在不同的事件快照上判同一批数据（并发写时会自相矛盾）。
-  let stanceLine = "";
-  let recurrenceLine = "";
-  let persuasionLine = "";
+  // 回顾（ADR-0052）：改口（ADR-0046）/ 重复（ADR-0049）/ 被说服（ADR-0051）三条各自决定「什么算数」，
+  // 这里只回答「同时有几条都算数时念哪一条」——一轮摊开三种旧事叫背诵，不叫回想。
+  // 三条腿共用同一次事件读：分开读会在不同的事件快照上判同一批数据（并发写时会自相矛盾）。
+  // 仲裁要求与本轮话题至少共享一个二字词；不沾就不念（不看话题就念旧事不叫回想）。单独 fail-open。
+  let recallLine = "";
   try {
     const episodeRows =
       typeof store.listSoulEpisodes === "function"
         ? (((await Promise.resolve(store.listSoulEpisodes(tenant, { limit: 400 }))) ?? []) as SoulEpisode[])
         : [];
-    stanceLine = stanceShiftLine(episodeRows, { now: turnNow });
-    recurrenceLine = recurrenceLines(episodeRows, { now: turnNow })[0] ?? "";
-    // 被说服（ADR-0051）：他先反对、她后来接受。与改口/重复共用同一次事件读，三条腿同源。
-    persuasionLine = persuasionLines(episodeRows, { now: turnNow })[0] ?? "";
+    const candidates = [
+      ...selectStanceShifts(episodeRows, { now: turnNow }).map((shift) => ({
+        kind: "stance" as const,
+        object: shift.object,
+        at: shift.atB,
+        line: renderStanceLine(shift),
+      })),
+      ...selectRecurrences(episodeRows, { now: turnNow }).map((row) => ({
+        kind: "recurrence" as const,
+        object: row.object,
+        at: row.lastAt,
+        line: renderRecurrenceLine(row),
+      })),
+      ...selectPersuasion(episodeRows, { now: turnNow }).map((shift) => ({
+        kind: "persuasion" as const,
+        object: shift.object,
+        at: shift.acceptAt,
+        line: renderPersuasionLine(shift),
+      })),
+    ];
+    recallLine = arbitrateRecall(candidates, { focusText: opts.focusText ?? "", now: turnNow });
   } catch {
-    stanceLine = "";
-    recurrenceLine = "";
-    persuasionLine = "";
+    recallLine = "";
   }
   return {
-    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine, stanceLine, recurrenceLine, persuasionLine }),
+    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine, recallLine }),
     ...(sections === undefined ? {} : { sections }),
   };
 }
