@@ -1697,7 +1697,12 @@ export async function assembleSoulTurn(opts: {
         behaviorEpisodes = [];
       }
     }
-    const rows = selectBehaviorRows(behaviorEpisodes, { now: turnNow, focusText: opts.focusText ?? "" });
+    // 情绪一致性（ADR-0050）：把此刻的 valence 传进排序，同向的记忆先浮上来。
+    const rows = selectBehaviorRows(behaviorEpisodes, {
+      now: turnNow,
+      focusText: opts.focusText ?? "",
+      moodValence: curValence,
+    });
     const behaviorText = renderSoulLiveBehavior({ rows });
     // 生活段单独 fail-open：SQLite 抖一下不该把已经算好的行为段一起打掉。
     let lifeText = "";

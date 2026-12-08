@@ -42,6 +42,14 @@ export const BEHAVIOR_INTENSITY_FLOOR = 0.06;
  * 取 0.03 会把 6 天前强度 0 的正常事件也筛掉——那不是淡忘，是把窗口砍短了。
  */
 export const BEHAVIOR_SALIENCE_MIN = 0.01;
+/**
+ * 情绪一致性（ADR-0050）：此刻情绪越强，越先想起同向的事。
+ * 人的记忆不是中性检索——低落时先浮上来的是当时也难受的那几件（mood-congruent recall）。
+ * 只调排序权重，不改行内容；分数绝不进注入面。
+ */
+export const BEHAVIOR_MOOD_CONGRUENCE_GAIN = 0.5;
+/** 情绪绝对值低于这个门就当作没情绪，不做同向偏置（否则一点点起伏就重排全部）。 */
+export const BEHAVIOR_MOOD_MIN_ABS = 0.4;
 
 export interface SoulBehaviorRow {
   /** 事件时刻（ISO）。 */
@@ -109,6 +117,26 @@ export function behaviorStrength(
   return salience * Math.pow(0.5, days / life);
 }
 
+/**
+ * 同向增益：`1 + gain × max(0, 当时情绪 × 此刻情绪)`。
+ * 只有同向才加分（异向不加也不减——不做「排斥」，那会把记忆扭曲成反着来）；
+ * 此刻情绪不到门就返回 1（完全中性）。
+ */
+export function behaviorMoodBoost(
+  episodeValence: number | null | undefined,
+  moodValence: number | null | undefined,
+  gain: number = BEHAVIOR_MOOD_CONGRUENCE_GAIN,
+): number {
+  const mood = Number(moodValence);
+  const ep = Number(episodeValence);
+  if (!Number.isFinite(mood) || !Number.isFinite(ep)) return 1;
+  if (Math.abs(mood) < BEHAVIOR_MOOD_MIN_ABS) return 1;
+  // 同向 = 两个情绪值同号；直接取乘积，避免正负两段各算一次（重复计分会把增益放大一倍）。
+  const same = Math.max(0, Math.max(-1, Math.min(1, mood)) * Math.max(-1, Math.min(1, ep)));
+  const extra = Math.min(1, same) * Math.max(0, gain);
+  return 1 + extra;
+}
+
 function overlapOf(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   let n = 0;
   for (const token of a) if (b.has(token)) n += 1;
@@ -125,7 +153,7 @@ function overlapOf(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
  */
 export function selectBehaviorRows(
   episodes: ReadonlyArray<SoulEpisode>,
-  opts: { now: string; focusText?: string; limit?: number; windowDays?: number },
+  opts: { now: string; focusText?: string; limit?: number; windowDays?: number; moodValence?: number },
 ): SoulBehaviorRow[] {
   const nowMs = Date.parse(opts.now);
   if (!Number.isFinite(nowMs)) return [];
@@ -148,10 +176,12 @@ export function selectBehaviorRows(
     // 淡忘：窗口内也会被强度衰减筛掉——这是「记得住」与「忘得掉」同一套参数。
     const strength = behaviorStrength(ep.at, ep.intensity, opts.now);
     if (strength < BEHAVIOR_SALIENCE_MIN) continue;
+    // 情绪一致性只乘在排序权重上：同向的事在这一刻更容易被想起来（ADR-0050）。
+    const weighted = strength * behaviorMoodBoost(ep.valence, opts.moodValence);
     scored.push({
       row: { at: String(ep.at ?? ""), kindLabel: KIND_ZH[ep.kind] ?? "日常", quote },
       focusHits: focus.size === 0 ? 0 : overlapOf(focus, behaviorBigrams(haystack)),
-      strength,
+      strength: weighted,
       ms: atMs,
       id: String(ep.episodeId ?? ""),
     });

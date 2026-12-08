@@ -178,6 +178,14 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     ep({ episodeId: "ep-recur-3", at: atDaysAgo(2), object: "注入预算", agentStance: "注入预算第三次超了", intensity: 0.5 }),
   ]);
 
+  // I（ADR-0050）：情绪一致性。先把此刻心境压到明显低落，再看两件同等强度的事谁先被想起。
+  // id 故意让正向那条字典序更小（ep-mood-a）：没有同向偏置时它会排前面，偏置生效才是负向那条先。
+  store.writeSoulMoodState!(TENANT, { label: "低落", valence: -0.9, arousal: 0.6 });
+  store.commitSoulEpisodes(TENANT, [
+    ep({ episodeId: "ep-mood-a", at: atHoursAgo(20), agentStance: "那次发布收尾很顺", userStance: "挺好", valence: 0.9, intensity: 0.9 }),
+    ep({ episodeId: "ep-mood-b", at: atHoursAgo(20), agentStance: "那次事故先把回滚写出来", userStance: "别再拖", valence: -0.9, intensity: 0.9 }),
+  ]);
+
   const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW.toISOString() });
   // 注入面是整段尾巴：turn.text 之外还有按轮段落（行为/生活）。只量 text 会把这两段漏掉，
   // 让「行为事实有没有被念出来」永远无法被评测台判定（第 5 轮补）。
@@ -261,6 +269,17 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeHit: 0,
     injectExpected: 1,
     injectHit: text.includes("这次是第 3 回") && text.includes("注入预算") ? 1 : 0,
+    leaks: [],
+  });
+
+  const negPos = text.indexOf("那次事故先把回滚写出来");
+  const posPos = text.indexOf("那次发布收尾很顺");
+  metrics.push({
+    name: "情绪一致性：低落时同向的记忆先被念到",
+    writeExpected: 0,
+    writeHit: 0,
+    injectExpected: 1,
+    injectHit: negPos >= 0 && posPos >= 0 && negPos < posPos ? 1 : 0,
     leaks: [],
   });
 
