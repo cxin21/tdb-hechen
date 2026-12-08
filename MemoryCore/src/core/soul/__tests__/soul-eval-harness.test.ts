@@ -171,6 +171,13 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     ep({ episodeId: "ep-signal-b", at: atHoursAgo(5), object: "日志格式", agentStance: "顺手把日志格式对齐了", userStance: "行", intensity: 0.05 }),
   ]);
 
+  // H（ADR-0049）：同一件事第 3 回。三次同 object 同 kind，只念次数与日期。
+  store.commitSoulEpisodes(TENANT, [
+    ep({ episodeId: "ep-recur-1", at: atDaysAgo(20), object: "注入预算", agentStance: "注入预算又超了，砍到两百字", intensity: 0.5 }),
+    ep({ episodeId: "ep-recur-2", at: atDaysAgo(9), object: "注入预算", agentStance: "注入预算还是超，再压一段", intensity: 0.5 }),
+    ep({ episodeId: "ep-recur-3", at: atDaysAgo(2), object: "注入预算", agentStance: "注入预算第三次超了", intensity: 0.5 }),
+  ]);
+
   const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW.toISOString() });
   // 注入面是整段尾巴：turn.text 之外还有按轮段落（行为/生活）。只量 text 会把这两段漏掉，
   // 让「行为事实有没有被念出来」永远无法被评测台判定（第 5 轮补）。
@@ -245,6 +252,15 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeHit: soonRow ? 1 : 0,
     injectExpected: 1,
     injectHit: text.includes("还有") && text.includes(SOON_TITLE) && !text.includes(LATER_TITLE) ? 1 : 0,
+    leaks: [],
+  });
+
+  metrics.push({
+    name: "重复：同一件事第 3 回念出次数与日期",
+    writeExpected: 0,
+    writeHit: 0,
+    injectExpected: 1,
+    injectHit: text.includes("这次是第 3 回") && text.includes("注入预算") ? 1 : 0,
     leaks: [],
   });
 

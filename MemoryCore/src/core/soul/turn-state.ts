@@ -31,6 +31,8 @@ export interface SoulTurnStateInput {
    * 已是渲染好的单行；空串 = 没有可念的改口，整行不写。
    */
   stanceLine?: string;
+  /** 重复（ADR-0049）：同一件事第 N 回了，只给次数与日期。 */
+  recurrenceLine?: string;
   maxChars?: number;
 }
 
@@ -65,6 +67,9 @@ export function renderSoulTurnState(input: SoulTurnStateInput): SoulTurnStateRes
   // 同样整行丢：两句原话截一半比不念更误导。
   const stance = oneLine(input.stanceLine ?? "");
   if (stance !== "" && [...lines, stance].join("\n").length <= maxChars) lines.push(stance);
+  // 重复行放在改口之后：先看「说法变了没有」，再看「事情第几回了」——顺序反了会先下结论。
+  const recurrence = oneLine(input.recurrenceLine ?? "");
+  if (recurrence !== "" && [...lines, recurrence].join("\n").length <= maxChars) lines.push(recurrence);
   if (trend !== "") {
     const withTrend = [mood, trend, intent, pending].filter((line) => line !== "").join("\n");
     // 预算优先保心境与未完的事：方向句放不下就整句丢（不截半句）。

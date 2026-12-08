@@ -38,6 +38,7 @@ import { selectBehaviorRows } from "./behavior-evidence.js";
 import { renderLifeSection, selectLifeNote } from "./life-note.js";
 import { intentTurnLine } from "./intent-maintenance.js";
 import { stanceShiftLine } from "./stance-shift.js";
+import { recurrenceLines } from "./recurrence.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import { DUE_SOON_MAX_LINES, DUE_SOON_WINDOW_HOURS, dueSoonLines } from "./due-soon.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
@@ -1743,18 +1744,23 @@ export async function assembleSoulTurn(opts: {
   }
   // 改口（ADR-0046）：同一 object 前后两条逐字原话并置，改没改由模型自己读（不做极性判定、不写判词）。
   // 单独 fail-open：读不到事件就当这轮没有改口。窗口 90 天，所以比行为段（60 条/14 天）多读一些。
+  // 重复（ADR-0049）：同一件事第 N 回了。与改口共用同一次事件读——两条腿同源，
+  // 分开读会让它们在不同的事件快照上判同一批数据（并发写时会自相矛盾）。
   let stanceLine = "";
+  let recurrenceLine = "";
   try {
-    const stanceRows =
+    const episodeRows =
       typeof store.listSoulEpisodes === "function"
         ? (((await Promise.resolve(store.listSoulEpisodes(tenant, { limit: 400 }))) ?? []) as SoulEpisode[])
         : [];
-    stanceLine = stanceShiftLine(stanceRows, { now: turnNow });
+    stanceLine = stanceShiftLine(episodeRows, { now: turnNow });
+    recurrenceLine = recurrenceLines(episodeRows, { now: turnNow })[0] ?? "";
   } catch {
     stanceLine = "";
+    recurrenceLine = "";
   }
   return {
-    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine, stanceLine }),
+    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine, stanceLine, recurrenceLine }),
     ...(sections === undefined ? {} : { sections }),
   };
 }
