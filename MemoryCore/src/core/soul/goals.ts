@@ -16,6 +16,10 @@
 
 import { textHash } from "./gates.js";
 import { factsFromEpisode, settlePromises, type HistoryFact } from "./history.js";
+// ADR-0041：desire 的派生与关闭是纯函数，这里只负责把它接进 tick（写侧唯一入口）。
+// 两模块互引（intent-maintenance 也从本文件取 goalIdFor/stripEnvelope）是安全的：
+// 双方顶层都没有执行副作用，导出全是函数。
+import { closeDesires, deriveDesires } from "./intent-maintenance.js";
 import type { SoulEpisode } from "./types.js";
 import type {
   SoulGoalDepInsert,
@@ -589,6 +593,8 @@ export interface GoalMaintenanceResult {
   reused?: number;
   /** 本次新落的依赖边数（只来自 parent_goal_id，没父就是 0）。 */
   deps?: number;
+  /** desire 因撤回/升格被关掉的条数（ADR-0041，尾段 closeDesires 的落地数）。 */
+  desireClosed?: number;
   /** 实际发生的状态跃迁次数（兑现/放弃/过期/解阻/依赖）。 */
   transitions: number;
   /** 本 tick 是否写了 working 锚。 */
@@ -634,7 +640,9 @@ export async function runGoalMaintenance(args: {
     episodes = (await Promise.resolve(store.listSoulEpisodes.call(store, tenant, { limit: 2000, includeArchived: true }))) ?? [];
   }
   const facts = args.facts ?? settlePromises(episodes.flatMap((ep) => factsFromEpisode(ep)), episodes);
-  const candidates = deriveGoals({ episodes, facts });
+  // 两类候选合流：显式承诺/计划（deriveGoals，PROMISE/PLAN 白名单）与「她最近在往哪儿使劲」
+  // （deriveDesires，I1–I8 判据）。desire 候选没有 promiseRef，后面的挂靠与依赖边自然跳过它。
+  const candidates: GoalCandidate[] = [...deriveGoals({ episodes, facts }), ...deriveDesires(episodes)];
   result.candidates = candidates.length;
 
   const existing = (await Promise.resolve(listGoals.call(store, tenant, { limit: SOUL_GOAL_LIST_DEFAULT_LIMIT }))) ?? [];
@@ -843,7 +851,29 @@ export async function runGoalMaintenance(args: {
     }
   }
 
-  // 4) working 锚：有内容才写，没内容就清（不写占位）。
+  // 4) desire 的关闭：撤回（他自己收回了这句话）与升格（同一句话已在承诺层记账）。
+  //    rows 必须带上 commitment 行——升格判定是「同句在承诺层出现过」，只传 desire 行会让它永远空转。
+  //    纯函数只给决策，落库仍走 transitionSoulGoal（状态机与事件账本都不绕过）。
+  const desireRows = Array.from(byId.values());
+  if (desireRows.some((row) => row.kind === "desire" && row.status === "active")) {
+    try {
+      for (const decision of closeDesires({ rows: desireRows, episodes })) {
+        const written = await doTransition(decision.goalId, decision.outcome === "done" ? "done" : "abandoned", {
+          at: now,
+          reason:
+            decision.reason === "promoted"
+              ? "升格成承诺，同一句话不印两处"
+              : "他自己收回了这句话",
+          eventId: "desire-close:" + textHash(decision.goalId + "|" + decision.outcome).slice(0, 16),
+        });
+        if (written) result.desireClosed = (result.desireClosed ?? 0) + 1;
+      }
+    } catch (err) {
+      warn("desire 关闭失败：" + (err instanceof Error ? err.message : String(err)));
+    }
+  }
+
+  // 5) working 锚：有内容才写，没内容就清（不写占位）。
   const working = buildWorkingState({ goals: Array.from(byId.values()), now });
   if (working) {
     if (typeof store.upsertSoulWorkingState === "function") {

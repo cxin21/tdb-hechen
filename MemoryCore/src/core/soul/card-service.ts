@@ -1,4 +1,5 @@
 import type { CoreTenant, IMemoryStore, SoulPersonRelationRow, SoulSnapshotRow } from "../store/types.js";
+import type { SoulNarrativeRow } from "../store/soul-event-types.js";
 import type { AgentProfileLike } from "./agent-profile.js";
 import type { SoulGoalRow } from "../store/soul-event-types.js";
 import type { CardRedline, CardSegment } from "./card.js";
@@ -81,6 +82,64 @@ import {
 export const OPEN_LOOP_ACTIVE_DAYS = 14;
 /** 读库倍数：旧口径只读 3 行等于无料可筛，多读几行才有活跃组可挑。 */
 const OPEN_LOOP_SCAN_FACTOR = 4;
+/** 到期的事最多念几条：它比「活跃窗内的旧事」更急，但也不该占满整条尾巴。 */
+const DUE_LINES_MAX = 2;
+
+/** 到期时刻 → 「MM-DD」（UTC 切片，与 intentStamp / metaStamp 同一口径）；不可解析返回空串。 */
+function dueStampOf(dueAt: unknown): string {
+  const ms = Date.parse(String(dueAt ?? ""));
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(5, 10) : "";
+}
+
+/**
+ * 到期的事 → 注入行（ADR-0043）。只给数据与时点：`- MM-DD 到期：<逐字 title>`。
+ * 不写「已逾期/失信」这类判词（与 open-loop.ts 7-10 行同一口径）；desire 不参与（due_at 恒 null）。
+ */
+export function dueOpenLoopLines(rows: readonly SoulGoalRow[], now: string): string[] {
+  if (typeof now !== "string" || now.trim() === "") return [];
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return [];
+  const out: string[] = [];
+  for (const row of rows ?? []) {
+    const kind = String(row?.kind ?? "");
+    if (kind !== "plan" && kind !== "commitment") continue;
+    const dueMs = Date.parse(String(row?.due_at ?? ""));
+    if (!Number.isFinite(dueMs) || dueMs > nowMs) continue;
+    const stamp = dueStampOf(row?.due_at);
+    const title = String(row?.title ?? "").replace(/\s+/gu, " ").trim();
+    if (stamp === "" || title === "") continue;
+    out.push("- " + stamp + " 到期：" + title);
+    if (out.length >= DUE_LINES_MAX) break;
+  }
+  return out;
+}
+
+/**
+ * 重述章的证据映射（ADR-0039 C2）：渲染前必须拿到 >=2 条真证据 id，渲染器才肯出这一行。
+ * 只读 retrospective_revision 的章——普通周章不需要映射，别为它多打一轮库。
+ */
+export async function collectNarrativeEvidence(
+  store: SoulCardStorePort,
+  tenant: CoreTenant,
+  rows: readonly SoulNarrativeRow[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (typeof store.listSoulNarrativeEvidence !== "function") return out;
+  for (const row of rows ?? []) {
+    if (String(row.revision_kind ?? "weekly") !== "retrospective_revision") continue;
+    try {
+      const evidence = (await Promise.resolve(store.listSoulNarrativeEvidence(tenant, String(row.chapter_id)))) ?? [];
+      const ids = evidence
+        .map((item) => String(item.event_id ?? ""))
+        .filter((id) => id !== "")
+        .slice(0, NARRATIVE_MAX_EVIDENCE);
+      if (ids.length > 0) out.set(String(row.chapter_id), ids);
+    } catch {
+      // 读不到证据 → 这条重述章这轮不渲染（C2 的本意：没人给它证据就不该进卡）。
+    }
+  }
+  return out;
+}
 
 /**
  * 卡组装（S2）：把「表单设定 + 层条目 + 特质投影 + 心境/未完的事」拼成两通道的文本。
@@ -853,19 +912,29 @@ export async function assembleSoulCard(opts: AssembleSoulCardOptions): Promise<S
     typeof store.listSoulNarrativeChapters === "function"
       ? ((await Promise.resolve(store.listSoulNarrativeChapters(tenant, { status: "active", limit: 50 }))) ?? [])
       : [];
-  const narrativeLines = narrativeInjectionLines(narrativeRows, { now, limit: NARRATIVE_INJECT_MAX_LINES });
-  const chapterEvidence = new Map<string, string[]>();
-  if (narrativeLines.length > 0 && typeof store.listSoulNarrativeEvidence === "function") {
+  // ADR-0039 C2：重述章必须有 >=2 条真证据才渲染。证据必须在渲染前读出来喂给渲染器——
+  // 渲染后再回查只能补面板，重述行在生产就一直不出现（这正是缺口）。普通周章不需要映射。
+  const narrativeEvidence = await collectNarrativeEvidence(store, tenant, narrativeRows);
+  const narrativeLines = narrativeInjectionLines(narrativeRows, {
+    now,
+    limit: NARRATIVE_INJECT_MAX_LINES,
+    evidenceIdsByChapter: narrativeEvidence,
+  });
+  // 面板要的「每章证据」：重述章已在渲染前读过，周章在这里按「真正进卡的行」补读一次——
+  // 只读渲染出来的那 1-2 行，不为 50 个候选逐个打库。
+  const chapterEvidence = new Map<string, string[]>(narrativeEvidence);
+  if (typeof store.listSoulNarrativeEvidence === "function") {
     for (const entry of narrativeLines) {
+      if (chapterEvidence.has(entry.chapterId)) continue;
       try {
         const evidence = (await Promise.resolve(store.listSoulNarrativeEvidence(tenant, entry.chapterId))) ?? [];
         const ids = evidence
-          .map((row) => String(row.event_id ?? ""))
+          .map((item) => String(item.event_id ?? ""))
           .filter((id) => id !== "")
           .slice(0, NARRATIVE_MAX_EVIDENCE);
         if (ids.length > 0) chapterEvidence.set(entry.chapterId, ids);
       } catch {
-        // 读不到证据就不带 id（卡面照常，面板可按 chapterId 回查），不阻断组卡。
+        // 补不到证据就只出文本：证据回指是面板的核对面，丢了不影响这一行的真伪。
       }
     }
   }
@@ -1541,6 +1610,23 @@ export async function assembleSoulTurn(opts: {
     } catch {
       // 宽读、窄读都失败 = 库整个读不到，这不是时效判断的锅，维持旧语义：抛给上游。
       throw err;
+    }
+  }
+
+  // ADR-0043：到期的事先念。soul_goals.due_at 一直有列没人读，注入面缺的正是「该发生了」。
+  // 只给数据与时点：行形「- MM-DD 到期：<title>」，不写「已逾期/失信」这类判词（与 open-loop.ts 同一口径）。
+  // desire 不参与（它的 due_at 恒 null）；读不到就当没有，不影响其它段。
+  if (typeof store.listSoulGoals === "function" && observeNow !== "") {
+    try {
+      const dueRows =
+        ((await Promise.resolve(
+          store.listSoulGoals(tenant, { status: "active", dueBefore: observeNow, limit: DUE_LINES_MAX * 3 }),
+        )) ?? []) as SoulGoalRow[];
+      const dueLines = dueOpenLoopLines(dueRows, observeNow);
+      // 到期行排在最前：它比活跃窗内的旧事更急；超出上限的部分交给 turn-state 的 slice。
+      if (dueLines.length > 0) openLoops = [...dueLines, ...openLoops].slice(0, OPEN_LOOPS_MAX);
+    } catch {
+      // 读不到目标就当这轮没有到期的事。
     }
   }
 

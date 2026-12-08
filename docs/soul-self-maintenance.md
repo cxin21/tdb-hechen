@@ -2791,6 +2791,39 @@ cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
 - 模型输出的 `proposals` 不校验语义，只校验 `evidenceEpisodeIds` 能不能在本次证据里找到；提案进 `pending`，注入面看不到；
 - 重述行是否进注入面仍取决于 `evidenceIdsByChapter` 映射（C2），映射缺失时章在库里、提示词里没有；
 - `consolidate` 依赖 `deps.llmRunner`：没有 LLM 的环境（单测、离线部署）构造不出执行器，巩固整段跳过。
+## 5.66 两条已有的数据接到注入面：到期的事（ADR-0043）与 desire 写侧（ADR-0044）
+
+#### 5.66.1 病灶：一处只接了读，一处只接了列
+
+- 「未完的事」只认 `soul_promises` 的 open 行，按 `updated_at` 活跃窗 + 话题共词取条；`soul_goals.due_at` 有列、有 `dueBefore` 读面、`runGoalMaintenance` 还为它写了一套「过期 → blocked」状态机，**注入面一个读点都没有**。结果：一个「十天后对账」的目标到期了，尾巴里只有不带日期的承诺原话。
+- `intent-maintenance.ts` 的 `deriveDesires` / `closeDesires` 与卡面的 `intentTurnLine` 都在，但前者全仓**零生产调用**：`soul_goals` 里从来没有 kind=desire 的行，注入面的「在往哪儿使劲」段结构性恒空。
+- 另有一处静默：`card-service.ts` 的 `narrativeInjectionLines(rows, {now, limit})` 没传 `evidenceIdsByChapter`，而渲染器（narrative.ts:613 注释明说 C2）要求重述章有 ≥2 条真证据映射才出这一行——**重述章在库里、提示词里永远不出现**。
+
+#### 5.66.2 改法（逐处）
+
+1. `card-service.ts` 新增 `dueOpenLoopLines(rows, now)`：只收 plan/commitment、`due_at` 可解析且 `<= now`，行形 `- MM-DD 到期：<逐字 title>`，上限 `DUE_LINES_MAX=2`，无判词；openLoops 装配后 fail-open 读 `listSoulGoals({status:active, dueBefore:observeNow, limit:6})`，到期行排在旧事之前（`[...dueLines, ...openLoops].slice(0, OPEN_LOOPS_MAX)`）。
+2. `card-service.ts` 新增 `collectNarrativeEvidence(store, tenant, rows)`：只对 `revision_kind=retrospective_revision` 的章读证据（每条 `slice(0, NARRATIVE_MAX_EVIDENCE)`），渲染前建好映射再传给 `narrativeInjectionLines`，面板用的 `chapterEvidence` 复用同一个 Map（删掉渲染后回查那一轮）。
+3. `goals.ts` 的候选集合改成 `deriveGoals(...)` 与 `deriveDesires(episodes)` 的并集；候选循环之后、working 锚之前新增第 4 段：对全部 active desire 跑 `closeDesires({rows, episodes})`，升格判 `done`、撤回判 `abandoned`，账本事件 id `desire-close:<sha1(goalId|outcome)[0..16]>`，`GoalMaintenanceResult.desireClosed` 计数。
+4. 三处共同口径：只给数据与时点；读失败当没有（不影响其他段）；同一件事只在一个位置印。
+
+#### 5.66.3 为什么不选别的
+
+- 到期信息不另立「## 期待」节：尾巴已七段，同一件事两处印会让模型挑更像结论的那句；
+- 不新建 `soul_due` 表：列、读面、状态机都在，缺的只是接线；
+- desire 不在 worker 里另开一段 maintenance：与目标共用同一份 episodes 与同一次账本写入，分开跑就把「同一句话两个账本」引回来了。
+
+#### 5.66.4 验收（含负控）
+
+- `__tests__/due-injection.test.ts` 八例：到期行形态与判词禁令、未来不提前念、desire/不可解析/空 now 不参与、上限两条、两条证据映射渲染出「重述，据 2 条」、一条证据不渲染、周章无需映射、`assembleSoulTurn` 尾巴真含到期行。
+- `__tests__/goal-desire.test.ts` 四例（真实临时库）：派生落 kind=desire active 行、同句 commitment → done 且账本有 `desire-close:` 事件、后续撤回 → abandoned、无撤无升格仍 active。
+- 变异负控三条，均转红后恢复 12/12 绿：`dueOpenLoopLines` 恒返回空（3 例红）、候选去掉 `deriveDesires`（4 例红）、`closeDesires` 换空数组（B/C 两例红）。
+
+#### 5.66.5 诚实边界
+
+- 到期行不记「念过」，同一件事会连续多轮出现直到被关闭或改期——时点事实不是一次性通知；
+- 升格/撤回是确定性判定（同句相等 / 二字词共现），宁可漏判不误关：误关会让真愿望永久消失；
+- 这是「期待被说出来」，不是「主动开口」——插件没有外发路径（ADR-0042 同一边界）；
+- 愿望句进库后 `soul_goals` 增长加快，退场靠读侧强度门 0.35 与 60 天龄期。
 ## 6. 排查清单
 
 ```bash
