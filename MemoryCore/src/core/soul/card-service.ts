@@ -39,6 +39,7 @@ import { renderLifeSection, selectLifeNote } from "./life-note.js";
 import { intentTurnLine } from "./intent-maintenance.js";
 import { stanceShiftLine } from "./stance-shift.js";
 import { recurrenceLines } from "./recurrence.js";
+import { persuasionLines } from "./persuasion.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import { DUE_SOON_MAX_LINES, DUE_SOON_WINDOW_HOURS, dueSoonLines } from "./due-soon.js";
 import type { SoulAgentLifeRow } from "../store/soul-event-types.js";
@@ -1753,6 +1754,7 @@ export async function assembleSoulTurn(opts: {
   // 分开读会让它们在不同的事件快照上判同一批数据（并发写时会自相矛盾）。
   let stanceLine = "";
   let recurrenceLine = "";
+  let persuasionLine = "";
   try {
     const episodeRows =
       typeof store.listSoulEpisodes === "function"
@@ -1760,12 +1762,15 @@ export async function assembleSoulTurn(opts: {
         : [];
     stanceLine = stanceShiftLine(episodeRows, { now: turnNow });
     recurrenceLine = recurrenceLines(episodeRows, { now: turnNow })[0] ?? "";
+    // 被说服（ADR-0051）：他先反对、她后来接受。与改口/重复共用同一次事件读，三条腿同源。
+    persuasionLine = persuasionLines(episodeRows, { now: turnNow })[0] ?? "";
   } catch {
     stanceLine = "";
     recurrenceLine = "";
+    persuasionLine = "";
   }
   return {
-    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine, stanceLine, recurrenceLine }),
+    ...renderSoulTurnState({ moodLine, openLoops, calibration: calibrationRows, trendLine, intentLine, stanceLine, recurrenceLine, persuasionLine }),
     ...(sections === undefined ? {} : { sections }),
   };
 }

@@ -33,6 +33,11 @@ export interface SoulTurnStateInput {
   stanceLine?: string;
   /** 重复（ADR-0049）：同一件事第 N 回了，只给次数与日期。 */
   recurrenceLine?: string;
+  /**
+   * 被说服（ADR-0051）：同一 object 上他先反对、她后来接受，两段原话 + 两个时刻。
+   * 优先级最低：它比「改口」「重复」都更接近回顾，预算不够时先丢它。
+   */
+  persuasionLine?: string;
   maxChars?: number;
 }
 
@@ -70,6 +75,10 @@ export function renderSoulTurnState(input: SoulTurnStateInput): SoulTurnStateRes
   // 重复行放在改口之后：先看「说法变了没有」，再看「事情第几回了」——顺序反了会先下结论。
   const recurrence = oneLine(input.recurrenceLine ?? "");
   if (recurrence !== "" && [...lines, recurrence].join("\n").length <= maxChars) lines.push(recurrence);
+  // 被说服放在最后：它回答的是「上一次怎么讲通的」，比「说法变了没有」「第几回了」更远一层。
+  // 整行丢，与其它事实行同一条规矩——两句原话截一半比不念更误导。
+  const persuasion = oneLine(input.persuasionLine ?? "");
+  if (persuasion !== "" && [...lines, persuasion].join("\n").length <= maxChars) lines.push(persuasion);
   if (trend !== "") {
     const withTrend = [mood, trend, intent, pending].filter((line) => line !== "").join("\n");
     // 预算优先保心境与未完的事：方向句放不下就整句丢（不截半句）。

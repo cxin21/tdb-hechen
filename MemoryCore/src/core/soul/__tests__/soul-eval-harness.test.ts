@@ -186,6 +186,13 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     ep({ episodeId: "ep-mood-b", at: atHoursAgo(20), agentStance: "那次事故先把回滚写出来", userStance: "别再拖", valence: -0.9, intensity: 0.9 }),
   ]);
 
+  // J（ADR-0051）：被说服。同一件事上他先反对、她后来接受——两段原话 + 两个时刻。
+  // object 与别的场景不重叠：同一件事只允许一个注入点，串了就无法判断是哪条能力念出来的。
+  store.commitSoulEpisodes(TENANT, [
+    ep({ episodeId: "ep-persu-u", at: atDaysAgo(12), object: "答复语气", kind: "decision", userStance: "不行，这么说太生硬", intensity: 0.6 }),
+    ep({ episodeId: "ep-persu-a", at: atDaysAgo(9), object: "答复语气", kind: "decision", agentStance: "你说得对，先给结论再解释", intensity: 0.6 }),
+  ]);
+
   const turn = await assembleSoulTurn({ store, tenant: TENANT, now: NOW.toISOString() });
   // 注入面是整段尾巴：turn.text 之外还有按轮段落（行为/生活）。只量 text 会把这两段漏掉，
   // 让「行为事实有没有被念出来」永远无法被评测台判定（第 5 轮补）。
@@ -280,6 +287,15 @@ async function run(): Promise<{ text: string; metrics: ScenarioMetrics[] }> {
     writeHit: 0,
     injectExpected: 1,
     injectHit: negPos >= 0 && posPos >= 0 && negPos < posPos ? 1 : 0,
+    leaks: [],
+  });
+
+  metrics.push({
+    name: "被说服：他先反对、她后来接受，两段原话念成一行",
+    writeExpected: 0,
+    writeHit: 0,
+    injectExpected: 1,
+    injectHit: text.includes("关于「答复语气」") && text.includes("太生硬") && text.includes("你说得对") ? 1 : 0,
     leaks: [],
   });
 
