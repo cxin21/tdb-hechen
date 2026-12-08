@@ -20,9 +20,10 @@ import type {
   SoulMaintenanceConfig,
 } from "./types.js";
 import { normalizeText, stripBullet, textHash } from "./gates.js";
-import { deriveEmotionObject, extractAffectReferent } from "./emotion.js";
+import { affectAnchorOf, deriveEmotionObject, extractAffectReferent } from "./emotion.js";
 import { appraiseBlameSlots, claimOfFix } from "./slots.js";
 import { isQuestion } from "./question-mark.js";
+import { topicOf } from "./topic-phrase.js";
 import { normalizePersonNameCandidate } from "../record/person-hints.js";
 
 /** L0 读面最小形状（只依赖列，不依赖 store 实现）。 */
@@ -104,6 +105,10 @@ const COMPLAINT_MARKERS: RegExp[] = [
   // （「我刚打开，还是原来的长段。这件一点没动。」），整条丢在挖掘阶段 → 承诺永远停在 open。
   // 只收「确定没动过」的说法，不收「还没看到 / 没来得及」这种尚在过程中的。
   /(?:一点(?:也)?没动|完全没动|根本没动|没动过|还是原来的|没改过|没有改)/u,
+  // 2026-12-08（ADR-0055）：追责不只在「做错事」，也在「话怎么说」。
+  // 语料级实测「答复语气不行，这么说太生硬」八类词表零命中 → 落 ask，追责史与说服史
+  // 都收不到这条证据。只认盯着表达方式的说法，不收「这个方案不行」（那是对事）。
+  /(?:语气|措辞|用词|口吻|说法).{0,6}(?:不行|不对|太硬|生硬|别扭|刺耳|难听|敷衍|阴阳)/u,
 ];
 
 /** 催促：时间压力本身就是一种情绪来源，和「你错怪我了」不是一回事。 */
@@ -998,9 +1003,17 @@ export function mineEpisodes(
       // 「他」「例会」这类指代/场地当对象（90 天回放实测 4 条可疑里 1 条是纯代词），
       // 而空对象在展示侧本来就有「未定位」，不缺这一句。
       // 判读给了「关于什么」就用它：规则那两条抽取只认代词与场地名词，判读读得懂上下文。
+      // 对象必须是「可复用的短指称」（ADR-0055）：语义锚优先（被当面指出不对 / 假绿 /
+      // 他对我的信任…，都是换任务仍成立的社会情境），其次是句首名词片段；两者都取不到
+      // 就留空——**绝不退回整句**。整句对象让同一件事的两种说法配不上：
+      // 重复计数（ADR-0049，键 = object + kind）与被说服（ADR-0051，object 逐字相等）
+      // 于是跨句永不成立，只在手造短对象的函数级用例里绿过（ADR-0054 语料级实测）。
+      const semanticObject = affectAnchorOf(stanceText);
       const objectRaw = override?.object
         ? override.object
-        : extractAffectReferent(stanceText) || cleanObjectPhrase(stanceText);
+        : semanticObject !== ""
+          ? semanticObject
+          : topicOf(stanceText);
       // 抽出来的是纯代词也不算对象：`extractAffectReferent` 会先命中「他」，
       // 生产实测出现过 `任务：他`（11-07T17:30:45）。这类短语换个人、换件事都成立，
       // 留着只会让「上次因为什么」检索误配。

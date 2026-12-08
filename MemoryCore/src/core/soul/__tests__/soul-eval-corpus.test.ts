@@ -34,6 +34,10 @@ interface Story {
   turns: Turn[];
   /** 说完之后，这些话题各自该念出什么（子串）。 */
   expect: Array<{ topic: string; must: string[] }>;
+  /** 同一件事重复发生时，两轮之间隔几天：同分钟内重复的事件会被近重去重吃掉，不是重复。 */
+  spacingDays?: number;
+  /** 同一会话内两轮的分钟间隔（缺省 1 分钟；跨天重复用 spacingDays）。 */
+  spacingMinutes?: number;
   /** 提取召回的关键词：必须出现在已落库事件里（注入面用的整句不该混进事件）。 */
   extract: string;
 }
@@ -41,7 +45,7 @@ interface Story {
 const STORIES: Story[] = [
   {
     id: "missed",
-    daysAgo: 3,
+    daysAgo: 0,
     turns: [
       { role: "user", text: "对账脚本你到底什么时候给我？" },
       { role: "assistant", text: "先看部署窗口吧。" },
@@ -53,25 +57,34 @@ const STORIES: Story[] = [
   },
   {
     id: "persuasion",
-    daysAgo: 9,
+    daysAgo: 1,
+    // 两条同对象的追责必须隔开 >10 分钟，否则近重去重把后一条当同一次抱怨（episode.ts:1022-1032）。
+    spacingMinutes: 20,
     turns: [
       { role: "user", text: "答复语气不行，这么说太生硬。" },
-      { role: "assistant", text: "我改。" },
-      { role: "user", text: "你先给结论再解释。" },
-      { role: "assistant", text: "你说得对，先给结论再解释。" },
+      // 接受必须是「对这句反对的直接回应」：它落在同一事件的 agentStance 上，
+      // 中间隔一条「我改」会让接受挂到另一件事上，配对的同一对象就断了（ADR-0051）。
+      { role: "assistant", text: "你说得对，答复语气这块我改，先给结论再解释。" },
+      // 接受要被「后来的另一条」复用：agentStance 取的是上一条我说的话，
+      // 所以还得有一条同对象的后续发言把它带进事件层（ADR-0051 的配对单位是事件，不是原话）。
+      { role: "user", text: "答复语气这块，还是生硬。" },
+      { role: "assistant", text: "好。" },
     ],
-    expect: [{ topic: "答复语气怎么说更合适", must: ["答复语气"] }],
+    // 断言必须钉在这条能力自己的话上：只说「答复语气」的话，立场变化（ADR-0046）也会供货，
+    // 删掉接受标记仍然绿——那是假绿（本轮实测过）。
+    expect: [{ topic: "答复语气怎么说更合适", must: ["你说「你说得对"] }],
     extract: "答复语气",
   },
   {
     id: "recurrence",
-    daysAgo: 12,
+    daysAgo: 2,
+    spacingMinutes: 40,
     turns: [
       { role: "user", text: "注入预算又超了，这次怎么压？" },
       { role: "assistant", text: "砍掉重复段。" },
-      { role: "user", text: "注入预算还是超，再压一次。" },
+      { role: "user", text: "注入预算又超了，怎么还是压不下去？" },
       { role: "assistant", text: "把回顾并成一行。" },
-      { role: "user", text: "注入预算第三次超了，压到 800 字。" },
+      { role: "user", text: "注入预算又超了，到底怎么压？" },
       { role: "assistant", text: "好。" },
     ],
     expect: [{ topic: "注入预算又超了怎么压", must: ["注入预算"] }],
@@ -79,7 +92,7 @@ const STORIES: Story[] = [
   },
   {
     id: "desire",
-    daysAgo: 4,
+    daysAgo: 1,
     turns: [
       { role: "user", text: "我想把门禁这块补完，别总留半截。" },
       { role: "assistant", text: "记下了。" },
@@ -100,12 +113,14 @@ function at(daysAgo: number, minute: number): string {
 }
 
 function l0RowsFor(story: Story): Array<Record<string, unknown>> {
+  const spacing = Math.max(0, Number(story.spacingDays ?? 0));
+  const step = Math.max(1, Number(story.spacingMinutes ?? 1));
   return story.turns.map((turn, index) => ({
     record_id: story.id + "-" + index,
     session_id: "sess-" + story.id,
     role: turn.role,
     message_text: turn.text,
-    recorded_at: at(story.daysAgo, index),
+    recorded_at: spacing > 0 ? at(story.daysAgo + index * spacing, 0) : at(story.daysAgo, index * step),
   }));
 }
 
@@ -189,13 +204,11 @@ describe("soul 语料级评测：对话进、尾巴出", () => {
     console.log(report);
 
     expect(leaks).toEqual([]);
-    // 基线（2026-12-08，ADR-0054）：断言地板不断，逐轮抬高。
-    // 当前 3/4 与 3/5 的两处缺口同一个根因——事件 object 取整句 stance（cleanObjectPhrase），
-    // 「答复语气 / 注入预算」这类短指称跨不了句，于是被说服（ADR-0051）与重复（ADR-0049）
-    // 在生产语料上永不配对；注入侧因此各缺一行。
-    expect(writeHit).toBeGreaterThanOrEqual(3);
-    expect(injectHit).toBeGreaterThanOrEqual(3);
+    // ADR-0055：短指称对象让两条跨句能力真正配上——4 条故事全部落库、5 处注入全部念出。
+    // 这里用等号而不是地板：任何一条掉线都是回归，改动要显式改这里。
     expect(writeExpected).toBe(4);
     expect(injectExpected).toBe(5);
+    expect(writeHit).toBe(4);
+    expect(injectHit).toBe(5);
   }, 120_000);
 });

@@ -1090,7 +1090,7 @@ export function clamp01(n: number): number {
  * 整段任务标题不能当对象，但标题里的人、被指出的错、被要求守住的事可以。
  * 抽不到返回空串——空只表示这句里没有可复用原因，不表示情绪没有发生。
  */
-export function extractAffectReferent(raw: string | null | undefined): string {
+export function affectAnchorOf(raw: string | null | undefined): string {
   if (typeof raw !== "string") return "";
   const s = raw.replace(/\s+/gu, " ").trim();
   if (s === "") return "";
@@ -1115,7 +1115,19 @@ export function extractAffectReferent(raw: string | null | undefined): string {
   if (/(?:裁决\s*PASS-WITH-CONCERNS|adversary 裁决|Lead 定夺|公开裁决)/iu.test(s)) return "公开裁决";
   if (/(?:按生产级标准|生产级标准|生产级交付)/u.test(s)) return "生产级标准";
   if (/(?:不放心|信不过|不靠谱|不敢用|靠不住)/u.test(s)) return "他对我的信任";
-  const derived = deriveEmotionObject(s);
+  return "";
+}
+
+/**
+ * 兼容口径：语义锚优先，抽不到再退回话题短语（deriveEmotionObject）。
+ * 事件层用 affectAnchorOf（ADR-0055：整句退回会让同一件事的两种说法配不上），
+ * 情绪读数仍用本函数——那里的对象只用来写「因为「X」」，长一点无所谓。
+ */
+export function extractAffectReferent(raw: string | null | undefined): string {
+  const anchor = affectAnchorOf(raw);
+  if (anchor !== "") return anchor;
+  if (typeof raw !== "string") return "";
+  const derived = deriveEmotionObject(raw.replace(/\s+/gu, " ").trim());
   return isReusableAffectObject(derived) ? derived : "";
 }
 
