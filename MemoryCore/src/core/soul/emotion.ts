@@ -1118,6 +1118,24 @@ export function affectAnchorOf(raw: string | null | undefined): string {
   return "";
 }
 
+/** 闭集语义锚的全部取值：事件对象恰好等于其中之一时，说明它记的是情境，不是话题。 */
+export const AFFECT_ANCHORS: readonly string[] = [
+  "他",
+  "假绿",
+  "被错怪",
+  "被当面指出不对",
+  "先取证再改",
+  "把方案权交出来",
+  "公开裁决",
+  "生产级标准",
+  "他对我的信任",
+];
+
+/** 对象是不是闭集语义锚（用于「按话题配对」与「按对象配对」的分流）。 */
+export function isAffectAnchor(value: string | null | undefined): boolean {
+  return typeof value === "string" && AFFECT_ANCHORS.includes(value);
+}
+
 /**
  * 兼容口径：语义锚优先，抽不到再退回话题短语（deriveEmotionObject）。
  * 事件层用 affectAnchorOf（ADR-0055：整句退回会让同一件事的两种说法配不上），

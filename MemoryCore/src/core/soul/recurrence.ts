@@ -24,6 +24,9 @@ export const RECUR_LINE_MAX_CHARS = 180;
 export const RECUR_OBJECT_MAX_CHARS = 32;
 
 /** 结构化的最小输入：只要这几列，便于单测直接造事件。 */
+import { isAffectAnchor } from "./emotion.js";
+import { topicOf } from "./topic-phrase.js";
+
 export interface RecurrenceEpisodeLike {
   episodeId?: unknown;
   at?: unknown;
@@ -79,13 +82,19 @@ export function selectRecurrences(
   for (const ep of episodes) {
     const object = String(ep?.object ?? "").trim();
     if (object === "") continue;
+    // 对象是闭集语义锚（被当面指出不对…）时改按「这件事是什么」配对：锚是情境不是话题，
+    // 拿它分组会把所有被指错的抱怨并成一件、又把同一件事的两次说法拆开（与改口同款，ADR-0055）。
+    const pairing = isAffectAnchor(object)
+      ? topicOf(String(ep?.userStance ?? "") + " " + String(ep?.agentStance ?? ""))
+      : object;
+    if (pairing === "") continue;
     const at = String(ep?.at ?? "").trim();
     const ms = Date.parse(at);
     if (!Number.isFinite(ms) || ms > nowMs) continue;
     if (nowMs - ms > windowMs) continue;
     const kind = String(ep?.kind ?? "").trim() || "work";
-    const key = object + "\u0000" + kind;
-    const bucket = groups.get(key) ?? { object, kind, hits: [] };
+    const key = pairing + "\u0000" + kind;
+    const bucket = groups.get(key) ?? { object: pairing, kind, hits: [] };
     bucket.hits.push({ ms, at });
     groups.set(key, bucket);
   }

@@ -40,7 +40,7 @@ import { intentTurnLine } from "./intent-maintenance.js";
 import { renderStanceLine, selectStanceShifts } from "./stance-shift.js";
 import { renderRecurrenceLine, selectRecurrences } from "./recurrence.js";
 import { renderPersuasionLine, selectPersuasion } from "./persuasion.js";
-import { arbitrateRecall } from "./recall-arbiter.js";
+import { RECALL_CANDIDATES, arbitrateRecall } from "./recall-arbiter.js";
 import { renderMissedAnswerLine, selectMissedAnswers } from "./missed-answer.js";
 import { plainOpenLoops, selectOpenLoops } from "./open-loop.js";
 import { DUE_SOON_MAX_LINES, DUE_SOON_WINDOW_HOURS, dueSoonLines } from "./due-soon.js";
@@ -1761,19 +1761,22 @@ export async function assembleSoulTurn(opts: {
         ? (((await Promise.resolve(store.listSoulEpisodes(tenant, { limit: 400 }))) ?? []) as SoulEpisode[])
         : [];
     const candidates = [
-      ...selectStanceShifts(episodeRows, { now: turnNow }).map((shift) => ({
+      // 每条腿多取几条候选（RECALL_CANDIDATES），真正念几条由仲裁定（RECALL_MAX_LINES=1）：
+      // 选择器自己的 limit 是「最多念几条」，在仲裁之前截断，话题最贴的那条可能根本进不了候选——
+      // 两条同为 3 次重复时，新近的那条会把话题对得上的那条挤掉（语料级实测）。
+      ...selectStanceShifts(episodeRows, { now: turnNow, limit: RECALL_CANDIDATES }).map((shift) => ({
         kind: "stance" as const,
         object: shift.object,
         at: shift.atB,
         line: renderStanceLine(shift),
       })),
-      ...selectRecurrences(episodeRows, { now: turnNow }).map((row) => ({
+      ...selectRecurrences(episodeRows, { now: turnNow, limit: RECALL_CANDIDATES }).map((row) => ({
         kind: "recurrence" as const,
         object: row.object,
         at: row.lastAt,
         line: renderRecurrenceLine(row),
       })),
-      ...selectPersuasion(episodeRows, { now: turnNow }).map((shift) => ({
+      ...selectPersuasion(episodeRows, { now: turnNow, limit: RECALL_CANDIDATES }).map((shift) => ({
         kind: "persuasion" as const,
         object: shift.object,
         at: shift.acceptAt,

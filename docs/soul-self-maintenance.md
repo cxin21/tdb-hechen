@@ -3036,6 +3036,16 @@ cd MemoryCore && node scripts/typecheck-gate.mjs && npx vitest run
 
 **判据**：`cd MemoryCore && npx vitest run src/core/soul/__tests__/soul-eval-corpus.test.ts` 三数 4/4、5/5、0。
 
+### 5.78 配对键：对象是语义锚时按「这件事」配对（ADR-0056，2026-12-08）
+
+改口、重复、被说服三条腿都以事件行的 `object` 配对，而写侧优先命中**闭集语义锚**（`被当面指出不对` 等九项）。锚描述的是情境，配对要的是「这件事是什么」——结果是不同的抱怨被并成一件、真正同一件事的两次说法配不上。
+
+1. 判锚只能逐字比：`isAffectAnchor(object)` 查 `AFFECT_ANCHORS` 闭集。别用「重跑 `affectAnchorOf` 看是否命中」——锚串本身不含触发词，永远为假，会静默失效（本轮实测）。
+2. 只在三条腿上让位：对象是锚时配对键换 `topicOf(原话)`，取不到话题整条不参与配对（宁可漏，不可错并）。关系层（conflict / repair）不动——按对象归组是它的正确语义，`soul-repair-attach-tempdb` 的「后来补上了」仍是 1 条。
+3. 渲染与仲裁看到的就是配对键：行里写「关于「部署窗口」」「「投影表」这次是第 3 回」，仲裁再按它跟本轮话题算共同二字词。
+4. 选择器的 `limit` 是「最多念几条」，不是「候选几条」：仲裁之前截断会把话题更贴的候选挤掉（问「投影表怎么对齐」念出「注入预算」）。卡面按 `RECALL_CANDIDATES = 5` 取候选，`RECALL_MAX_LINES = 1` 由仲裁执行。
+
+验收：语料级评测台六条故事提取 6/6、注入 8/8、违禁 0；三条变异负控各自转红（去掉锚判定 → 改口掉线；重复退回按对象 → 投影表并成 4 次；候选数退回 1 → 投影表被挤掉）。
 ## 6. 排查清单
 ```bash
 # 本机回环免 Bearer（§5.43）；跨机仍要 -H "Authorization: Bearer $KEY"

@@ -11,6 +11,8 @@
  * 写侧不新建表：事件行（soul_episodes.object / agentStanceFull / userStance / at）本来就落库，
  * 这里只做读侧选择与渲染。因此幂等键（object + 两条原话）里不含 now——跑几轮都是同一行。
  */
+import { isAffectAnchor } from "./emotion.js";
+import { topicOf } from "./topic-phrase.js";
 import type { SoulEpisode } from "./types.js";
 import { behaviorStamp } from "./behavior-evidence.js";
 
@@ -97,7 +99,12 @@ function collectEntries(episodes: ReadonlyArray<SoulEpisode>): StanceEntry[] {
     for (const { side, raw } of sides) {
       const quote = clipQuote(raw);
       if (quote === "") continue;
-      out.push({ side, object, at, atMs, quote, episodeId: String(episode.episodeId ?? "") });
+      // 对象是闭集语义锚（被当面指出不对 / 他对我的信任…）时，配对键改用「这句话说的是哪件事」
+      // （ADR-0055 短指称）：锚是情境不是话题，拿它当键，「部署窗口你搞错了」与「部署窗口我说错了」
+      // 永远不在一组——改口能力在生产里配不上。非锚对象（召回精度…）本身即话题，仍按对象配对。
+      const anchor = isAffectAnchor(object);
+      const topical = anchor ? topicOf(quote) : "";
+      out.push({ side, object: topical !== "" ? topical : object, at, atMs, quote, episodeId: String(episode.episodeId ?? "") });
     }
   }
   return out;

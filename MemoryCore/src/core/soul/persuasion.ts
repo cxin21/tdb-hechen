@@ -11,6 +11,8 @@
  * 与 stance-shift 的区别：那条的判定轴是「同一侧（agent 自己）前后变」，
  * 这条的判定轴是「对方→她」的跨侧影响，所以标记表、分组、排序都不同，不能合并成一个函数。
  */
+import { isAffectAnchor } from "./emotion.js";
+import { topicOf } from "./topic-phrase.js";
 
 /** 只看最近多少天内的说服事件。 */
 export const PERSUASION_WINDOW_DAYS = 90;
@@ -43,9 +45,9 @@ export const PERSUASION_ACCEPT_MARKERS = [
   "有道理",
   "按你说的",
   "你对了",
+  "我改",
   "确实该",
   "接受",
-  "我改",
   "改成你说的",
 ] as const;
 
@@ -110,7 +112,11 @@ export function selectPersuasion(
   type Item = { object: string; at: string; ms: number; user: string; agent: string };
   const byObject = new Map<string, Item[]>();
   for (const ep of episodes) {
-    const object = String(ep?.object ?? "").trim();
+    const rawObject = String(ep?.object ?? "").trim();
+    if (rawObject === "") continue;
+    // 闭集语义锚当对象时，配对键改用「这件事是什么」（ADR-0055）：锚是情境，
+    // 用它配对会把两件事的说服史并成一件，也让同一件事的两次说法配不上。
+    const object = isAffectAnchor(rawObject) ? topicOf(String(ep?.userStance ?? "")) : rawObject;
     if (object === "") continue;
     const at = String(ep?.at ?? "").trim();
     const ms = Date.parse(at);

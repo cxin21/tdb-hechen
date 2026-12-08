@@ -15,7 +15,10 @@
 import { behaviorBigrams } from "./behavior-evidence.js";
 
 /** 一轮最多念几条回顾行（硬上限，不做参数化）。 */
+/** 一轮最多念几条：回想不是清单。 */
 export const RECALL_MAX_LINES = 1;
+/** 仲裁前每条腿取几条候选：选择器的 limit 是「念几条」，在仲裁前截断会把话题更贴的那条挤掉。 */
+export const RECALL_CANDIDATES = 5;
 
 /** 话题太短（「嗯」「好」）时不做回顾：两个字以下是附和，不是话题。 */
 export const RECALL_MIN_FOCUS_CHARS = 2;

@@ -28,9 +28,22 @@ describe("topicOf：稳定短指称（ADR-0055）", () => {
     expect(topicOf("算了，随你")).toBe("");
     expect(topicOf("")).toBe("");
     expect(topicOf("这件事")).toBe("");
-    expect(topicOf("the billing script is late")).toBe("");
+    expect(topicOf("the billing script is late")).toBe("billing script");
     // 40 字无谓语的整句不是标题，也不是话题
     expect(topicOf("把召回链路里的投影表按新的口径重新跑一遍并留下证据")).toBe("");
+  });
+
+  it("英文句子也压得出短指称：按功能词截，不按字数切", () => {
+    expect(topicOf("the billing script is late")).toBe("billing script");
+    expect(topicOf("billing script keeps breaking")).toBe("billing script");
+    expect(sameTopic("the billing script is late", "billing script keeps breaking")).toBe(true);
+    expect(topicOf("is it broken again")).toBe("");
+    expect(topicOf("the the the")).toBe("");
+  });
+
+  it("超长短语不硬截：先按并列取第一段，再按「的」取中心词", () => {
+    expect(topicOf("注入预算和回顾并行的方案压不住了")).toBe("注入预算");
+    expect(topicOf("新口径下召回链路里投影表的重跑方案")).toBe("重跑方案");
   });
 
   it("sameTopic 不把两个不同话题判成同一件", () => {

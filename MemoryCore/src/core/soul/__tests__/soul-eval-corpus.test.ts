@@ -91,6 +91,36 @@ const STORIES: Story[] = [
     extract: "注入预算",
   },
   {
+    id: "anchor-recur",
+    daysAgo: 3,
+    spacingMinutes: 40,
+    turns: [
+      { role: "user", text: "投影表你搞错了，还是旧的。" },
+      { role: "assistant", text: "这就改。" },
+      { role: "user", text: "投影表你搞错了，又拿旧的。" },
+      { role: "assistant", text: "这次对齐。" },
+      { role: "user", text: "投影表你搞错了，第三回了。" },
+      { role: "assistant", text: "记下了。" },
+    ],
+    // 三条追责的对象都命中语义锚（被当面指出不对）：配对必须回到话题，否则三件事并成一件、同一件事拆开。
+    expect: [{ topic: "投影表怎么对齐", must: ["「投影表」这次是第 3 回"] }],
+    extract: "投影表",
+  },
+  {
+    id: "shift",
+    daysAgo: 1,
+    spacingMinutes: 30,
+    turns: [
+      { role: "user", text: "部署窗口你搞错了，这么早上线。" },
+      { role: "assistant", text: "先按原窗口。" },
+      { role: "user", text: "部署窗口我说错了，改到周四吧。" },
+      { role: "assistant", text: "好。" },
+    ],
+    // 改口（ADR-0046）要求同一对象、同一侧、后一句带改口标记。
+    expect: [{ topic: "部署窗口怎么安排", must: ["关于「部署窗口」", "「部署窗口我说错了，改到周四吧」"] }],
+    extract: "部署窗口",
+  },
+  {
     id: "desire",
     daysAgo: 1,
     turns: [
@@ -135,6 +165,7 @@ describe("soul 语料级评测：对话进、尾巴出", () => {
     await runSoulMaintenanceTick({ store, filter: TENANT, config: resolveSoulConfig({}) });
 
     const episodes = store.listSoulEpisodes(TENANT, { limit: 200 }) ?? [];
+
     const episodeText = episodes
       .map((e) => [e.title ?? "", e.object ?? "", e.userStance ?? "", e.agentStance ?? "", e.quote?.text ?? ""].join(" "))
       .join("\n");
@@ -191,8 +222,7 @@ describe("soul 语料级评测：对话进、尾巴出", () => {
     const dump = episodes
       .map((ep) => "  ep " + String(ep.at).slice(5, 16) + " kind=" + ep.kind + " obj=" + String(ep.object ?? "").slice(0, 18) + " u=" + String(ep.userStance ?? "").slice(0, 22) + " a=" + String(ep.agentStance ?? "").slice(0, 22) + " q=" + String(ep.quote?.text ?? "").slice(0, 22))
       .join("\n");
-    // eslint-disable-next-line no-console
-    console.log("soul-corpus ▸ 落库事件 " + episodes.length + " 条\n" + dump);
+
     const report = [
       "soul-corpus ▸ 提取召回 " + writeHit + "/" + writeExpected,
       "soul-corpus ▸ 注入召回 " + injectHit + "/" + injectExpected,
@@ -200,15 +230,13 @@ describe("soul 语料级评测：对话进、尾巴出", () => {
       ...lines,
       ...leaks.map((leak) => "  违禁：" + leak),
     ].join("\n");
-    // eslint-disable-next-line no-console
-    console.log(report);
 
     expect(leaks).toEqual([]);
     // ADR-0055：短指称对象让两条跨句能力真正配上——4 条故事全部落库、5 处注入全部念出。
     // 这里用等号而不是地板：任何一条掉线都是回归，改动要显式改这里。
-    expect(writeExpected).toBe(4);
-    expect(injectExpected).toBe(5);
-    expect(writeHit).toBe(4);
-    expect(injectHit).toBe(5);
+    expect(writeExpected).toBe(6);
+    expect(injectExpected).toBe(8);
+    expect(writeHit).toBe(6);
+    expect(injectHit).toBe(8);
   }, 120_000);
 });

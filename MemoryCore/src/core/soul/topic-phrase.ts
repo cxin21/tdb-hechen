@@ -31,6 +31,17 @@ const GENERIC = /^(?:这件事|这事|此事|这个问题|那个问题|上述问
 
 const HAS_CJK = /[\u4e00-\u9fa5]/u;
 
+/**
+ * 英文的句首垫片与动词边界。英文句子里没有「词」的概念可切，只能按功能词定位：
+ * 冠词/物主代词剥掉，助动词/动词处截断，剩下的前几个词就是话题。
+ * （ADR-0055 补：英文发言此前一律返回空串 → 英文会话里重复与被说服完全配对不上。）
+ */
+const EN_LEADING = /^(?:the|a|an|this|that|these|those|my|our|your|their|its|his|her|some|any)\s+/u;
+const EN_CUT =
+  /\b(?:is|are|was|were|be|been|being|isn't|aren't|wasn't|still|again|already|keeps|keep|kept|fails|fail|failed|broke|broken|breaks|works|work|worked|does|do|did|doesn't|don't|didn't|can't|cannot|should|must|has|have|had|needs|need|needed|seems|looks|looks|feels|feels)\b/iu;
+const EN_MAX_WORDS = 3;
+const EN_STOPWORDS = new Set(["the", "a", "an", "this", "that", "it", "there", "here"]);
+
 /** 压空白与首尾标点，供内部与调用方共用。 */
 export function normalizeTopicText(raw: string | null | undefined): string {
   if (typeof raw !== "string") return "";
@@ -54,10 +65,34 @@ export function topicOf(raw: string | null | undefined): string {
   // 只在第一个分句里找：跨分句拼出来的「话题」不是话题（冒号不算分句边界，上面已剥）。
   s = s.split(/[，,。；;！!？?、]/u)[0] ?? s;
   s = s.replace(LEADING_FILLERS, "");
+  // 英文走另一条路：没有谓语字可切，按功能词截（「the billing script is late」→「billing script」）。
+  // 中英混排以中文段为准——中文短指称本来就是这个模块的主战场。
+  if (!HAS_CJK.test(s)) {
+    let en = s.toLowerCase();
+    for (let i = 0; i < 3; i += 1) en = en.replace(EN_LEADING, "");
+    const stop = EN_CUT.exec(en);
+    if (stop && stop.index > 0) en = en.slice(0, stop.index);
+    else if (stop && stop.index === 0) return "";
+    const words = en.replace(/[^a-z0-9\s-]+/gu, " ").split(/\s+/u).filter((w) => w !== "");
+    // 剥到只剩冠词就不是话题了（「the the the」）：冠词/虚位主语不许当对象。
+    while (words.length > 0 && EN_STOPWORDS.has(words[0])) words.shift();
+    if (words.length === 0) return "";
+    return words.slice(0, EN_MAX_WORDS).join(" ");
+  }
   const cut = PREDICATE_CUT.exec(s);
   if (cut && cut.index > 0) s = s.slice(0, cut.index);
   else if (cut && cut.index === 0) return "";
   s = s.replace(/\s+/gu, "");
+  // 超长短语不许硬截：宁可按并列词取第一段，也不要在词中间断（「注入预算和回顾并行的方案」→「注入预算」）。
+  if (s.length > TOPIC_MAX_CHARS) {
+    const head = s.split(/和|与|以及|、/u)[0] ?? s;
+    if (head.length >= TOPIC_MIN_CHARS && head.length <= TOPIC_MAX_CHARS) s = head;
+  }
+  // 还超长就取最后一个「的」之后的名词中心词（定语的尾巴才是话题），仍然超长就放弃。
+  if (s.length > TOPIC_MAX_CHARS) {
+    const tail = s.slice(s.lastIndexOf("的") + 1);
+    if (tail.length >= TOPIC_MIN_CHARS && tail.length <= TOPIC_MAX_CHARS) s = tail;
+  }
   // 赘尾可能叠加两三层（「预算这块的事」）。
   for (let i = 0; i < 3; i += 1) {
     const stripped = s.replace(TRAILING_DEBRIS, "");
@@ -66,7 +101,6 @@ export function topicOf(raw: string | null | undefined): string {
   }
   s = s.replace(/[的了着]+$/u, "");
   if (s.length < TOPIC_MIN_CHARS || s.length > TOPIC_MAX_CHARS) return "";
-  if (!HAS_CJK.test(s)) return "";
   if (GENERIC.test(s)) return "";
   return s;
 }
